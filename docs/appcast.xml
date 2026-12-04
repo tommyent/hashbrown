@@ -1,0 +1,26 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Hashbrown</title>
+        <item>
+            <title>1.0.0</title>
+            <pubDate>Fri, 04 Dec 2026 08:24:36 -0500</pubDate>
+            <link>https://tommyent.github.io/hashbrown/</link>
+            <sparkle:version>1</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Hashbrown 1.0.0
+
+The first release: a native Mac reader and editor for Markdown, made for the folders your coding agents write in.
+
+- **Workspaces:** add folders to a window's sidebar, save them as a workspace, and watch files change as agents save them, with the changes marked in the margin.
+- **Editing on the page:** type Markdown's own markers, or use the format bar, `/` and `@`. Saving rewrites only what you changed.
+- **55 themes**, light and dark, Mermaid diagrams, LaTeX, tables, callouts and task lists.
+- **The `hashbrown` command** for scripts and agents: open a file at a heading, check links, list headings, list workspaces, export a PDF.
+- **Updates:** Hashbrown looks for a new version once a day and asks before installing it. Settings › General turns that off.
+]]></description>
+            <enclosure url="https://github.com/tommyent/hashbrown/releases/download/v1.0.0/Hashbrown-1.0.0.dmg" length="7306032" type="application/octet-stream" sparkle:edSignature="tHKcC7UphddbThHDae3QPapyj1STFY3J31EM1yztSrzzV2agp85yQAhkkUS4A5S8NB0/bkg2FeUethjT4SdhCw=="/>
+        </item>
+    </channel>
+</rss>
