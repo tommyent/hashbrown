@@ -1,0 +1,180 @@
+import Foundation
+#if canImport(HashbrownCore)
+import HashbrownCore
+#endif
+
+// The `hashbrown` command: what the app knows about Markdown, for scripts and coding agents.
+// Output is plain text for people and --json for programs. Exit status: 0 fine, 1 problems found, 2 misuse.
+
+let usage = """
+hashbrown: Markdown for the Mac, from the command line
+
+  hashbrown open <file> [--heading <text>]     Show a file in Hashbrown, at a heading if one is named
+                 [--line <n>]                  or at a line (also written file.md:120 or file.md#L120)
+  hashbrown check <path>... [--web] [--json]   Find links that lead nowhere, in files or whole folders
+  hashbrown outline <file> [--json]            List a file's headings, with their levels, lines and anchors
+  hashbrown pdf <file> [-o <out.pdf>]          Export a file as a PDF
+  hashbrown workspaces [--json]                List the workspaces saved in Hashbrown: names, folders, hidden folders
+  hashbrown --version
+
+check looks at links to files, pictures and #headings without leaving this Mac; --web also asks each web
+address's server. It exits 1 when a link leads nowhere, so it can gate a commit or a CI job.
+"""
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(2)
+}
+
+func printJSON(_ value: Any) {
+    let data = (try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])) ?? Data("[]".utf8)
+    print(String(decoding: data, as: UTF8.self))
+}
+
+func fileURL(_ path: String) -> URL {
+    URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+}
+
+func read(_ url: URL) -> String {
+    guard let data = try? Data(contentsOf: url) else { fail("hashbrown: can't read \(url.path)") }
+    return FilePrep.decode(data)
+}
+
+/// The first line that mentions `needle`, counted from 1.
+func line(of needle: String, in text: String) -> Int? {
+    guard !needle.isEmpty else { return nil }
+    return text.components(separatedBy: "\n").firstIndex { $0.contains(needle) }.map { $0 + 1 }
+}
+
+var arguments = Array(CommandLine.arguments.dropFirst())
+/// Takes a flag out of the arguments, with its value if it has one.
+func flag(_ names: String..., value: Bool = false) -> String? {
+    guard let index = arguments.firstIndex(where: names.contains) else { return nil }
+    arguments.remove(at: index)
+    guard value else { return "" }
+    guard index < arguments.count else { fail("hashbrown: \(names[0]) needs a value") }
+    return arguments.remove(at: index)
+}
+
+guard let command = arguments.first else {
+    print(usage)
+    exit(0)
+}
+arguments.removeFirst()
+let json = flag("--json") != nil
+
+switch command {
+case "--help", "-h", "help":
+    print(usage)
+
+case "--version", "version":
+    // The app's version (Support/Info.plist).
+    print("hashbrown 1.0.0")
+
+case "open":
+    let heading = flag("--heading", value: true)
+    var line: Int?
+    if let given = flag("--line", value: true) {
+        guard let number = Int(given), number > 0 else { fail("hashbrown open: --line takes a line number, counting from 1") }
+        line = number
+    }
+    guard var path = arguments.first else { fail("hashbrown open: which file?") }
+    // `notes.md:120` and `notes.md#L120`, as agents cite lines, when there's no file by that whole name.
+    if !FileManager.default.fileExists(atPath: fileURL(path).path), let lined = LinkCheck.lineTarget(path), !lined.path.isEmpty {
+        path = lined.path
+        line = line ?? lined.line
+    }
+    let file = fileURL(path)
+    guard FileManager.default.fileExists(atPath: file.path) else { fail("hashbrown open: no file at \(file.path)") }
+    guard let link = OpenLink.url(path: file.path, heading: heading, line: line) else { fail("hashbrown open: can't make a link to \(file.path)") }
+    // Inside the app, this tool is at Hashbrown.app/Contents/Helpers/hashbrown: open with that copy of the app.
+    let own = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let open = Process()
+    open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    open.arguments = (own.pathExtension == "app" ? ["-a", own.path] : ["-b", AppIdentity.bundle]) + [link.absoluteString]
+    do { try open.run() } catch { fail("hashbrown open: \(error.localizedDescription)") }
+    open.waitUntilExit()
+    exit(open.terminationStatus == 0 ? 0 : 1)
+
+case "check":
+    let web = flag("--web") != nil
+    guard !arguments.isEmpty else { fail("hashbrown check: which files or folders?") }
+    var files: [URL] = []
+    for path in arguments {
+        let url = fileURL(path)
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else { fail("hashbrown check: nothing at \(url.path)") }
+        files += isFolder.boolValue ? FolderScan.scan(url).files : [url]
+    }
+    var found: [[String: Any]] = []
+    var links = 0
+    for file in files {
+        let text = read(file)
+        let document = MDDocument.parse(text)
+        let all = LinkCheck.links(in: document)
+        links += all.count
+        var issues = LinkCheck.localIssues(in: document, base: file.deletingLastPathComponent())
+        if web { issues += await LinkCheck.checkWeb(all) }
+        for issue in issues.sorted(by: { $0.link.block < $1.link.block }) {
+            var entry: [String: Any] = ["file": file.path, "text": issue.link.text, "target": issue.link.target, "problem": issue.problem, "image": issue.link.image]
+            if let line = line(of: issue.link.target, in: text) { entry["line"] = line }
+            found.append(entry)
+        }
+    }
+    if json {
+        printJSON(["files": files.count, "links": links, "web": web, "issues": found])
+    } else {
+        for issue in found {
+            let place = (issue["line"] as? Int).map { ":\($0)" } ?? ""
+            print("\(issue["file"] ?? "")\(place): [\(issue["text"] ?? "")](\(issue["target"] ?? "")): \(issue["problem"] ?? "")")
+        }
+        let checked = "\(links) link\(links == 1 ? "" : "s") in \(files.count) file\(files.count == 1 ? "" : "s")"
+        print(found.isEmpty ? "\(checked): all lead somewhere\(web ? "" : " (web addresses not asked; add --web)")" : "\(checked): \(found.count) lead\(found.count == 1 ? "s" : "") nowhere")
+    }
+    exit(found.isEmpty ? 0 : 1)
+
+case "outline":
+    guard let path = arguments.first else { fail("hashbrown outline: which file?") }
+    let headings: [[String: Any]] = HeadingOutline.entries(read(fileURL(path))).map {
+        ["level": $0.level, "title": $0.title, "anchor": $0.anchor, "line": $0.line]
+    }
+    if json {
+        printJSON(headings)
+    } else {
+        for heading in headings {
+            let level = heading["level"] as? Int ?? 1
+            print(String(repeating: "  ", count: level - 1) + "\(heading["title"] ?? "")  #\(heading["anchor"] ?? "")")
+        }
+    }
+
+case "pdf":
+    let output = flag("-o", "--output", value: true)
+    guard let path = arguments.first else { fail("hashbrown pdf: which file?") }
+    let file = fileURL(path)
+    let target = output.map(fileURL) ?? file.deletingPathExtension().appendingPathExtension("pdf")
+    let document = PDFExporter.document(text: read(file), filename: file.lastPathComponent, baseURL: file.deletingLastPathComponent())
+    guard document.write(to: target) else { fail("hashbrown pdf: couldn't write \(target.path)") }
+    print(target.path)
+
+case "workspaces":
+    // Read from the app's settings; nothing is changed.
+    let saved = Workspace.saved()
+    if json {
+        printJSON(saved.map { workspace -> [String: Any] in
+            ["name": workspace.name ?? "", "folders": workspace.folders.map(\.path), "hidden": workspace.hidden.map(\.path).sorted(),
+             "includeJSON": workspace.includeJSON, "includeHTML": workspace.includeHTML]
+        })
+    } else if saved.isEmpty {
+        print("No saved workspaces. In Hashbrown, File › Save Workspace saves a window's folders as one.")
+    } else {
+        for workspace in saved {
+            let lists = [workspace.includeJSON ? "JSON" : nil, workspace.includeHTML ? "HTML" : nil].compactMap { $0 }
+            print((workspace.name ?? "") + (lists.isEmpty ? "" : "  (also lists \(lists.joined(separator: " and ")) files)"))
+            for folder in workspace.folders { print("  \(folder.path)") }
+            for folder in workspace.hidden.map(\.path).sorted() { print("  hidden: \(folder)") }
+        }
+    }
+
+default:
+    fail("hashbrown: unknown command “\(command)”\n\n" + usage)
+}

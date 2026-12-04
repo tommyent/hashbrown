@@ -1,0 +1,319 @@
+import AppKit
+import Foundation
+import UniformTypeIdentifiers
+
+extension UserDefaults {
+    /// Where the app keeps its own settings: the standard ones. The checks point it at a file in a folder of
+    /// their own before anything reads it, so a check run never reads or writes the settings of whoever
+    /// runs it. Keys AppKit reads (`register(defaults:)` at launch) stay on `.standard`.
+    static var hashbrown = UserDefaults.standard
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    static let shared = AppState()
+    /// Turn on only after the supporter and purchase pages below contain real published values.
+    static var supporterReady = false
+
+    @Published var spaceBelow: Bool { didSet { persist(); broadcast() } }
+    /// Floating word count pill in the bottom-trailing corner of the page. Off by default.
+    @Published var showWordCount: Bool { didSet { persist(); NotificationCenter.default.post(name: Self.wordCountVisibilityChanged, object: nil) } }
+    static let wordCountVisibilityChanged = Notification.Name("hbWordCountVisibility")
+    /// Continuous spell checking while editing prose pages, table cells, and callouts. On by default.
+    @Published var checkSpellingWhileTyping: Bool { didSet { persist(); NotificationCenter.default.post(name: Self.spellCheckingChanged, object: nil) } }
+    static let spellCheckingChanged = Notification.Name("hbSpellChecking")
+    /// Off, a document can't reach the servers its images are on, which would learn it was opened.
+    @Published var remoteImages: Bool { didSet { persist() } }
+    @Published var appearance: Appearance { didSet { persist(); persistQL() } }
+    /// Whether the Mac is in Dark Mode. Match System gives windows this look by name: SwiftUI's
+    /// `preferredColorScheme(nil)` kept the look picked before it (seen on m1, macOS 26.5).
+    @Published private(set) var macIsDark = false
+    private var macLook: NSKeyValueObservation?
+
+    /// Follows the Mac's look from launch on (`NSApp` is there by then).
+    func watchMacLook() {
+        macLook = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { app, _ in
+            let dark = app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            MainActor.assumeIsolated { if AppState.shared.macIsDark != dark { AppState.shared.macIsDark = dark } }
+        }
+    }
+    /// The theme used when the page is light, and the one used when it's dark (HBTheme ids).
+    @Published var lightTheme: String { didSet { persist(); persistQL(); remember(lightTheme) } }
+    @Published var darkTheme: String { didSet { persist(); persistQL(); remember(darkTheme) } }
+    /// The themes chosen last, newest first, for View › Theme (ids; five at most).
+    @Published private(set) var recentThemes: [String] { didSet { defaults.set(recentThemes, forKey: "recentThemes") } }
+    /// The Settings tab showing, so View › Theme › All Themes… can open Appearance.
+    @Published var settingsTab = SettingsTab.general
+    @Published var qlMarkdown: Bool { didSet { persistQL() } }
+    @Published var qlQuarto: Bool { didSet { persistQL() } }
+    @Published var qlJSON: Bool { didSet { persistQL() } }
+    @Published var qlYAML: Bool { didSet { persistQL() } }
+    @Published var qlCSV: Bool { didSet { persistQL() } }
+    @Published var qlPlain: Bool { didSet { persistQL() } }
+    @Published private(set) var licenseKey: String
+    /// Who the stored key belongs to, if it's genuine. It's checked at every launch, so nothing but a signed
+    /// key hides the supporter's spot. Everything else is free for everyone.
+    @Published private(set) var license: License?
+    @Published var quickLookStatus = "Checking…"
+    /// Saved workspaces, sorted by name, for File → Open Workspace and the Dock menu.
+    @Published private(set) var workspaces: [Workspace] {
+        didSet { defaults.set(try? JSONEncoder().encode(workspaces), forKey: "workspaces") }
+    }
+
+    /// Whether the page is light or dark. Light and Dark pin it; System follows the Mac. ("paper" is what
+    /// Light was stored as before there were themes to choose.)
+    enum Appearance: String, CaseIterable, Identifiable {
+        case system, paper, dark
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .system: "Match System"
+            case .paper: "Light"
+            case .dark: "Dark"
+            }
+        }
+    }
+
+    private let defaults = UserDefaults.hashbrown
+
+    private init() {
+        spaceBelow = defaults.bool(forKey: "spaceBelow")
+        showWordCount = defaults.bool(forKey: "showWordCount")
+        checkSpellingWhileTyping = defaults.object(forKey: "checkSpellingWhileTyping") as? Bool ?? true
+        remoteImages = defaults.object(forKey: "remoteImages") as? Bool ?? true
+        appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        // By the id the theme has now: a choice stored before the themes changed names is still the same theme.
+        let light = HBTheme.named(defaults.string(forKey: "lightTheme"), dark: false).id
+        let dark = HBTheme.named(defaults.string(forKey: "darkTheme"), dark: true).id
+        lightTheme = light
+        darkTheme = dark
+        // Until something is chosen, the two in use.
+        let recent = defaults.stringArray(forKey: "recentThemes") ?? []
+        recentThemes = recent.isEmpty ? (light == dark ? [light] : [light, dark]) : recent
+        qlMarkdown = defaults.object(forKey: "qlMarkdown") as? Bool ?? true
+        qlQuarto = defaults.object(forKey: "qlQuarto") as? Bool ?? true
+        qlJSON = defaults.object(forKey: "qlJSON") as? Bool ?? true
+        qlYAML = defaults.object(forKey: "qlYAML") as? Bool ?? true
+        qlCSV = defaults.object(forKey: "qlCSV") as? Bool ?? true
+        qlPlain = defaults.object(forKey: "qlPlain") as? Bool ?? true
+        workspaces = defaults.data(forKey: "workspaces").flatMap { try? JSONDecoder().decode([Workspace].self, from: $0) } ?? []
+        licenseKey = defaults.string(forKey: "licenseKey") ?? ""
+        license = LicenseKey.verify(licenseKey)
+        // Left by the checksum keys before signed ones. (`automaticUpdates`, the update switch before Sparkle,
+        // is carried over at launch: `Updates.carriedOver`.)
+        for old in ["licenseActivated", "machines", "machineID", "trialStart"] { defaults.removeObject(forKey: old) }
+        // Quick Look reads its settings from a file; rewrite it so it matches these, whatever wrote it last.
+        persistQL()
+    }
+
+    /// The chosen theme for a light or a dark page.
+    func theme(dark: Bool) -> HBTheme { HBTheme.named(dark ? darkTheme : lightTheme, dark: dark) }
+
+    /// Picks a theme and shows it now: a dark theme chosen on a light page pins the page dark, and the other
+    /// way round. While the page already matches, Match System stays on.
+    func choose(_ theme: HBTheme, showingDark: Bool) {
+        if theme.isDark { darkTheme = theme.id } else { lightTheme = theme.id }
+        if theme.isDark != showingDark { appearance = theme.isDark ? .dark : .paper }
+    }
+
+    var licenseActivated: Bool { license != nil }
+    var showsSupporter: Bool { Self.supporterReady && license == nil }
+
+    /// Stores a key if it's genuine. Returns what to tell the person if it isn't.
+    func activate(_ raw: String) -> String? {
+        let key = LicenseKey.normalize(raw)
+        guard let found = LicenseKey.verify(key) else {
+            return "That isn’t a Hashbrown key. Paste the whole key from your receipt; it starts with HB1."
+        }
+        licenseKey = key
+        license = found
+        defaults.set(key, forKey: "licenseKey")
+        return nil
+    }
+
+    func deactivate() {
+        licenseKey = ""
+        license = nil
+        defaults.removeObject(forKey: "licenseKey")
+    }
+
+    /// Where a one-time purchase is made; the page there hands back a key for Settings or the sheet about the
+    /// spot. None until that page is published, and Buy a Key… shows only with one.
+    static let keyURL: URL? = nil
+
+    /// Saves a named workspace, replacing a saved one of the same name.
+    func saveWorkspace(_ workspace: Workspace) {
+        guard let name = workspace.name else { return }
+        workspaces.removeAll { $0.name == name }
+        workspaces.append(workspace)
+        workspaces.sort { ($0.name ?? "").localizedStandardCompare($1.name ?? "") == .orderedAscending }
+    }
+
+    /// A window's change to the workspace it shows. One that's been deleted isn't saved again.
+    func updateWorkspace(_ workspace: Workspace) {
+        guard let index = workspaces.firstIndex(where: { $0.name != nil && $0.name == workspace.name }),
+              workspaces[index] != workspace else { return }
+        workspaces[index] = workspace
+    }
+
+    func deleteWorkspace(named name: String) {
+        workspaces.removeAll { $0.name == name }
+    }
+
+    func rememberOpenApp(_ path: String) { defaults.set(path, forKey: "lastOpenApp") }
+
+    func makeDefaultForMarkdown() {
+        let type = UTType(filenameExtension: "md") ?? .plainText
+        Task { try? await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: type) }
+    }
+    var lastOpenApp: String? { defaults.string(forKey: "lastOpenApp") }
+
+    /// Whether .md files open in Hashbrown now: the app the system opens them with is one with Hashbrown's
+    /// identifier. Asked each time Settings shows, since another app can take them back (B8.7).
+    static func opensMarkdown(handler: URL? = UTType(filenameExtension: "md").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) },
+                              own: String? = Bundle.main.bundleIdentifier) -> Bool {
+        guard let own, let handler else { return false }
+        return Bundle(url: handler)?.bundleIdentifier == own
+    }
+
+    private func persist() {
+        defaults.set(spaceBelow, forKey: "spaceBelow")
+        defaults.set(showWordCount, forKey: "showWordCount")
+        defaults.set(checkSpellingWhileTyping, forKey: "checkSpellingWhileTyping")
+        defaults.set(remoteImages, forKey: "remoteImages")
+        defaults.set(appearance.rawValue, forKey: "appearance")
+        defaults.set(lightTheme, forKey: "lightTheme")
+        defaults.set(darkTheme, forKey: "darkTheme")
+    }
+
+    static let recentLimit = 5
+
+    private func remember(_ id: String) {
+        recentThemes = Array(([id] + recentThemes.filter { $0 != id }).prefix(Self.recentLimit))
+    }
+
+    private func broadcast() {
+        NotificationCenter.default.post(name: Notification.Name("hbSettings"), object: nil)
+    }
+
+    private func persistQL() {
+        defaults.set(qlMarkdown, forKey: "qlMarkdown")
+        defaults.set(qlQuarto, forKey: "qlQuarto")
+        defaults.set(qlJSON, forKey: "qlJSON")
+        defaults.set(qlYAML, forKey: "qlYAML")
+        defaults.set(qlCSV, forKey: "qlCSV")
+        defaults.set(qlPlain, forKey: "qlPlain")
+        let folder = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Hashbrown", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let payload: [String: Any] = [
+            "markdown": qlMarkdown, "quarto": qlQuarto, "json": qlJSON,
+            "yaml": qlYAML, "csv": qlCSV, "plain": qlPlain,
+            "paper": appearance == .paper, "dark": appearance == .dark,
+            "lightTheme": lightTheme, "darkTheme": darkTheme
+        ]
+        let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted])
+        try? data?.write(to: folder.appendingPathComponent("ql.json"))
+        Task { await QuickLookRepair.refreshStatus() }
+    }
+}
+
+/// The `hashbrown` command inside the app, and the link that puts it on the shell's path.
+enum CommandLineTool {
+    static var bundled: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/hashbrown") }
+    static let link = URL(fileURLWithPath: "/usr/local/bin/hashbrown")
+
+    static var installed: Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == bundled.path
+    }
+
+    /// Links the command into /usr/local/bin, and says what happened. That folder usually belongs to the
+    /// administrator, so when Hashbrown can't write there it hands over the command that can.
+    static func install() -> String {
+        let files = FileManager.default
+        guard files.isExecutableFile(atPath: bundled.path) else { return "This build of Hashbrown doesn’t include the command-line tool." }
+        do {
+            try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if (try? files.destinationOfSymbolicLink(atPath: link.path)) != nil { try files.removeItem(at: link) }
+            try files.createSymbolicLink(at: link, withDestinationURL: bundled)
+            return "Installed. Try `hashbrown --help` in a new Terminal window."
+        } catch {
+            let command = "sudo ln -sf '\(bundled.path)' '\(link.path)'"
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(command, forType: .string)
+            return "Hashbrown can’t write to /usr/local/bin. This command does it, and it’s on the clipboard to paste into Terminal:\n\(command)"
+        }
+    }
+}
+
+enum QuickLookRepair {
+    static var appexURL: URL? {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/PlugIns/HashbrownQuickLook.appex")
+    }
+
+    @MainActor
+    static func refreshStatus() async {
+        let installed = appexURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        guard installed else {
+            AppState.shared.quickLookStatus = "Extension is not inside this build."
+            return
+        }
+        let output = await run("/usr/bin/pluginkit", ["-m", "-i", AppIdentity.quickLook])
+        if output.contains("Hashbrown") || output.contains(AppIdentity.quickLook) {
+            AppState.shared.quickLookStatus = output.contains("+") || output.contains("!")
+                ? "Registered with Finder."
+                : "Found, waiting for Finder to enable it."
+        } else {
+            AppState.shared.quickLookStatus = "Not registered yet."
+        }
+    }
+
+    /// Launch-time check. Re-registering resets the system Quick Look cache, so it only happens when needed.
+    @MainActor
+    static func repairIfNeeded() async {
+        await refreshStatus()
+        if AppState.shared.quickLookStatus == "Not registered yet." { await repair() }
+    }
+
+    @MainActor
+    static func repair() async {
+        guard let appex = appexURL else { return }
+        _ = await run("/usr/bin/pluginkit", ["-a", appex.path])
+        _ = await run("/usr/bin/qlmanage", ["-r"])
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        await refreshStatus()
+    }
+
+    static func run(_ launch: String, _ arguments: [String]) async -> String {
+        await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launch)
+            process.arguments = arguments
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try? process.run()
+            // Read before waiting: a process that fills the pipe blocks until someone reads it.
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return String(data: data, encoding: .utf8) ?? ""
+        }.value
+    }
+}
+
+/// What macOS keeps by identifier, which copying the settings doesn't bring over. Seen on macOS 26.5.1: when
+/// this copy replaces the old one, the old Finder preview's registration goes and .md files open here, with
+/// nothing done. An old copy still on the disk keeps both, so its preview is taken off the list here, or two
+/// would stand side by side. Which app opens .md files is left alone: taking it from the old copy makes macOS
+/// ask "use Hashbrown, or keep Hashbrown?", and it comes over by itself once the old copy is gone.
+enum OldIdentity {
+    @MainActor
+    static func handOn() async {
+        // Each line ends with the extension's path.
+        let listing = await QuickLookRepair.run("/usr/bin/pluginkit", ["-m", "-v", "-i", AppIdentity.quickLookBefore])
+        for line in listing.split(separator: "\n") {
+            guard let path = line.split(separator: "\t").last, path.hasSuffix(".appex") else { continue }
+            _ = await QuickLookRepair.run("/usr/bin/pluginkit", ["-r", String(path)])
+        }
+    }
+}

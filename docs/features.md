@@ -1,0 +1,59 @@
+# Features
+
+## Keep agent-written Markdown in workspaces
+
+Add folders to a window's sidebar with **File → Add Folder to Sidebar…** (`⇧⌘O`). Hashbrown lists Markdown files and the subfolders that contain them, including supported hidden tool folders. The sidebar includes Markdown files that Git ignores and updates as files change. Right-click a folder and choose **Hide Folder** to leave it out of the workspace. Each window keeps its own folders.
+
+**File → Include JSON Files** and **File → Include HTML Files** add those file types to the sidebar. Both options start off and are saved with the workspace. JSON files open read-only, re-indented for reading. HTML files open read-only, so their source stays as written.
+
+Click a sidebar file to read it in the current tab. A tab with unsaved edits stays open, and the file opens in another tab. `⌘`-click opens a new tab. Press `⌥⌘F` to search folder and file paths. Words match in the order you type them. Press Return to open the first match, use Down and Return for another, or press Escape to clear the search. Press `⇧⌘F` to search inside files.
+
+Use **File → Save Workspace…** to name a window's folders. **File → Open Workspace** and the Dock menu open a saved workspace in a new window. Windows showing a workspace keep its folder list up to date. The start window offers **New Document**, **Open File…**, and **Open Folder…**. It also lists recent files, folders, and saved workspaces.
+
+## Read files as pages
+
+Hashbrown reads Markdown, Quarto `.qmd`, plain text, JSON, HTML, YAML, CSV, and source files in a native view. Markdown pages show headings, lists, task boxes, callouts, code, local and web images, LaTeX, and Mermaid diagrams. Wide tables scroll sideways. JSON is pretty-printed for reading and opens read-only so its key order is not rewritten. Files that are not UTF-8 also open read-only to protect their bytes. Files over about 4 MB skip syntax colors.
+
+![A rendered page with a task list, a callout, a table, and a flowchart](screenshots/reading-light.png)
+
+Pinch to zoom around the pointer, or use `⌘+`, `⌘−`, and `⌘0`. Find with `⌘F`, then move between matches with `⌘G` and `⇧⌘G`. `⌘R` puts the Markdown source beside the page.
+
+Press `⌥⌘I` or choose **View → Document Statistics** for the page's word count, character count (with and without spaces), and estimated reading time, plus the same counts for the current selection. **View → Show Word Count** keeps a floating word count pill in the bottom corner of the page that updates as you read, write, or select text; click it for the full breakdown. The pill starts off. Both commands are also in the command palette (`⇧⌘P`). LaTeX formulas and YAML front matter count as their source text. Selections in HTML Preview are not counted; switch to Source to count a selection there.
+
+**Settings → Appearance** has 55 themes. Counting a theme's light and dark looks apart, there are 83. **Match System** follows the Mac and uses the light and dark themes you chose. **View → Theme** lists the ones you used last. Web images load by default. Turn them off in **Settings → General**. See [Privacy](privacy.md) for network behavior.
+
+**View → Command Palette…** (`⇧⌘P`) lists commands. From there you can open headings (`⌃⌘O` opens them directly), recent files, and the Markdown files in the window's folders. **Change Theme** tries each theme on the front page as you move through the list.
+
+![The same rendered page in a dark theme](screenshots/reading-dark.png)
+
+Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the default light theme. Pages break between lines and table rows.
+
+## Edit on the page
+
+Turn on **Edit Page** (`⌘E`) to type directly into a Markdown page, tick task boxes, or use the format bar and **Format** menu. They offer bold, italic, strike, code, links, headings, lists, quotes, and code blocks. A new page is ready to edit and saves as Markdown. Saving rewrites changed blocks while keeping untouched Markdown, spacing, and line endings. Undo remains available after leaving Edit, zooming, or changing themes; the source pane has its own undo. While editing, misspelled words on the page, in table cells, and in callouts are underlined with spelling suggestions on right-click and are never autocorrected. Checking starts on. Code, math, link targets, and inline HTML tags stay unmarked, and reading mode shows no spell-check marks. Use **Edit → Spelling and Grammar** (`⌘:` for the Spelling and Grammar panel, `⌘;` to jump to the next misspelling, or **Check Spelling While Typing**) to review and accept fixes.
+
+Markdown markers become page structure as you type: `#` and a space start a heading, `-` starts a list, `1.` a numbered list, `[]` a task, and `>` a quote. A code fence or `---` followed by Return makes a code block or divider. Tab and Shift-Tab indent and outdent list items; Backspace at the start of one makes a paragraph.
+
+The **Insert** menu and the plus button add pictures, tables, code blocks, diagrams, formulas, dividers, and callouts. Type `/` on an empty line to see the same blocks. Continue typing to narrow the list, use the arrow keys to choose, and press Return.
+
+Drop or paste a picture to place it on the page. Hashbrown copies it into `images/` beside the page unless it is already in the page's folder, its repository, or a sidebar folder. A dropped file becomes a link. A pasted web address becomes a link named for the page's title, or links the selected text. Pasted Markdown with structure arrives as blocks.
+
+Use `⌘K` to link a web address, a heading on the page, or another Markdown file in the window's folders. Type `@` at the start of a word to link a heading on this page, a Markdown file in the window's folders, or a Markdown file beside this one. Links to Markdown files open in Hashbrown at the named section; `⌘`-click opens a new tab. In a table, Tab moves to the next cell and adds a row after the last cell. The table menu and context menu add or delete rows and columns and align columns. Click a callout's text or a formula to edit it; a callout's context menu changes its kind. Click a diagram, or choose **Format → Edit Diagram**, to edit its Mermaid source; `⌘↩` redraws it. Click an HTML block, or choose **Format → Edit HTML**, to edit its source; `⌘↩` applies it.
+
+VoiceOver reads task boxes as checkboxes and table and callout links as links, and can activate them. **Format → Toggle Task** (`⌥⌘↩`) also works from the keyboard.
+
+## Review files and links
+
+In a Git folder, green bars in the margin mark new blocks, amber bars mark changed blocks, and a red notch marks removed blocks. The toolbar counts changes. **View → Version History** lists committed versions. **View → Compare with Selected Version** (`⌃⌘D`) shows line changes beside the page. The sidebar also marks changed and new files.
+
+When a Markdown file that Git doesn’t track reloads from disk, change marks show what changed since the previous on-disk version. This also works outside a Git repository. Version history and comparison with committed versions require Git from Apple’s developer tools.
+
+**Check Links…** (`⌃⌘L`) lists links to missing files or headings, which are also underlined in red as you write. The check can ask web servers about web addresses. Find also searches diagram labels.
+
+Hashbrown reloads a file when another app or coding agent saves it, including in a background tab, unless the window has unsaved edits. **Open With** remembers the last app. The Dock menu lists recent files and can clear them.
+
+## Preview in Finder
+
+Hashbrown still bundles its Quick Look extension for Markdown, Quarto, JSON, YAML, CSV, and plain text. The extension is no longer maintained. **Settings → Quick Look** has per-type switches and a **Repair Quick Look** button.
+
+On macOS 26.5.1, Finder used Hashbrown’s preview. On macOS 27.3, Finder showed Apple’s Markdown preview even with Hashbrown’s extension selected. Open the file in Hashbrown to see images stored beside it.

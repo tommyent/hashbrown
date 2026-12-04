@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hashbrown — Markdown workspaces for Mac</title>
+  <meta name="description" content="Keep your agents’ Markdown in one workspace, see changes as they save, and edit on the page in a native Mac app.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Hashbrown — Markdown workspaces for Mac">
+  <meta property="og:description" content="Open a folder of Markdown and see what your agents change as they save.">
+  <meta property="og:url" content="https://tommyent.github.io/hashbrown/">
+  <meta property="og:image" content="https://tommyent.github.io/hashbrown/screenshots/workspace.png">
+  <link rel="canonical" href="https://tommyent.github.io/hashbrown/">
+  <link rel="icon" type="image/png" href="icon.png">
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #2b241e;
+      --muted: #5d5147;
+      --paper: #fffdf8;
+      --gold: #f5d986;
+      --rule: #bcaa91;
+      --measure: 75rem;
+      --display: Georgia, serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 1rem/1.55 "Avenir Next", system-ui, sans-serif;
+    }
+    ::selection { background: #934224; color: white; }
+    h1, h2, h3, p, figure { margin: 0; }
+    img { display: block; max-inline-size: 100%; block-size: auto; }
+    a { color: inherit; text-underline-offset: .22em; }
+    a:focus-visible { outline: 3px solid #934224; outline-offset: 4px; }
+    .wrap { inline-size: min(var(--measure), calc(100% - 2 * clamp(1.125rem, 4vw, 3rem))); margin-inline: auto; }
+    .masthead, .hero { background: var(--gold); }
+    .masthead .wrap, .end .wrap {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: .5rem 1.5rem;
+      padding-block: .9rem;
+    }
+    .masthead .wrap { border-block-end: 1px solid #a9874c; }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: .55rem;
+      text-decoration: none;
+      font-size: 1.2rem;
+      font-weight: 750;
+    }
+    .brand img { border-radius: .6rem; }
+    nav { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; }
+    nav a { display: inline-flex; align-items: center; min-block-size: 2.5rem; font-weight: 650; }
+    nav a:hover, .end a:hover { text-decoration-thickness: .14em; }
+    .hero {
+      padding-block: clamp(2.5rem, 5vw, 4.5rem) clamp(2rem, 4vw, 3.5rem);
+      padding-inline: clamp(1.125rem, 4vw, 3rem);
+    }
+    .hero .wrap { inline-size: min(var(--measure), 100%); }
+    .intro {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(15rem, 22rem);
+      align-items: center;
+      gap: 1.4rem clamp(1.75rem, 5vw, 5rem);
+    }
+    h1, h2 { font-family: var(--display); font-weight: 400; letter-spacing: -.035em; }
+    h1 { font-size: clamp(2.5rem, 5.3vw, 5rem); line-height: .99; }
+    h1 span { display: block; }
+    h2 { font-size: clamp(2rem, 3.8vw, 3.5rem); line-height: 1.04; text-wrap: balance; }
+    h3 { font-size: 1.15rem; line-height: 1.25; }
+    .pitch { max-inline-size: 46ch; font-size: clamp(1rem, 1.65vw, 1.22rem); }
+    .download {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-block-size: 2.9rem;
+      margin-block-start: .95rem;
+      padding: .6rem 1.05rem;
+      border-radius: .55rem;
+      background: var(--ink);
+      color: white;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .download:hover { background: #583423; }
+    .requirements { margin-block-start: .55rem; color: #544327; font-size: .9rem; }
+    .window { display: block; border-radius: .7rem; }
+    .window img { inline-size: 100%; border-radius: inherit; }
+    .workspace { max-inline-size: 66rem; margin: clamp(1.75rem, 4vw, 3.25rem) auto 0; }
+    .workspace img { box-shadow: 0 .8rem 2.3rem #51330c40; }
+    figcaption { margin-block-start: .6rem; color: var(--muted); font-size: .9rem; }
+    .workspace figcaption { color: #544327; }
+    .features, .gallery, .start { padding-block: clamp(2.65rem, 6vw, 5rem); }
+    .features, .gallery { border-block-end: 1px solid var(--rule); }
+    .features ul {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.5rem clamp(1.5rem, 5vw, 4rem);
+      margin: 1.6rem 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .features p, .gallery > p, .start p { margin-block-start: .55rem; color: var(--muted); }
+    .features p { max-inline-size: 36ch; }
+    .pair {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
+      gap: 1.6rem clamp(1rem, 3vw, 2rem);
+      margin-block-start: 1.5rem;
+    }
+    .pair img, .start img { box-shadow: 0 .4rem 1.2rem #51330c23; }
+    .start {
+      display: grid;
+      grid-template-columns: minmax(14rem, 1fr) minmax(0, 1.4fr);
+      align-items: center;
+      gap: 1.5rem clamp(2rem, 6vw, 7rem);
+    }
+    .start p { max-inline-size: 34ch; }
+    .end { background: var(--ink); color: var(--paper); }
+    .end a { display: inline-flex; align-items: center; min-block-size: 2.5rem; }
+    .end a:focus-visible { outline-color: var(--gold); }
+    .skip {
+      position: absolute;
+      inset: .5rem auto auto .5rem;
+      translate: 0 -150%;
+      background: var(--paper);
+      padding: .6rem;
+    }
+    .skip:focus { translate: 0; }
+    @media (max-width: 59rem) {
+      .intro { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 42rem) {
+      .features ul, .pair, .start { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main" class="skip">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="icon.png" width="40" height="40" alt="">Hashbrown</a>
+      <nav aria-label="Main">
+        <a href="https://github.com/tommyent/hashbrown">GitHub</a>
+        <a href="https://github.com/tommyent/hashbrown/releases/latest/download/Hashbrown.dmg">Download</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero" aria-labelledby="headline">
+      <div class="wrap">
+        <div class="intro">
+          <h1 id="headline"><span>Your agents write.</span> You see what changed.</h1>
+          <div>
+            <p class="pitch">A native Markdown app for Mac. Keep your agents’ files in one workspace, see changes as they save, and edit right on the page.</p>
+            <a class="download" href="https://github.com/tommyent/hashbrown/releases/latest/download/Hashbrown.dmg">Download for Mac</a>
+            <p class="requirements">macOS 14.0 or later, Apple silicon</p>
+          </div>
+        </div>
+        <figure class="workspace">
+          <a class="window" href="screenshots/workspace.png"><img src="screenshots/workspace.png" width="1260" height="752" fetchpriority="high" alt="A release brief beside its workspace folders in Hashbrown, with a margin mark highlighting an updated checklist."></a>
+          <figcaption>Hashbrown marks the checklist change as soon as the file updates on disk.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section class="features wrap" aria-labelledby="features">
+      <h2 id="features">From a folder to a workspace</h2>
+      <ul>
+        <li><h3>Browse folders</h3><p>Search across your notes, including Markdown files that Git ignores. Save the folders as a workspace.</p></li>
+        <li><h3>Watch changes arrive</h3><p>Pages with no unsaved edits reload when another app saves the file. Marks in the margin show what changed.</p></li>
+        <li><h3>Use the CLI</h3><p>Open a heading, check links, list a document’s outline, or export a PDF with <code>hashbrown</code>.</p></li>
+      </ul>
+    </section>
+    <section class="gallery wrap" aria-labelledby="gallery">
+      <h2 id="gallery">Read and edit on the page</h2>
+      <p>Work with task lists, tables, math, code, and Mermaid diagrams in light or dark themes.</p>
+      <div class="pair">
+        <figure>
+          <a class="window" href="screenshots/reading-light.png"><img src="screenshots/reading-light.png" width="1040" height="790" loading="lazy" alt="A light Markdown page with a task list, callout, table, and Mermaid flowchart."></a>
+          <figcaption>Light theme</figcaption>
+        </figure>
+        <figure>
+          <a class="window" href="screenshots/reading-dark.png"><img src="screenshots/reading-dark.png" width="1040" height="790" loading="lazy" alt="The same Markdown page and its flowchart in a dark theme."></a>
+          <figcaption>Dark theme</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section class="start wrap" aria-labelledby="start">
+      <div>
+        <h2 id="start">Pick up where you left off</h2>
+        <p>Open a saved workspace, return to a recent file, or start with a folder.</p>
+      </div>
+      <a class="window" href="screenshots/start-window.png"><img src="screenshots/start-window.png" width="780" height="552" loading="lazy" alt="The Hashbrown start window with recent files, folders, and saved workspaces."></a>
+    </section>
+  </main>
+  <footer class="end">
+    <div class="wrap">
+      <span>Hashbrown for Mac</span>
+      <nav aria-label="Footer">
+        <a href="https://github.com/tommyent/hashbrown">GitHub</a>
+        <a href="https://github.com/tommyent/hashbrown/blob/main/docs/README.md">Docs</a>
+        <a href="https://github.com/tommyent/hashbrown/releases/latest/download/Hashbrown.dmg">Download</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

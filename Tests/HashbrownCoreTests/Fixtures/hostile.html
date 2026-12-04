@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head>
+<style>
+  @import "https://example.invalid/remote.css";
+  body { background-image: url(https://example.invalid/tracker.png); }
+  .safe { background-image: url(local.png); }
+</style>
+</head><body>
+<h1>Report</h1>
+<table><tr><th>Metric</th><th>Value</th></tr><tr><td>Checks</td><td>2</td></tr></table>
+<pre><code>print("safe")</code></pre>
+<ul><li>One</li><li>Two</li></ul>
+<script>window.evil = true</script>
+<img src="https://example.invalid/remote.png" alt="remote">
+<img src="local.png" alt="local">
+<img src="../outside.png" alt="outside">
+<form action="https://example.invalid/submit"><input name="secret"><button>Send</button></form>
+<iframe src="https://example.invalid/frame"></iframe>
+<object data="file:///etc/passwd"></object>
+<a href="file:///etc/passwd">outside file</a>
+<a href="https://example.com/report">report link</a>
+</body></html>

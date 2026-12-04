@@ -1,0 +1,156 @@
+import AppKit
+
+/// Folding and line numbers for a JSON page (Fable F9: 9,000 fields with neither). The text is never changed: a folded
+/// object's lines get no height and no glyphs (`HBTextView`'s layout delegate), and the gutter left of the text draws
+/// the numbers and the fold triangles.
+extension PageController {
+    /// Folds or unfolds the object or array that opens on `line` (from 0).
+    func toggleFold(line: Int) {
+        guard jsonFolds.contains(where: { $0.openLine == line }) else { return }
+        if foldedLines.contains(line) { foldedLines.remove(line) } else { foldedLines.insert(line) }
+        applyFolds()
+    }
+
+    /// The fold opening on the caret's line, or else the innermost one the caret is in: folded with `fold`, else unfolded.
+    func foldAtCaret(_ fold: Bool) {
+        guard let textView, kind == .json else { return }
+        let caret = textView.selectedRange().location
+        let line = lineNumber(at: caret) - 1
+        let here = jsonFolds.first { $0.openLine == line } ?? jsonFolds.last { NSLocationInRange(caret, $0.hidden) }
+        guard let here, foldedLines.contains(here.openLine) != fold else { return }
+        toggleFold(line: here.openLine)
+    }
+
+    func unfoldAll() {
+        guard !foldedLines.isEmpty else { return }
+        foldedLines = []
+        applyFolds()
+    }
+
+    /// Unfolds whatever hides `range`: Find, a field jump and Show go to text that may be folded away.
+    func unfold(containing range: NSRange) {
+        let hiding = jsonFolds.filter {
+            foldedLines.contains($0.openLine) && (NSIntersectionRange($0.hidden, range).length > 0 || NSLocationInRange(range.location, $0.hidden))
+        }
+        guard !hiding.isEmpty else { return }
+        hiding.forEach { foldedLines.remove($0.openLine) }
+        applyFolds()
+    }
+
+    /// The folded ranges the page leaves out, outermost only, in order.
+    var hiddenRanges: [NSRange] {
+        var ranges: [NSRange] = []
+        for fold in jsonFolds where foldedLines.contains(fold.openLine) {
+            if let last = ranges.last, NSMaxRange(fold.hidden) <= NSMaxRange(last) { continue }
+            ranges.append(fold.hidden)
+        }
+        return ranges
+    }
+
+    /// Lays the page out again with the folds as they are now, the caret moved out of anything just hidden.
+    func applyFolds() {
+        guard let textView, let layout = textView.layoutManager, let storage = textView.textStorage else { return }
+        textView.foldedRanges = hiddenRanges
+        let all = NSRange(location: 0, length: storage.length)
+        layout.invalidateGlyphs(forCharacterRange: all, changeInLength: 0, actualCharacterRange: nil)
+        layout.invalidateLayout(forCharacterRange: all, actualCharacterRange: nil)
+        let caret = textView.selectedRange().location
+        if let hidden = textView.foldedRanges.first(where: { NSLocationInRange(caret, $0) }) {
+            textView.setSelectedRange(NSRange(location: max(0, hidden.location - 1), length: 0))
+        }
+        textView.needsDisplay = true
+    }
+
+    /// The line `index` is on, from 1, as the gutter numbers it.
+    func lineNumber(at index: Int) -> Int {
+        var low = 0, high = jsonLineStarts.count - 1
+        guard high >= 0 else { return 1 }
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if jsonLineStarts[middle] <= index { low = middle } else { high = middle - 1 }
+        }
+        return low + 1
+    }
+}
+
+extension HBTextView {
+    /// Whether `index` is in a folded range (`foldedRanges` is in order and doesn't overlap).
+    func isFolded(_ index: Int) -> Bool {
+        var low = 0, high = foldedRanges.count - 1
+        while low <= high {
+            let middle = (low + high) / 2
+            let range = foldedRanges[middle]
+            if index < range.location { high = middle - 1 } else if index >= NSMaxRange(range) { low = middle + 1 } else { return true }
+        }
+        return false
+    }
+
+    /// The gutter's width for this page: room for the last line's number and a fold triangle. None but for JSON.
+    var jsonGutter: CGFloat {
+        guard let page, page.kind == .json, !page.jsonLineStarts.isEmpty else { return 0 }
+        let digits = CGFloat(String(page.jsonLineStarts.count).count)
+        return ceil(digits * 7.2 * page.zoom + 30 * page.zoom)
+    }
+
+    /// The line numbers and fold triangles beside the lines in `rect`, and a folded object's closing ("… },") after
+    /// its opening line.
+    func drawJSONGutter(in rect: NSRect) {
+        guard let page, let layoutManager, let textContainer, !page.jsonLineStarts.isEmpty else { return }
+        let origin = textContainerOrigin
+        let zoom = page.zoom
+        let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
+        let number: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11 * zoom, weight: .regular), .foregroundColor: page.theme.muted]
+        let closing: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: HBMetrics.body(zoom) * 0.9, weight: .regular), .foregroundColor: page.theme.muted]
+        let folds = Dictionary(page.jsonFolds.map { ($0.openLine, $0) }, uniquingKeysWith: { first, _ in first })
+        let right = origin.x - 8 * zoom
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, used, _, range, _ in
+            guard fragment.height > 0 else { return }
+            let start = layoutManager.characterIndexForGlyph(at: range.location)
+            let line = page.lineNumber(at: start)
+            // A wrapped line's later parts get no number.
+            guard page.jsonLineStarts[line - 1] == start else { return }
+            let label = NSAttributedString(string: "\(line)", attributes: number)
+            let size = label.size()
+            let y = origin.y + fragment.minY + (fragment.height - size.height) / 2
+            label.draw(at: NSPoint(x: right - size.width, y: y))
+            guard let fold = folds[line - 1] else { return }
+            let folded = page.foldedLines.contains(fold.openLine)
+            page.theme.muted.setFill()
+            Self.triangle(folded: folded, in: NSRect(x: right - size.width - 14 * zoom, y: origin.y + fragment.midY - 4 * zoom, width: 8 * zoom, height: 8 * zoom)).fill()
+            if folded {
+                let tail = NSAttributedString(string: " … " + fold.closing, attributes: closing)
+                tail.draw(at: NSPoint(x: origin.x + used.maxX, y: origin.y + fragment.minY + (fragment.height - tail.size().height) / 2))
+            }
+        }
+    }
+
+    /// ▸ when folded, ▾ when open.
+    static func triangle(folded: Bool, in box: NSRect) -> NSBezierPath {
+        let path = NSBezierPath()
+        if folded {
+            path.move(to: NSPoint(x: box.minX, y: box.minY))
+            path.line(to: NSPoint(x: box.maxX, y: box.midY))
+            path.line(to: NSPoint(x: box.minX, y: box.maxY))
+        } else {
+            path.move(to: NSPoint(x: box.minX, y: box.minY))
+            path.line(to: NSPoint(x: box.maxX, y: box.minY))
+            path.line(to: NSPoint(x: box.midX, y: box.maxY))
+        }
+        path.close()
+        return path
+    }
+
+    /// The fold a click in the gutter, or on a folded object's closing after its line, is for.
+    func foldLine(at point: NSPoint) -> Int? {
+        guard let page, page.kind == .json, let layoutManager, let textContainer else { return nil }
+        let origin = textContainerOrigin
+        let inside = NSPoint(x: max(0, point.x - origin.x), y: point.y - origin.y)
+        let glyph = layoutManager.glyphIndex(for: inside, in: textContainer)
+        let used = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        let line = page.lineNumber(at: layoutManager.characterIndexForGlyph(at: glyph)) - 1
+        guard let fold = page.jsonFolds.first(where: { $0.openLine == line }) else { return nil }
+        let inGutter = point.x < origin.x && point.x >= origin.x - jsonGutter
+        let onClosing = page.foldedLines.contains(line) && point.x > origin.x + used.maxX
+        return inGutter || onClosing ? fold.openLine : nil
+    }
+}
