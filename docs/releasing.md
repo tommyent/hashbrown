@@ -17,3 +17,5 @@ Use `scripts/release.sh --dry-run` to build a signed, unnotarized `dist/Hashbrow
 Hashbrown uses Sparkle and reads its [appcast on GitHub Pages](https://tommyent.github.io/hashbrown/appcast.xml). Before publishing the appcast, create the GitHub release tagged `v<version>` (for 1.0.0, `v1.0.0`) and upload both `dist/Hashbrown-<version>.dmg` and `dist/Hashbrown.dmg` to it. The appcast's download points to the versioned file, and the download links in the README and on the site point to `Hashbrown.dmg` in the latest release. Then publish `dist/updates/appcast.xml` as `docs/appcast.xml`. The appcast entry already holds the versioned DMG's Sparkle EdDSA signature and length. Keep the Sparkle private key in the release Keychain.
 
 After the site updates, fetch the appcast from its public URL and confirm the enclosure URL downloads the published DMG. Confirm `https://github.com/tommyent/hashbrown/releases/latest/download/Hashbrown.dmg` downloads the same bytes. Use an older installed build to check for the update.
+
+For supporter keys, see [Issue keys](key-issuing.md).
