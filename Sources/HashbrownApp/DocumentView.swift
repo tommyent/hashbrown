@@ -17,6 +17,8 @@ struct DocumentView: View {
     @State private var outlineExpanded = true
     @State private var searchRequests = 0
     @State private var savingWorkspace = false
+    /// The share of the row the Markdown or Compare has beside the page.
+    @State private var besideShare: CGFloat = 0.5
     /// The least room for the page and a pane beside it, each about 320 points.
     static let roomForTwoPanes: CGFloat = 640
 
@@ -171,23 +173,39 @@ struct DocumentView: View {
                             }
                         }
                 } else {
-                    // One split for every view of the page, so the page stays as the panes beside it come and go: each
-                    // used to make the page again, back at the top.
-                    HSplitView {
-                        if page.showSource, page.kind == .markdown {
-                            SourcePane(text: $page.sourceText, editable: page.editing, theme: page.theme,
-                                       matchingRange: page.matchingSourceRange, onEdit: { page.sourceEdited($0) },
-                                       onSelection: { page.sourceSelectionChanged($0) })
-                                .frame(minWidth: 240)
-                        } else if page.showDiff, page.kind == .markdown {
-                            ComparePane(page: page)
-                                .frame(minWidth: 240)
-                        }
-                        pageView.frame(minWidth: page.showHistory && page.kind == .markdown ? 360 : nil)
-                        if page.showHistory, page.kind == .markdown {
-                            VersionHistoryPanel(page: page).frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
+                    // One row for every view of the page, so the page stays as the panes beside it come and go: each
+                    // used to make the page again, back at the top. The Markdown or Compare has a share of the row
+                    // and a divider of the app's own (`PaneDivider`). In SwiftUI's split with the page, the pane
+                    // opened at whatever share SwiftUI worked out: all but 100 points of the window with folders
+                    // in the sidebar, 240 when the Markdown took Compare's place.
+                    GeometryReader { row in
+                        HStack(spacing: 0) {
+                            if page.kind == .markdown, page.showSource || page.showDiff {
+                                let room = row.size.width - PaneDivider.thickness
+                                let pane = besideWidth(in: room)
+                                Group {
+                                    if page.showSource {
+                                        SourcePane(text: $page.sourceText, editable: page.editing, theme: page.theme,
+                                                   matchingRange: page.matchingSourceRange, onEdit: { page.sourceEdited($0) },
+                                                   onSelection: { page.sourceSelectionChanged($0) })
+                                    } else {
+                                        ComparePane(page: page)
+                                    }
+                                }
+                                .frame(width: pane)
+                                PaneDivider(width: pane, theme: page.theme) { besideShare = $0 / max(1, room) }
+                                    .frame(width: PaneDivider.thickness)
+                            }
+                            HSplitView {
+                                pageView.frame(minWidth: page.showHistory && page.kind == .markdown ? 360 : nil)
+                                if page.showHistory, page.kind == .markdown {
+                                    VersionHistoryPanel(page: page).frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
+                                }
+                            }
                         }
                     }
+                    // Half each whenever a pane opens, wherever the divider was dragged to before.
+                    .onChange(of: [page.showSource, page.showDiff]) { _, _ in besideShare = 0.5 }
                 }
             }
             .overlay(alignment: .top) { ThemeWash(theme: page.theme, fading: true) }
@@ -210,6 +228,12 @@ struct DocumentView: View {
         .tint(Color(nsColor: page.theme.accent))
     }
 
+    /// How wide the pane beside the page is in `room` (the row without the divider): its share, never under 240
+    /// points, and leaving the page 240 (with the history beside it, the 620 the two need).
+    private func besideWidth(in room: CGFloat) -> CGFloat {
+        max(240, min(besideShare * room, room - (page.showHistory ? 620 : 240))).rounded()
+    }
+
     private var pageView: some View {
         PageRepresentable(page: page)
             .overlay(alignment: .topTrailing) { findBar }
@@ -225,6 +249,69 @@ struct DocumentView: View {
                 .padding(.trailing, 16)
         }
     }
+}
+
+/// The line between the pane beside the page and the page, in a strip of its own that moves it: no text view has
+/// the pointer while it's on the strip, and a drag keeps the resize cursor until the button is let go.
+struct PaneDivider: NSViewRepresentable {
+    static let thickness: CGFloat = 7
+    /// The pane's width as it's drawn, which a drag starts from.
+    let width: CGFloat
+    let theme: HBTheme
+    let resize: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> PaneDividerView { PaneDividerView() }
+
+    func updateNSView(_ view: PaneDividerView, context: Context) {
+        view.width = width
+        view.theme = theme
+        view.resize = resize
+        view.needsDisplay = true
+    }
+}
+
+final class PaneDividerView: NSView {
+    var width: CGFloat = 0
+    var theme = HBTheme.paper
+    var resize: ((CGFloat) -> Void)?
+    private var dragOrigin: CGFloat?
+    private var dragWidth: CGFloat = 0
+
+    /// The pane's colour up to the line and the page's after it, so the strip reads as the edges of the two.
+    override func draw(_ dirtyRect: NSRect) {
+        let line = (bounds.midX - 0.5).rounded()
+        theme.codeBackground.setFill()
+        NSRect(x: 0, y: 0, width: line, height: bounds.height).fill()
+        theme.paper.setFill()
+        NSRect(x: line, y: 0, width: bounds.width - line, height: bounds.height).fill()
+        theme.rule.setFill()
+        NSRect(x: line, y: 0, width: 1, height: bounds.height).fill()
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    // In the window's coordinates: this view moves as the pane grows (see `OutlineResizeView`). The views that
+    // change size under a drag would each put their own cursor back, so the window's cursor rects are off for it.
+    override func mouseDown(with event: NSEvent) {
+        dragOrigin = event.locationInWindow.x
+        dragWidth = width
+        window?.disableCursorRects()
+        NSCursor.resizeLeftRight.set()
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let dragOrigin else { return }
+        resize?(dragWidth + event.locationInWindow.x - dragOrigin)
+    }
+    override func mouseUp(with event: NSEvent) {
+        dragOrigin = nil
+        window?.enableCursorRects()
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .splitter }
+    override func accessibilityLabel() -> String? { "Resize the pane beside the page" }
+    override func accessibilityValue() -> Any? { Int(width) }
+    override func accessibilityPerformIncrement() -> Bool { resize?(width + 20); return true }
+    override func accessibilityPerformDecrement() -> Bool { resize?(width - 20); return true }
 }
 
 /// The page's lines against the version compared with, under a line that says which version that is. The line sits

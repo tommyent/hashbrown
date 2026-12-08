@@ -2775,8 +2775,33 @@ import WebKit
         settle { pageScroll().map { $0.contentView.bounds.minY > 0 } == true && !sidebarShown() }
         let now = pageScroll()
         expect(!sidebarShown(), "Markdown Beside the Page in an 820-point window hides the sidebar, not the page")
+        // With folders in the sidebar the Markdown took all but 100 points of the window.
+        func markdownWidth() -> CGFloat { views(SourceTextView.self, in: window.contentView).first?.enclosingScrollView?.frame.width ?? 0 }
+        let markdown = markdownWidth()
+        expect(markdown > 0 && abs(markdown - (now?.frame.width ?? 0)) <= 2, "and the Markdown and the page have half the window each",
+               "Markdown \(markdown), page \(now?.frame.width ?? -1)")
         expect((now?.contentView.bounds.minY ?? 0) > 0 && page.currentHeading == reading,
                "and the page stays where it was read", "at \(now?.contentView.bounds.minY ?? -1), heading \(String(describing: page.currentHeading)) was \(String(describing: reading))")
+        // The divider between them, dragged as the mouse drags it.
+        guard let divider = views(PaneDividerView.self, in: window.contentView).first else {
+            return expect(false, "the Markdown and the page have a divider between them")
+        }
+        func mouse(_ type: NSEvent.EventType, x: CGFloat) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 300), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let grabbed = divider.convert(NSPoint(x: divider.bounds.midX, y: 0), to: nil).x
+        divider.mouseDown(with: mouse(.leftMouseDown, x: grabbed))
+        divider.mouseDragged(with: mouse(.leftMouseDragged, x: grabbed + 100))
+        divider.mouseUp(with: mouse(.leftMouseUp, x: grabbed + 100))
+        settle { abs(markdownWidth() - markdown - 100) <= 2 }
+        expect(abs(markdownWidth() - markdown - 100) <= 2, "dragging the divider 100 points makes the Markdown 100 points wider",
+               "\(markdownWidth()) from \(markdown)")
+        page.toggleSource()
+        settle { views(SourceTextView.self, in: window.contentView).isEmpty }
+        page.toggleSource()
+        settle { abs(markdownWidth() - markdown) <= 2 }
+        expect(abs(markdownWidth() - markdown) <= 2, "and opened again, the Markdown has half the window once more", "\(markdownWidth())")
     }
 
     static func checkOutlineResize() {
