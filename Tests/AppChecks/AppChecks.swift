@@ -8226,49 +8226,54 @@ import WebKit
                && !standaloneSource.validateUserInterfaceItem(srcGrammarItem),
                "SourceTextView disables autocorrect and grammar checking explicitly")
 
-        let splitWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 960, height: 640),
-                                   styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        splitWindow.isReleasedWhenClosed = false
-        let splitHost = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "Last paragraph wrod thier\n")), fileURL: nil))
-        splitWindow.contentView = splitHost
-        defer {
-            splitWindow.contentView = nil
-            splitWindow.close()
-        }
         func findViews<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
             guard let view else { return [] }
             return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { findViews(type, in: $0) }
         }
-        let splitReady = waitUntil { !findViews(HBTextView.self, in: splitWindow.contentView).isEmpty }
-        if splitReady, let splitPageView = findViews(HBTextView.self, in: splitWindow.contentView).first,
-           let splitController = splitPageView.page {
-            splitController.setEditing(true)
-            splitController.toggleSource()
-            let sawSource = waitUntil {
-                splitWindow.layoutIfNeeded()
-                return !findViews(SourceTextView.self, in: splitWindow.contentView).isEmpty
+        do {
+            let splitWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 960, height: 640),
+                                       styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            splitWindow.isReleasedWhenClosed = false
+            let splitHost = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "Last paragraph wrod thier\n")), fileURL: nil))
+            splitWindow.contentView = splitHost
+            var mountedSplitController: PageController?
+            defer {
+                mountedSplitController?.setEditing(false)
+                splitWindow.contentView = nil
+                splitWindow.close()
             }
-            if sawSource, let liveSource = findViews(SourceTextView.self, in: splitWindow.contentView).first {
-                expect(!liveSource.isAutomaticSpellingCorrectionEnabled && !liveSource.isGrammarCheckingEnabled,
-                       "Markdown Beside the Page (SourceTextView) disables autocorrect and grammar checking in a document window")
-                // Place the page caret at the end of "Last paragraph wrod thier" and focus SourceTextView,
-                // then append " thier wrod" via sourceEdited: both "thier" and both "wrod" must be underlined.
-                let beforeLen = (splitPageView.string as NSString).length
-                splitPageView.setSelectedRange(NSRange(location: beforeLen, length: 0))
-                splitWindow.makeFirstResponder(liveSource)
-                splitController.sourceEdited("Last paragraph wrod thier thier wrod\n")
-                let sawSplitMarks = waitUntil {
-                    let texts = spellingMarks(in: splitPageView).map(\.text)
-                    return texts.filter { $0 == "thier" }.count == 2 && texts.filter { $0 == "wrod" }.count == 2
+            let splitReady = waitUntil { !findViews(HBTextView.self, in: splitWindow.contentView).isEmpty }
+            if splitReady, let splitPageView = findViews(HBTextView.self, in: splitWindow.contentView).first,
+               let splitController = splitPageView.page {
+                mountedSplitController = splitController
+                splitController.setEditing(true)
+                splitController.toggleSource()
+                let sawSource = waitUntil {
+                    splitWindow.layoutIfNeeded()
+                    return !findViews(SourceTextView.self, in: splitWindow.contentView).isEmpty
                 }
-                expect(sawSplitMarks,
-                       "misspellings typed in Markdown Beside the Page are underlined on the page even next to the page caret",
-                       "\(spellingMarks(in: splitPageView))")
+                if sawSource, let liveSource = findViews(SourceTextView.self, in: splitWindow.contentView).first {
+                    expect(!liveSource.isAutomaticSpellingCorrectionEnabled && !liveSource.isGrammarCheckingEnabled,
+                           "Markdown Beside the Page (SourceTextView) disables autocorrect and grammar checking in a document window")
+                    // Place the page caret at the end of "Last paragraph wrod thier" and focus SourceTextView,
+                    // then append " thier wrod" via sourceEdited: both "thier" and both "wrod" must be underlined.
+                    let beforeLen = (splitPageView.string as NSString).length
+                    splitPageView.setSelectedRange(NSRange(location: beforeLen, length: 0))
+                    splitWindow.makeFirstResponder(liveSource)
+                    splitController.sourceEdited("Last paragraph wrod thier thier wrod\n")
+                    let sawSplitMarks = waitUntil {
+                        let texts = spellingMarks(in: splitPageView).map(\.text)
+                        return texts.filter { $0 == "thier" }.count == 2 && texts.filter { $0 == "wrod" }.count == 2
+                    }
+                    expect(sawSplitMarks,
+                           "misspellings typed in Markdown Beside the Page are underlined on the page even next to the page caret",
+                           "\(spellingMarks(in: splitPageView))")
+                } else {
+                    expect(false, "Markdown Beside the Page creates a SourceTextView when toggled on")
+                }
             } else {
-                expect(false, "Markdown Beside the Page creates a SourceTextView when toggled on")
+                expect(false, "document window mounts HBTextView for source-pane spell checks")
             }
-        } else {
-            expect(false, "document window mounts HBTextView for source-pane spell checks")
         }
 
         // 7. ⌘; / ⌘: parity with underlines (automatic language flags "grammer" identically to requestChecking,
@@ -8365,6 +8370,13 @@ import WebKit
             expect(edgeHit == "grammer",
                    "Check Document Now (⌘;) finds a misspelling at the 4 KB chunk boundary", edgeHit)
         }
+
+        // Shut down earlier mounted Edit views before simulating a cold SpellService so their deferred AppKit
+        // NSTextCheckingController timers cannot fire mid-check and mark SpellService ready prematurely.
+        tablePage.controller.setEditing(false)
+        calloutPage.controller.setEditing(false)
+        tableWindow.contentView = nil
+        calloutWindow.contentView = nil
 
         // 8. Cold spell service readiness gate: an orthography-only empty reply (`dominantLanguage == "en"`,
         //    zero `.spelling` results) is never cached as checked; once the canary flags "recieve", both
@@ -9718,6 +9730,36 @@ import WebKit
         let quickest = times.min() ?? 999
         expect(quickest < 80, "typing in a 1,500-paragraph file with a comment stays fast",
                "keystrokes \(times.map { Int($0) }) ms")
+
+        // Item 10: selection changes on an unrelated page do not scan another 300 KB page's storage, and
+        // `commentableSelectionRange()` at the end of a 300 KB page stays O(1) instead of scanning every run.
+        let bigBlock = """
+        ```swift
+        func sampleFn(arg: Int) -> String {
+            let first = "alpha beta gamma delta epsilon"
+            let second = "zeta eta theta iota kappa"
+            return first + second
+        }
+        ```
+
+        """
+        let bigDoc = Page(String(repeating: bigBlock, count: 1_500) + "Final sentence here.\n")
+        let bigEndRange = (bigDoc.view.string as NSString).range(of: "sentence")
+        bigDoc.view.setSelectedRange(bigEndRange)
+        let tRange0 = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<5 { _ = bigDoc.controller.commentableSelectionRange() }
+        let rangeMS = (CFAbsoluteTimeGetCurrent() - tRange0) * 1000 / 5
+        expect(rangeMS < 5, "commentableSelectionRange at the end of a 300 KB page stays O(1)",
+               String(format: "%.1f ms/call", rangeMS))
+        let tOther0 = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<6 {
+            let other = Page("Short page.\n")
+            other.view.setSelectedRange(NSRange(location: 0, length: 5))
+        }
+        let otherMS = (CFAbsoluteTimeGetCurrent() - tOther0) * 1000
+        expect(otherMS < 100, "selection notifications on unrelated pages do not re-scan a live 300 KB page",
+               String(format: "%.1f ms for 6 pages", otherMS))
+        _ = bigDoc
 
         // Finding 8: clicking washed words opens the thread in reading mode, not in Edit (where clicks place the caret).
         arrowPage.controller.setEditing(false)

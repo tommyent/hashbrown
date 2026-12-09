@@ -452,10 +452,10 @@ extension PageController {
     }
 
     func widgetSelectionDidChangeForStats(from editor: NSTextView) {
-        updateCanComment()
         guard let textView, editor !== textView,
-              editor.window != nil, editor.window === textView.window,
-              editor.isDescendant(of: textView) else { return }
+              editor.window != nil, editor.window === textView.window else { return }
+        updateCanComment()
+        guard editor.isDescendant(of: textView) else { return }
         guard editor.selectedRange().length > 0 else {
             clearSelectionStats()
             return

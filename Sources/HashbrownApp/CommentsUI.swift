@@ -427,38 +427,38 @@ extension PageController {
                 HBKey.code, HBKey.math, HBKey.image, HBKey.footnote, HBKey.verbatim, HBKey.shownForTag
             ]
             for key in atomicKeys {
-                if start > 0, start < storage.length {
+                if start > 0, start < storage.length,
+                   let val = storage.attribute(key, at: start, effectiveRange: nil),
+                   let prev = storage.attribute(key, at: start - 1, effectiveRange: nil),
+                   sameAtomic(val, prev) {
                     var run = NSRange()
-                    if let val = storage.attribute(key, at: start, longestEffectiveRange: &run, in: full),
-                       let prev = storage.attribute(key, at: start - 1, effectiveRange: nil),
-                       sameAtomic(val, prev) {
-                        start = run.location
-                    }
+                    _ = storage.attribute(key, at: start, longestEffectiveRange: &run, in: full)
+                    start = run.location
                 }
-                if end > 0, end < storage.length {
+                if end > 0, end < storage.length,
+                   let val = storage.attribute(key, at: end - 1, effectiveRange: nil),
+                   let next = storage.attribute(key, at: end, effectiveRange: nil),
+                   sameAtomic(val, next) {
                     var run = NSRange()
-                    if let val = storage.attribute(key, at: end - 1, longestEffectiveRange: &run, in: full),
-                       let next = storage.attribute(key, at: end, effectiveRange: nil),
-                       sameAtomic(val, next) {
-                        end = NSMaxRange(run)
-                    }
+                    _ = storage.attribute(key, at: end - 1, longestEffectiveRange: &run, in: full)
+                    end = NSMaxRange(run)
                 }
             }
-            if start > 0, start < storage.length {
+            if start > 0, start < storage.length,
+               let mark = storage.attribute(HBKey.tag, at: start, effectiveRange: nil) as? InlineTagMark,
+               let prev = storage.attribute(HBKey.tag, at: start - 1, effectiveRange: nil) as? InlineTagMark,
+               mark === prev {
                 var run = NSRange()
-                if let mark = storage.attribute(HBKey.tag, at: start, longestEffectiveRange: &run, in: full) as? InlineTagMark,
-                   let prev = storage.attribute(HBKey.tag, at: start - 1, effectiveRange: nil) as? InlineTagMark,
-                   mark === prev {
-                    start = mark.neverShow ? NSMaxRange(run) : run.location
-                }
+                _ = storage.attribute(HBKey.tag, at: start, longestEffectiveRange: &run, in: full)
+                start = mark.neverShow ? NSMaxRange(run) : run.location
             }
-            if end > 0, end < storage.length {
+            if end > 0, end < storage.length,
+               let mark = storage.attribute(HBKey.tag, at: end - 1, effectiveRange: nil) as? InlineTagMark,
+               let next = storage.attribute(HBKey.tag, at: end, effectiveRange: nil) as? InlineTagMark,
+               mark === next {
                 var run = NSRange()
-                if let mark = storage.attribute(HBKey.tag, at: end - 1, longestEffectiveRange: &run, in: full) as? InlineTagMark,
-                   let next = storage.attribute(HBKey.tag, at: end, effectiveRange: nil) as? InlineTagMark,
-                   mark === next {
-                    end = mark.neverShow ? run.location : NSMaxRange(run)
-                }
+                _ = storage.attribute(HBKey.tag, at: end - 1, longestEffectiveRange: &run, in: full)
+                end = mark.neverShow ? run.location : NSMaxRange(run)
             }
         }
 
