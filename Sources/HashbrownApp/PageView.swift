@@ -66,6 +66,7 @@ final class PageController: ObservableObject {
     var pageCountRuns = 0
     var selectionCountRuns = 0
     private var widgetSelectionToken: NotificationToken?
+    private var undoTokens: [NotificationToken] = []
     private var wordCountVisibilityToken: NotificationToken?
     private var spellCheckingToken: NotificationToken?
     @Published var jsonKeyQuery = ""
@@ -274,8 +275,8 @@ final class PageController: ObservableObject {
 
     /// Set for files that aren't UTF-8. Saving would rewrite their bytes, so they open read-only.
     var lossy = false
-    /// Undo entries recorded before a re-render carry the old zoom and theme; an undo then re-renders.
-    private var staleUndo = false
+    /// Undo entries recorded before a re-render carry the old zoom and theme; an undo on that manager then re-renders.
+    private weak var staleUndoManager: UndoManager?
 
     /// JSON is shown re-indented, and non-UTF-8 text would be re-encoded: saving either would rewrite the file.
     var canToggleEditing: Bool { kind != .json && kind != .html && !lossy }
@@ -306,10 +307,10 @@ final class PageController: ObservableObject {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isGrammarCheckingEnabled = false
         textView.layoutManager?.delegate = textView
-        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+        undoTokens = [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange].map { name in
+            NotificationToken(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated { self?.undoApplied(note.object as? UndoManager) }
-            }
+            })
         }
         widgetSelectionToken = NotificationToken(NotificationCenter.default.addObserver(
             forName: NSTextView.didChangeSelectionNotification, object: nil, queue: .main
@@ -321,7 +322,7 @@ final class PageController: ObservableObject {
     }
 
     private func undoApplied(_ manager: UndoManager?) {
-        guard staleUndo, let manager, manager === textView?.undoManager else { return }
+        guard let manager, manager === staleUndoManager else { return }
         DispatchQueue.main.async { [weak self] in self?.rebuild(keepUndo: true) }
     }
 
@@ -451,7 +452,9 @@ final class PageController: ObservableObject {
         pendingEdit = nil
         editsSinceRead = 0
         if keepUndo && sameText {
-            staleUndo = staleUndo || undo?.canUndo == true || undo?.canRedo == true
+            if undo?.canUndo == true || undo?.canRedo == true {
+                staleUndoManager = undo
+            }
         } else if keepUndo, let undo, let storage = textView.textStorage {
             // New text from a table or diagram step, or undoing one. Typing steps name ranges in the text just
             // replaced, so they go; table and diagram steps restore whole files and stay. Never while an undo or
@@ -461,10 +464,10 @@ final class PageController: ObservableObject {
             } else {
                 undo.removeAllActions(withTarget: storage)
             }
-            staleUndo = false
+            staleUndoManager = nil
         } else {
             undo?.removeAllActions()
-            staleUndo = false
+            staleUndoManager = nil
         }
         textView.isEditable = editing
         textView.allowsUndo = editing || kind == .markdown
@@ -508,9 +511,12 @@ final class PageController: ObservableObject {
             document = MarkdownBridge.document(from: textView.textStorage ?? NSAttributedString(), previous: document, shown: &shown, edit: edit, archive: archive)
             if document.definitions != definitions { follow(document.definitions) }
             rawText = MarkdownSerializer.serializeDocument(document)
+            let hadCommentSpans = !textView.commentSpans.isEmpty
             refreshComments()
             textView.refreshCommentSpans()
-            textView.needsDisplay = true
+            if hadCommentSpans || !textView.commentSpans.isEmpty {
+                textView.needsDisplay = true
+            }
         default:
             rawText = textView.string
             markStatsDirty()

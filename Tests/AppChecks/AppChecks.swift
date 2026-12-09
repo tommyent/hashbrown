@@ -9290,16 +9290,24 @@ import WebKit
         ```
 
         """
-        func windowed(_ markdown: String, editing: Bool) -> (Page, NSWindow, NSDocument) {
+        func windowed(_ markdown: String, editing: Bool) -> (Page, NSWindow, NSDocument, NSWindowController) {
             let page = Page(markdown)
             page.controller.setEditing(editing)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
             window.contentView = page.view
             let doc = NSDocument()
-            doc.addWindowController(NSWindowController(window: window))
+            let wc = NSWindowController(window: window)
+            doc.addWindowController(wc)
             NSDocumentController.shared.addDocument(doc)
             window.makeFirstResponder(page.view)
-            return (page, window, doc)
+            return (page, window, doc, wc)
+        }
+        func closeWindowed(_ window: NSWindow, _ doc: NSDocument, _ wc: NSWindowController) {
+            doc.removeWindowController(wc)
+            NSDocumentController.shared.removeDocument(doc)
+            window.contentView = nil
+            window.close()
         }
         var cal = Calendar(identifier: .gregorian)
         let utc = TimeZone(secondsFromGMT: 0)!
@@ -9307,8 +9315,8 @@ import WebKit
         let stamp = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 7, minute: 31))!
 
         // Reading mode: select words, add a comment, verify exact bytes & dirty flag, undo in one step, redo.
-        let (page, window, doc) = windowed(source, editing: false)
-        defer { NSDocumentController.shared.removeDocument(doc) }
+        let (page, window, doc, wc) = windowed(source, editing: false)
+        defer { closeWindowed(window, doc, wc) }
         let ns = page.view.string as NSString
         page.view.setSelectedRange(ns.range(of: "about four minutes"))
         expect(page.controller.canCommentSelection, "Comment… is enabled for selected words in reading mode")
@@ -9347,8 +9355,8 @@ import WebKit
         expectSaved(page, expected, "and Redo in reading mode restores the comment")
 
         // Edit mode: heading and list item work; code block and cross-block selections are off.
-        let (editPage, editWindow, editDoc) = windowed(source, editing: true)
-        defer { NSDocumentController.shared.removeDocument(editDoc) }
+        let (editPage, editWindow, editDoc, editWC) = windowed(source, editing: true)
+        defer { closeWindowed(editWindow, editDoc, editWC) }
         let editNS = editPage.view.string as NSString
         editPage.view.setSelectedRange(editNS.range(of: "let build"))
         expect(!editPage.controller.canCommentSelection, "Comment… is off inside a code block")
@@ -9387,8 +9395,8 @@ import WebKit
         expectSaved(editPage, firstOnly, "one Undo removes only the second comment")
 
         // Inline formatting: whole bold span puts markers outside; partial bold span puts markers inside.
-        let (fmtPage, fmtWindow, fmtDoc) = windowed("This is **very fast** today.\n", editing: false)
-        defer { NSDocumentController.shared.removeDocument(fmtDoc) }
+        let (fmtPage, fmtWindow, fmtDoc, fmtWC) = windowed("This is **very fast** today.\n", editing: false)
+        defer { closeWindowed(fmtWindow, fmtDoc, fmtWC) }
         fmtPage.view.setSelectedRange((fmtPage.view.string as NSString).range(of: "very fast"))
         _ = fmtPage.controller.addComment(text: "Whole bold", author: "tester", date: stamp, timeZone: utc, id: "dd4455")
         expect(fmtPage.saved.contains("This is <!--c:dd4455-->**very fast**<!--/c:dd4455--> today."),
@@ -9400,8 +9408,8 @@ import WebKit
                "commenting on part of a bold span keeps markers inside **", fmtPage.saved)
 
         // Disabled inside table cells, callouts, and raw HTML blocks.
-        let (widPage, widWindow, widDoc) = windowed("| A | B |\n|---|---|\n| Cell | Two |\n\n> [!NOTE]\n> Callout body\n\n<div>Raw HTML</div>\n", editing: true)
-        defer { NSDocumentController.shared.removeDocument(widDoc) }
+        let (widPage, widWindow, widDoc, widWC) = windowed("| A | B |\n|---|---|\n| Cell | Two |\n\n> [!NOTE]\n> Callout body\n\n<div>Raw HTML</div>\n", editing: true)
+        defer { closeWindowed(widWindow, widDoc, widWC) }
         widPage.view.setFrameSize(NSSize(width: 800, height: 600))
         widPage.view.layoutManager?.ensureLayout(for: widPage.view.textContainer!)
         if let bitmap = widPage.view.bitmapImageRepForCachingDisplay(in: widPage.view.bounds) { widPage.view.cacheDisplay(in: widPage.view.bounds, to: bitmap) }
@@ -9455,11 +9463,18 @@ import WebKit
         let page = Page(original)
         page.controller.setEditing(false)
         let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.contentView = page.view
         let doc = NSDocument()
-        doc.addWindowController(NSWindowController(window: window))
+        let wc = NSWindowController(window: window)
+        doc.addWindowController(wc)
         NSDocumentController.shared.addDocument(doc)
-        defer { NSDocumentController.shared.removeDocument(doc) }
+        defer {
+            doc.removeWindowController(wc)
+            NSDocumentController.shared.removeDocument(doc)
+            window.contentView = nil
+            window.close()
+        }
         window.makeFirstResponder(page.view)
         page.view.setFrameSize(NSSize(width: 900, height: 600))
         page.view.layoutManager?.ensureLayout(for: page.view.textContainer!)

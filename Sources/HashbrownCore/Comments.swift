@@ -206,6 +206,7 @@ public enum MarkdownComments {
     /// Every comment in `text`: anchored comments in document order first (including markers without entries),
     /// followed by comments that have entries in the trailing block without matching markers.
     public static func comments(in text: String) -> [DocumentComment] {
+        guard text.contains("<!--c:") || text.contains(blockHeader) else { return [] }
         let document = MDDocument.parse(text)
         let lines = lineRanges(in: text)
         let block = commentsBlock(in: text, document: document, lines: lines)
@@ -258,6 +259,7 @@ public enum MarkdownComments {
 
     /// All comment IDs currently present anywhere in `text` (markers or entries).
     public static func existingIDs(in text: String) -> Set<String> {
+        guard text.contains("<!--c:") || text.contains("<!--/c:") || text.contains(blockHeader) else { return [] }
         let document = MDDocument.parse(text)
         let lines = lineRanges(in: text)
         let block = commentsBlock(in: text, document: document, lines: lines)
@@ -319,7 +321,7 @@ public enum MarkdownComments {
     /// Removes comment `id`: its markers (outside code/HTML/math) and its entry lines, and removes the trailing
     /// comments block when no non-blank lines remain inside it. Returns nil when `id` does not exist in `text`.
     public static func resolve(in text: String, id: String) -> String? {
-        guard isValidID(id) else { return nil }
+        guard isValidID(id), text.contains("<!--c:") || text.contains("<!--/c:") || text.contains(blockHeader) else { return nil }
         let document = MDDocument.parse(text)
         let lines = lineRanges(in: text)
         let block = commentsBlock(in: text, document: document, lines: lines)
@@ -345,6 +347,7 @@ public enum MarkdownComments {
     /// Returns `text` with every comment marker (outside code/HTML/math) and the trailing comments block removed,
     /// leaving every other byte untouched.
     public static func strippingComments(from text: String) -> String {
+        guard text.contains("<!--c:") || text.contains("<!--/c:") || text.contains(blockHeader) else { return text }
         let document = MDDocument.parse(text)
         let lines = lineRanges(in: text)
         let block = commentsBlock(in: text, document: document, lines: lines)
