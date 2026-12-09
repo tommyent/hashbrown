@@ -383,6 +383,7 @@ extension PageController {
         func trimEdges() {
             while start < end {
                 if (storage.attribute(HBKey.marker, at: start, effectiveRange: nil) as? Int ?? 0) > 0
+                    || (storage.attribute(HBKey.footnote, at: start, effectiveRange: nil) as? FootnoteMark)?.definition == true
                     || isTrimmableWhitespace(at: start) {
                     start += 1
                 } else if let mark = storage.attribute(HBKey.tag, at: start, effectiveRange: nil) as? InlineTagMark,
@@ -743,9 +744,11 @@ extension PageController {
         let openTag = "<!--c:\(commentID)-->"
         let shieldedOpen = MarkdownComments.lineStartShield + openTag
         let closeTag = "<!--/c:\(commentID)-->"
+        let shieldedClose = MarkdownComments.lineStartShield + closeTag
         let freshWithMarkers = MarkdownSerializer.serialize([rebuilt])
         guard let openPos = freshWithMarkers.range(of: shieldedOpen) ?? freshWithMarkers.range(of: openTag),
-              let closePos = freshWithMarkers.range(of: closeTag, range: openPos.upperBound..<freshWithMarkers.endIndex) else {
+              let closePos = freshWithMarkers.range(of: shieldedClose, range: openPos.upperBound..<freshWithMarkers.endIndex)
+                  ?? freshWithMarkers.range(of: closeTag, range: openPos.upperBound..<freshWithMarkers.endIndex) else {
             return nil
         }
         let freshPrefix = String(freshWithMarkers[..<openPos.lowerBound])

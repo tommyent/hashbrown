@@ -52,19 +52,16 @@ public enum MarkdownComments {
         !id.isEmpty && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
     }
 
-    /// Parses an exact inline comment marker (`<!--c:ID-->`, `<span></span><!--c:ID-->`, or `<!--/c:ID-->`).
+    /// Parses an exact inline comment marker (`<!--c:ID-->`, `<!--/c:ID-->`, or either preceded by `<span></span>`).
     public static func parseMarker(_ raw: String) -> (id: String, closing: Bool)? {
         guard raw.hasSuffix("-->") else { return nil }
-        if raw.hasPrefix(lineStartShield + "<!--c:") {
-            let id = String(raw.dropFirst(lineStartShield.count + 6).dropLast(3))
+        let body = raw.hasPrefix(lineStartShield) ? Substring(raw.dropFirst(lineStartShield.count)) : Substring(raw)
+        if body.hasPrefix("<!--c:") {
+            let id = String(body.dropFirst(6).dropLast(3))
             return isValidID(id) ? (id, false) : nil
         }
-        if raw.hasPrefix("<!--c:") {
-            let id = String(raw.dropFirst(6).dropLast(3))
-            return isValidID(id) ? (id, false) : nil
-        }
-        if raw.hasPrefix("<!--/c:") {
-            let id = String(raw.dropFirst(7).dropLast(3))
+        if body.hasPrefix("<!--/c:") {
+            let id = String(body.dropFirst(7).dropLast(3))
             return isValidID(id) ? (id, true) : nil
         }
         return nil
@@ -80,14 +77,9 @@ public enum MarkdownComments {
         let indent = line.prefix { $0 == " " }.count
         guard indent < 4 else { return false }
         let rest = line.dropFirst(indent)
-        if rest.hasPrefix(lineStartShield) {
-            let afterShield = rest.dropFirst(lineStartShield.count)
-            guard afterShield.hasPrefix("<!--c:"),
-                  let end = afterShield.range(of: "-->") else { return false }
-            return parseMarker(String(rest[..<end.upperBound])) != nil
-        }
-        guard rest.hasPrefix("<!--c:") || rest.hasPrefix("<!--/c:"),
-              let end = rest.range(of: "-->") else { return false }
+        let afterShield = rest.hasPrefix(lineStartShield) ? rest.dropFirst(lineStartShield.count) : rest
+        guard afterShield.hasPrefix("<!--c:") || afterShield.hasPrefix("<!--/c:"),
+              let end = afterShield.range(of: "-->") else { return false }
         return parseMarker(String(rest[..<end.upperBound])) != nil
     }
 
@@ -107,7 +99,8 @@ public enum MarkdownComments {
         return isLineStartPrefix(text[lineStart..<index])
     }
 
-    /// True when `prefix` consists solely of indentation and enclosing quote (`>`) / list (`- `, `* `, `+ `, `1. `, `1) `) markers.
+    /// True when `prefix` consists solely of indentation and enclosing quote (`>`), list (`- `, `* `, `+ `, `1. `, `1) `),
+    /// or footnote definition (`[^label]:`) markers.
     private static func isLineStartPrefix(_ prefix: Substring) -> Bool {
         var rest = prefix
         while true {
@@ -117,6 +110,16 @@ public enum MarkdownComments {
                 rest = rest.dropFirst()
                 if rest.first == " " || rest.first == "\t" { rest = rest.dropFirst() }
                 continue
+            }
+            if rest.hasPrefix("[^"), let close = rest.firstIndex(of: "]") {
+                let label = rest[rest.index(rest.startIndex, offsetBy: 2)..<close]
+                let afterClose = rest.index(after: close)
+                if !label.isEmpty,
+                   !label.contains(where: { $0.isWhitespace || $0 == "[" || $0 == "^" }),
+                   afterClose < rest.endIndex, rest[afterClose] == ":" {
+                    rest = rest[rest.index(after: afterClose)...]
+                    continue
+                }
             }
             if let ch = rest.first, ch == "-" || ch == "+" || ch == "*" {
                 let after = rest.dropFirst()
@@ -144,10 +147,10 @@ public enum MarkdownComments {
         }
     }
 
-    /// Ensures no bare `<!--c:ID-->` opening marker (outside inline code spans) starts a line in serialized
+    /// Ensures no bare `<!--c:ID-->` or `<!--/c:ID-->` marker (outside inline code spans) starts a line in serialized
     /// inline Markdown (`paragraph`, `list` item body, or setext `heading`).
     public static func shieldLineStartMarkers(in text: String, shieldFirstLine: Bool = true) -> String {
-        guard text.contains("<!--c:") else { return text }
+        guard text.contains("<!--c:") || text.contains("<!--/c:") else { return text }
         var insertPoints: [String.Index] = []
         var lineNumber = 0
         var i = text.startIndex
@@ -210,10 +213,10 @@ public enum MarkdownComments {
             }
             if ch == "<" {
                 let slice = text[i...]
-                if slice.hasPrefix("<!--c:"), let end = slice.range(of: "-->") {
+                if (slice.hasPrefix("<!--c:") || slice.hasPrefix("<!--/c:")), let end = slice.range(of: "-->") {
                     let raw = String(slice[..<end.upperBound])
                     if !raw.contains("\n") && !raw.contains("\r"),
-                       parseMarker(raw)?.closing == false,
+                       parseMarker(raw) != nil,
                        (lineNumber > 0 || shieldFirstLine),
                        needsLineStartShield(at: i, in: text) {
                         insertPoints.append(i)
@@ -502,13 +505,22 @@ public enum MarkdownComments {
         guard !markers.isEmpty || !matchingBlockLines.isEmpty else { return nil }
 
         var removals: [Range<String.Index>] = markers.map { hit in
-            // If this opening marker carries `<span></span>` at a line start and another comment's opening marker
-            // immediately follows it, leave `<span></span>` behind so the surviving marker still doesn't start a line.
-            if !hit.closing,
-               text[hit.range].hasPrefix(lineStartShield),
-               needsLineStartShield(at: hit.range.lowerBound, in: text),
-               allMarkers.contains(where: { !$0.closing && $0.id != id && $0.range.lowerBound == hit.range.upperBound }) {
-                return text.index(hit.range.lowerBound, offsetBy: lineStartShield.count)..<hit.range.upperBound
+            // If this line-start marker carries `<span></span>` and the first surviving marker immediately following
+            // it has no `<span></span>` of its own, leave `<span></span>` behind so the surviving marker still
+            // doesn't start a line.
+            if text[hit.range].hasPrefix(lineStartShield),
+               needsLineStartShield(at: hit.range.lowerBound, in: text) {
+                var runEnd = hit.range.upperBound
+                while let nextSame = allMarkers.first(where: { $0.id == id && $0.range.lowerBound == runEnd }) {
+                    runEnd = nextSame.range.upperBound
+                }
+                if allMarkers.contains(where: {
+                    $0.id != id
+                    && $0.range.lowerBound == runEnd
+                    && !text[$0.range].hasPrefix(lineStartShield)
+                }) {
+                    return text.index(hit.range.lowerBound, offsetBy: lineStartShield.count)..<hit.range.upperBound
+                }
             }
             return hit.range
         }
@@ -838,11 +850,11 @@ public enum MarkdownComments {
                 let slice = text[i..<range.upperBound]
                 if slice.hasPrefix(lineStartShield) {
                     let afterShield = slice.dropFirst(lineStartShield.count)
-                    if afterShield.hasPrefix("<!--c:"),
+                    if (afterShield.hasPrefix("<!--c:") || afterShield.hasPrefix("<!--/c:")),
                        let end = afterShield.range(of: "-->") {
                         let raw = String(slice[..<end.upperBound])
                         if !raw.contains("\n") && !raw.contains("\r"), let parsed = parseMarker(raw) {
-                            hits.append(MarkerHit(id: parsed.id, closing: false, range: i..<end.upperBound, line: lineNumber))
+                            hits.append(MarkerHit(id: parsed.id, closing: parsed.closing, range: i..<end.upperBound, line: lineNumber))
                             i = end.upperBound
                             continue
                         }

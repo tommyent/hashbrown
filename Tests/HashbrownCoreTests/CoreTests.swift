@@ -3516,6 +3516,111 @@ final class CoreTests: XCTestCase {
         """)
         XCTAssertEqual(MarkdownComments.resolve(in: afterOuter ?? "", id: "bbbb22"), "**Double** start.\n")
 
+        // 6b. Nested comments where both start a line and each carries its own `<span></span>` (e.g. triple-click
+        //     on an already-commented paragraph): resolving the outer one must not leave `<span></span><span></span>`.
+        let nestedBothShielded = """
+        <span></span><!--c:bb0002--><span></span><!--c:aa0001-->**The build**<!--/c:aa0001--> takes about four minutes.<!--/c:bb0002-->
+
+        <!-- hashbrown:comments
+        aa0001 · tester · 2026-12-09 · Inner
+        bb0002 · tester · 2026-12-09 · Outer
+        -->
+
+        """
+        let afterOuterBoth = MarkdownComments.resolve(in: nestedBothShielded, id: "bb0002")
+        XCTAssertEqual(afterOuterBoth, """
+        <span></span><!--c:aa0001-->**The build**<!--/c:aa0001--> takes about four minutes.
+
+        <!-- hashbrown:comments
+        aa0001 · tester · 2026-12-09 · Inner
+        -->
+
+        """)
+        XCTAssertEqual(MDDocument.parse(afterOuterBoth ?? "").visibleBlocks.map(\.kindName), ["paragraph"])
+        XCTAssertEqual(MarkdownComments.comments(in: afterOuterBoth ?? "").first?.words, "The build")
+        XCTAssertEqual(MarkdownComments.resolve(in: afterOuterBoth ?? "", id: "aa0001"), "**The build** takes about four minutes.\n")
+
+        let afterInnerBoth = MarkdownComments.resolve(in: nestedBothShielded, id: "aa0001")
+        XCTAssertEqual(afterInnerBoth, """
+        <span></span><!--c:bb0002-->**The build** takes about four minutes.<!--/c:bb0002-->
+
+        <!-- hashbrown:comments
+        bb0002 · tester · 2026-12-09 · Outer
+        -->
+
+        """)
+        XCTAssertEqual(MarkdownComments.resolve(in: afterInnerBoth ?? "", id: "bb0002"), "**The build** takes about four minutes.\n")
+
+        // 6c. Closing marker at line start (e.g. after editing a wrapped line or splitting a paragraph): serializer
+        //     shields it with `<span></span>`, parser keeps it out of HTML blocks, and Resolve/strip remove it cleanly.
+        let wrappedCloseBlock = MDBlock.paragraph(id: UUID(), inlines: [
+            .text("wrapped at "), .html("<!--c:a1-->"), .text("odd"), .softBreak,
+            .html("<!--/c:a1-->"), .text(" with "), .strong([.text("bold")]), .text(" text.")
+        ])
+        let serializedWrappedClose = MarkdownSerializer.serialize([wrappedCloseBlock])
+        XCTAssertEqual(serializedWrappedClose, "wrapped at <!--c:a1-->odd\n<span></span><!--/c:a1--> with **bold** text.")
+
+        let paraStartCloseBlock = MDBlock.paragraph(id: UUID(), inlines: [
+            .html("<!--/c:a1-->"), .text(" on a "), .strong([.text("laptop")]), .text(" today.")
+        ])
+        let serializedParaClose = MarkdownSerializer.serialize([paraStartCloseBlock])
+        XCTAssertEqual(serializedParaClose, "<span></span><!--/c:a1--> on a **laptop** today.")
+
+        let shieldedCloseDoc = """
+        wrapped at <!--c:a1-->odd
+        <span></span><!--/c:a1--> with **bold** text.
+
+        <!-- hashbrown:comments
+        a1 · tester · 2026-12-09 · Wrapped close
+        -->
+
+        """
+        let parsedCloseDoc = MDDocument.parse(shieldedCloseDoc)
+        XCTAssertEqual(parsedCloseDoc.visibleBlocks.map(\.kindName), ["paragraph"])
+        let parsedCloseComments = MarkdownComments.comments(in: shieldedCloseDoc)
+        XCTAssertEqual(parsedCloseComments.count, 1)
+        XCTAssertEqual(parsedCloseComments[0].words, "odd\n")
+        XCTAssertEqual(MarkdownComments.resolve(in: shieldedCloseDoc, id: "a1"), "wrapped at odd\n with **bold** text.\n")
+        XCTAssertEqual(MarkdownComments.strippingComments(from: shieldedCloseDoc), "wrapped at odd\n with **bold** text.\n")
+
+        let splitCloseDoc = """
+        <span></span><!--c:a1-->The build takes about four
+
+        <span></span><!--/c:a1--> on a **laptop** today.
+
+        <!-- hashbrown:comments
+        a1 · tester · 2026-12-09 · Split close
+        -->
+
+        """
+        XCTAssertEqual(MDDocument.parse(splitCloseDoc).visibleBlocks.map(\.kindName), ["paragraph", "paragraph"])
+        XCTAssertEqual(MarkdownComments.resolve(in: splitCloseDoc, id: "a1"), "The build takes about four\n\n on a **laptop** today.\n")
+        XCTAssertEqual(MarkdownComments.strippingComments(from: splitCloseDoc), "The build takes about four\n\n on a **laptop** today.\n")
+
+        // 6d. Footnote definition opening words get `<span></span>` so GitHub does not render the footnote raw.
+        let footnoteSrc = "Text[^1].\n\n[^1]: Footnote **text** here and more.\n"
+        let footnoteAdded = MarkdownComments.add(
+            in: footnoteSrc,
+            range: footnoteSrc.range(of: "Footnote **text** here")!,
+            text: "Footnote note",
+            author: "tester",
+            date: stamp,
+            timeZone: utc,
+            id: "f1f1f1"
+        )
+        XCTAssertEqual(footnoteAdded.text, """
+        Text[^1].
+
+        [^1]: <span></span><!--c:f1f1f1-->Footnote **text** here<!--/c:f1f1f1--> and more.
+
+        <!-- hashbrown:comments
+        f1f1f1 · tester · 2026-12-09 09:30 · Footnote note
+        -->
+
+        """)
+        XCTAssertEqual(MarkdownComments.comments(in: footnoteAdded.text).first?.words, "Footnote text here")
+        XCTAssertEqual(MarkdownComments.resolve(in: footnoteAdded.text, id: "f1f1f1"), footnoteSrc)
+
         // 7. CLI `hashbrown comments --resolve` removes `<span></span>` together with the markers.
         let cliURL = Bundle(for: CoreTests.self).bundleURL
             .deletingLastPathComponent()

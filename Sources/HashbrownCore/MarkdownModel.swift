@@ -1544,7 +1544,7 @@ enum InlineParser {
         guard s.first == "<" else { return nil }
         if s.hasPrefix(MarkdownComments.lineStartShield) {
             let afterShield = s.dropFirst(MarkdownComments.lineStartShield.count)
-            if afterShield.hasPrefix("<!--c:"),
+            if (afterShield.hasPrefix("<!--c:") || afterShield.hasPrefix("<!--/c:")),
                let end = afterShield.range(of: "-->") {
                 let candidate = String(s[..<end.upperBound])
                 if !candidate.contains("\n") && !candidate.contains("\r"),

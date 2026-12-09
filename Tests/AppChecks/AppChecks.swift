@@ -9993,6 +9993,106 @@ import WebKit
         expect(bars.count == 1 && !wash.isEmpty && abs(bars[0].minY - wash[0].minY) < 4 && bars[0].height < wash[0].height + 10,
                "quote bar beside a line-start shielded comment stays on the quote line and never bleeds into the block above",
                "bars=\(bars) wash=\(wash)")
+
+        // Review finding 1: selecting a paragraph whose first words already carry a line-start comment (e.g. triple-click),
+        // adding a second comment, and resolving the outer comment leaves a single `<span></span>`, keeps the inner comment
+        // on the page (not an HTML block), and still lets the inner comment resolve cleanly.
+        let nestedSrc = "<span></span><!--c:aa0001-->**The build**<!--/c:aa0001--> takes about four minutes.\n\nNext paragraph.\n\n<!-- hashbrown:comments\naa0001 · tester · 2026-12-09 09:30 · First\n-->\n"
+        let nestedPage = Page(nestedSrc)
+        nestedPage.controller.setEditing(false)
+        let firstParaEnd = (nestedPage.view.string as NSString).range(of: "minutes.").location + 8
+        nestedPage.view.setSelectedRange(NSRange(location: 0, length: firstParaEnd))
+        let outerID = nestedPage.controller.addComment(text: "Whole paragraph", author: "tester", date: stamp, timeZone: utc, id: "bb0002")
+        expect(outerID == "bb0002", "adding a second comment over an already-commented line start succeeds")
+        expect(nestedPage.controller.resolveComment(id: "bb0002"), "resolving the outer line-start comment succeeds")
+        expect(!nestedPage.saved.contains("<span></span><span></span>")
+               && nestedPage.saved.hasPrefix("<span></span><!--c:aa0001-->**The build**<!--/c:aa0001--> takes about four minutes."),
+               "resolving the outer line-start comment leaves exactly one <span></span> before the inner comment",
+               nestedPage.saved)
+        let innerComments = MarkdownComments.comments(in: nestedPage.saved)
+        expect(nestedPage.controller.widgets.liveViews.compactMap { $0 as? HTMLBlockView }.isEmpty
+               && nestedPage.view.commentSpans.map(\.id) == ["aa0001"]
+               && innerComments.first?.words == "The build",
+               "inner line-start comment stays rendered as prose and active after outer resolve",
+               "widgets=\(nestedPage.controller.widgets.liveViews.count) spans=\(nestedPage.view.commentSpans.map(\.id)) comments=\(innerComments)")
+        expect(nestedPage.controller.resolveComment(id: "aa0001"), "inner line-start comment still resolves after outer resolve")
+        expectSaved(nestedPage, "**The build** takes about four minutes.\n\nNext paragraph.\n",
+                    "resolving the surviving inner line-start comment restores clean Markdown")
+
+        // Review finding 2: deleting words before a closing marker on a wrapped line (or after splitting a paragraph)
+        // shields the resulting line-start closing marker with `<span></span>` so GitHub still parses the line.
+        let wrapCloseSrc = "A paragraph that is hard\nwrapped at <!--c:a1-->odd\nplaces<!--/c:a1--> with **bold** text.\n\n<!-- hashbrown:comments\na1 · tester · 2026-12-09 09:30 · Wrap\n-->\n"
+        let wrapClosePage = Page(wrapCloseSrc)
+        wrapClosePage.controller.setEditing(true)
+        let placesRange = (wrapClosePage.view.string as NSString).range(of: "places")
+        wrapClosePage.view.setSelectedRange(placesRange)
+        wrapClosePage.view.deleteBackward(nil)
+        expect(wrapClosePage.saved.contains("wrapped at <!--c:a1-->odd\n<span></span><!--/c:a1--> with **bold** text."),
+               "deleting words before a closing marker on a wrapped line shields the line-start closing marker",
+               wrapClosePage.saved)
+        let wrapCloseReload = Page(wrapClosePage.saved)
+        expect(wrapCloseReload.controller.widgets.liveViews.compactMap { $0 as? HTMLBlockView }.isEmpty,
+               "shielded closing marker on a wrapped line is not drawn as an HTML block")
+        wrapCloseReload.view.setSelectedRange(NSRange(location: 0, length: (wrapCloseReload.view.string as NSString).length))
+        let wrapClosePB = NSPasteboard.withUniqueName()
+        _ = wrapCloseReload.view.writeSelection(to: wrapClosePB, types: [.string])
+        expect(!(wrapClosePB.string(forType: .string) ?? "").contains("<span>"),
+               "plain Copy omits shielded closing marker", wrapClosePB.string(forType: .string) ?? "")
+        expect(wrapCloseReload.controller.resolveComment(id: "a1"), "shielded closing marker resolves cleanly")
+        expectSaved(wrapCloseReload, "A paragraph that is hard\nwrapped at odd\n with **bold** text.\n",
+                    "resolving a shielded closing marker removes <span></span> with it")
+
+        let splitCloseSrc = "<span></span><!--c:a1-->The build takes about four minutes<!--/c:a1--> on a **laptop** today.\n\n<!-- hashbrown:comments\na1 · tester · 2026-12-09 09:30 · Split\n-->\n"
+        let splitClosePage = Page(splitCloseSrc)
+        splitClosePage.controller.setEditing(true)
+        let afterFour = (splitClosePage.view.string as NSString).range(of: "four").location + 4
+        splitClosePage.view.setSelectedRange(NSRange(location: afterFour, length: 0))
+        splitClosePage.view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        let minutesRange = (splitClosePage.view.string as NSString).range(of: " minutes")
+        splitClosePage.view.setSelectedRange(minutesRange)
+        splitClosePage.view.deleteBackward(nil)
+        expect(splitClosePage.saved.contains("\n\n<span></span><!--/c:a1--> on a **laptop** today."),
+               "splitting a commented paragraph and deleting text before its closing marker shields the paragraph-start closing marker",
+               splitClosePage.saved)
+        let splitCloseReload = Page(splitClosePage.saved)
+        expect(splitCloseReload.controller.widgets.liveViews.compactMap { $0 as? HTMLBlockView }.isEmpty,
+               "paragraph-start shielded closing marker is not drawn as an HTML block")
+        expect(splitCloseReload.controller.resolveComment(id: "a1"), "paragraph-start shielded closing marker resolves cleanly")
+        expect(!splitCloseReload.saved.contains("<span></span>") && !splitCloseReload.saved.contains("<!--/c:a1-->"),
+               "resolving a paragraph-start shielded closing marker removes both markers and spans",
+               splitCloseReload.saved)
+
+        // Review finding 3: commenting on the opening words of a footnote definition writes `<span></span>` straight
+        // after `[^label]: `, matching Core byte-for-byte, and triple-clicking a footnote trims its label cleanly.
+        let footnoteMD = "Text[^1].\n\n[^1]: Footnote **text** here and more.\n"
+        let footnoteCore = MarkdownComments.add(
+            in: footnoteMD,
+            range: footnoteMD.range(of: "Footnote **text** here")!,
+            text: "Check footnote",
+            author: "tester",
+            date: stamp,
+            timeZone: utc,
+            id: "f1f1f1"
+        ).text
+        let footnotePage = Page(footnoteMD)
+        footnotePage.controller.setEditing(false)
+        footnotePage.view.setSelectedRange((footnotePage.view.string as NSString).range(of: "Footnote text here"))
+        _ = footnotePage.controller.addComment(text: "Check footnote", author: "tester", date: stamp, timeZone: utc, id: "f1f1f1")
+        expect(footnotePage.saved == footnoteCore
+               && footnotePage.saved.contains("[^1]: <span></span><!--c:f1f1f1-->Footnote **text** here<!--/c:f1f1f1--> and more."),
+               "commenting on a footnote's opening words writes <span></span> after [^1]: matching Core byte-for-byte",
+               footnotePage.saved)
+        expect(footnotePage.controller.resolveComment(id: "f1f1f1"), "resolving a footnote line-start comment succeeds")
+        expectSaved(footnotePage, footnoteMD, "resolving a footnote line-start comment restores exact original bytes")
+
+        let footnoteTriple = Page(footnoteMD)
+        footnoteTriple.controller.setEditing(false)
+        let fnLineRange = (footnoteTriple.view.string as NSString).range(of: "1 Footnote text here and more.")
+        footnoteTriple.view.setSelectedRange(fnLineRange)
+        _ = footnoteTriple.controller.addComment(text: "Whole footnote", author: "tester", date: stamp, timeZone: utc, id: "f2f2f2")
+        expect(footnoteTriple.saved.contains("[^1]: <span></span><!--c:f2f2f2-->Footnote **text** here and more.<!--/c:f2f2f2-->"),
+               "selecting a whole footnote definition trims the [^1]: label and shields the opening marker",
+               footnoteTriple.saved)
     }
 
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
