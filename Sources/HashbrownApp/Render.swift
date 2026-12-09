@@ -776,6 +776,10 @@ enum MarkdownBridge {
     }
 
     /// A changed block, rebuilt from the page's text and styles. A quote keeps each child that didn't change.
+    static func rebuildBlock(_ storage: NSAttributedString, range: NSRange, id: UUID, previous: MDBlock?, shown: NSAttributedString?) -> MDBlock? {
+        rebuild(storage, range: range, id: id, previous: previous, shown: shown)
+    }
+
     private static func rebuild(_ storage: NSAttributedString, range: NSRange, id: UUID, previous: MDBlock?, shown: NSAttributedString?) -> MDBlock? {
         var isQuote = false
         storage.enumerateAttribute(HBKey.part, in: range) { value, _, stop in

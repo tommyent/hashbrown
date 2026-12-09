@@ -221,9 +221,28 @@ final class PageController: ObservableObject {
     }
     /// Cached comments for the current Markdown document.
     private(set) var documentComments: [DocumentComment] = []
+    /// Whether Format › Comment… is enabled for the current selection.
+    @Published var canComment = false
+    /// Set once any edit (typing or comment) has been committed to this loaded document.
+    var hasCommittedEdits = false
+    /// Currently open comment composer or thread popover.
+    var activeCommentPopover: NSPopover?
     /// Comment ID whose popover is currently open (strengthens its wash and icon).
     var activeCommentID: String? {
         didSet { if activeCommentID != oldValue { textView?.needsDisplay = true } }
+    }
+    static let commentUndoActionNames: Set<String> = ["Add Comment", "Reply to Comment", "Resolve Comment"]
+    var canUndoWhileReading: Bool {
+        guard let undo = textView?.undoManager, undo.canUndo else { return false }
+        return Self.commentUndoActionNames.contains(undo.undoActionName)
+    }
+    var canRedoWhileReading: Bool {
+        guard let undo = textView?.undoManager, undo.canRedo else { return false }
+        return Self.commentUndoActionNames.contains(undo.redoActionName)
+    }
+    func updateCanComment() {
+        let next = canCommentSelection
+        if canComment != next { canComment = next }
     }
     func comment(id: String) -> DocumentComment? {
         documentComments.first { $0.id == id }
@@ -318,6 +337,10 @@ final class PageController: ObservableObject {
             reloadBase = nil
             reloadNotice = nil
         }
+        hasCommittedEdits = false
+        activeCommentPopover?.close()
+        activeCommentPopover = nil
+        activeCommentID = nil
         rawText = text
         sourceText = text
         fileName = filename ?? url?.lastPathComponent
@@ -443,7 +466,7 @@ final class PageController: ObservableObject {
             staleUndo = false
         }
         textView.isEditable = editing
-        textView.allowsUndo = editing
+        textView.allowsUndo = editing || kind == .markdown
         textView.setSpellChecking(continuousSpellCheckingWanted, delay: spellCheckDelay)
         textView.backgroundColor = theme.paper
         textView.insertionPointColor = theme.accent
@@ -465,6 +488,7 @@ final class PageController: ObservableObject {
         textView.enclosingScrollView?.contentInsets.bottom = extra
         textView.enclosingScrollView?.backgroundColor = theme.paper
         suppress = false
+        updateCanComment()
         if !query.isEmpty { refreshFind() }
         markLinks()
     }
@@ -513,6 +537,7 @@ final class PageController: ObservableObject {
     /// contents, not through SwiftUI's binding, which would add an undo step of its own between keystrokes
     /// (see DocumentContents).
     private func commit(_ text: String) {
+        hasCommittedEdits = true
         let undo = textView?.undoManager
         onCommit?(text)
         // The document counts an undo or redo itself. Counting it again as a new change cancels the undo out, so
@@ -539,13 +564,22 @@ final class PageController: ObservableObject {
         textView?.window.flatMap { NSDocumentController.shared.document(for: $0) }
     }
 
-    /// Tables and diagrams change the document, not the text view, so their undo steps are recorded here.
-    private func registerUndo(restoring old: String, name: String) {
+    /// Tables, diagrams, and comments change the document directly, so their undo steps are recorded here.
+    private func registerUndo(restoring old: String, name: String, isolateGroup: Bool = false) {
         guard let undo = textView?.undoManager else { return }
+        let isolate = isolateGroup && undo.groupsByEvent && undo.groupingLevel == 0 && !undo.isUndoing && !undo.isRedoing
+        if isolate {
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+        }
         undo.registerUndo(withTarget: self) { page in
             MainActor.assumeIsolated { page.restore(old, name: name) }
         }
         undo.setActionName(name)
+        if isolate {
+            undo.endUndoGrouping()
+            undo.groupsByEvent = true
+        }
     }
 
     private func restore(_ text: String, name: String) {
@@ -557,6 +591,20 @@ final class PageController: ObservableObject {
         commit(text)
         rebuild(keepUndo: true)
         registerUndo(restoring: current, name: name)
+    }
+
+    /// Applies a full-document comment edit (add, reply, resolve) in reading or Edit mode, marking the window
+    /// edited and registering one undo step that restores the exact previous bytes.
+    func applyCommentEdit(_ updated: String, name: String) {
+        guard kind == .markdown, !lossy, updated != rawText else { return }
+        let old = rawText
+        rawText = updated
+        sourceText = updated
+        document = MDDocument.parse(updated)
+        refreshComments()
+        commit(updated)
+        rebuild(keepUndo: true)
+        registerUndo(restoring: old, name: name, isolateGroup: true)
     }
 
     func replaceTable(id: UUID, align: [Align], header: [MDCell], rows: [[MDCell]]) {
@@ -1142,6 +1190,7 @@ final class PageController: ObservableObject {
         let typing = typingAttributes(proposed: textView.typingAttributes)
         if !NSDictionary(dictionary: typing).isEqual(to: textView.typingAttributes) { textView.typingAttributes = typing }
         let range = textView.selectedRange()
+        updateCanComment()
         // While editing, the HTML tags of the element the caret is in show as typed.
         textView.showTags(at: editing && kind == .markdown ? range : nil)
         guard editing, kind == .markdown, let storage = textView.textStorage else {
@@ -1165,6 +1214,7 @@ final class PageController: ObservableObject {
 
     /// A table cell took the caret: the style menu says so, not the block the page's caret last stood in.
     func tableCellFocused() {
+        updateCanComment()
         guard editing else { return }
         var next = FormatBarState()
         next.inTable = true
@@ -1849,6 +1899,9 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             return menu
         }
         guard page.kind == .markdown else { return menu }
+        if page.canCommentSelection {
+            menu.addItem(ActionMenuItem("Comment…") { [weak page] in page?.openCommentComposer() })
+        }
         if selectedRange().length > 0 {
             menu.addItem(ActionMenuItem("Copy as Markdown") { [weak page] in page.map { $0.copy($0.selectionMarkdown()) } })
         }
@@ -1869,15 +1922,15 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     /// Longest line for prose; wider windows get wider margins instead of longer lines.
     var measure: CGFloat? { didSet { fitColumn() } }
 
-    // Undo and Redo wait while reading: the page won't take the change, so it would be lost from the history.
-    // The window would otherwise answer them itself. With Edit back on, the history is all there.
+    // Undo and Redo wait while reading for typing edits, so text changes aren't lost; comment actions
+    // added/replied/resolved while reading still undo and redo cleanly.
     @objc func undo(_ sender: Any?) {
-        guard page?.editing == true else { return }
+        guard let page, page.editing || page.canUndoWhileReading else { return }
         undoManager?.undo()
     }
 
     @objc func redo(_ sender: Any?) {
-        guard page?.editing == true else { return }
+        guard let page, page.editing || page.canRedoWhileReading else { return }
         undoManager?.redo()
     }
 
@@ -1904,7 +1957,9 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         }
         let undoing = item.action == #selector(undo(_:))
         (item as? NSMenuItem)?.title = undoing ? manager.undoMenuItemTitle : manager.redoMenuItemTitle
-        return page?.editing == true && (undoing ? manager.canUndo : manager.canRedo)
+        guard let page else { return false }
+        if page.editing { return undoing ? manager.canUndo : manager.canRedo }
+        return undoing ? page.canUndoWhileReading : page.canRedoWhileReading
     }
 
     override func viewDidMoveToWindow() {
@@ -1933,7 +1988,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             cancelRecentlyColdRecheck()
             spellReadyObserver = nil
         }
-        guard !allowsUndo else { return }
+        guard (page == nil && !allowsUndo) || (page?.editing == false && page?.hasCommittedEdits == false) else { return }
         undoManager?.removeAllActions()
         window?.undoManager?.removeAllActions()
     }

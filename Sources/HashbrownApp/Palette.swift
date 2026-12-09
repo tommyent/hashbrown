@@ -202,6 +202,9 @@ final class Palette: ObservableObject {
         if page.kind == .markdown {
             rows.append(Row(id: "beside", symbol: "rectangle.split.2x1", title: "Markdown Beside the Page", key: "⌘R", run: closing { page.toggleSource() }))
         }
+        if page.canCommentSelection {
+            rows.append(Row(id: "comment", symbol: "bubble.left", title: "Comment…", key: "⇧⌘M", run: closing { page.openCommentComposer() }))
+        }
         if page.tracked { rows.append(Row(id: "changes", symbol: "plusminus", title: "Changes", run: closing { page.toggleChangesView() })) }
         rows.append(Row(id: "pdf", symbol: "doc.richtext", title: "Export as PDF…", key: "⇧⌘E", run: closing { page.exportPDF() }))
         if page.kind == .markdown { rows.append(Row(id: "links", symbol: "checkmark.circle", title: "Check Links…", key: "⌃⌘L", run: closing { page.checkLinks() })) }

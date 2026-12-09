@@ -9271,6 +9271,174 @@ import WebKit
         _ = window
     }
 
+    /// Item 4: selecting words in a paragraph, heading, or list item enables Comment… (off in code/widgets/across
+    /// blocks), adds the comment in reading and Edit alike with exact saved bytes, marks the document edited, and
+    /// undoes in one step.
+    static func checkCommentAdd() {
+        let source = """
+        # Build Notes
+
+        Keep _underscore_ untouched.
+
+        The build takes about four minutes on a laptop.
+
+        - First list item
+        - Second list item
+
+        ```swift
+        let build = 4
+        ```
+
+        """
+        func windowed(_ markdown: String, editing: Bool) -> (Page, NSWindow, NSDocument) {
+            let page = Page(markdown)
+            page.controller.setEditing(editing)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = page.view
+            let doc = NSDocument()
+            doc.addWindowController(NSWindowController(window: window))
+            NSDocumentController.shared.addDocument(doc)
+            window.makeFirstResponder(page.view)
+            return (page, window, doc)
+        }
+        var cal = Calendar(identifier: .gregorian)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = utc
+        let stamp = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 7, minute: 31))!
+
+        // Reading mode: select words, add a comment, verify exact bytes & dirty flag, undo in one step, redo.
+        let (page, window, doc) = windowed(source, editing: false)
+        defer { NSDocumentController.shared.removeDocument(doc) }
+        let ns = page.view.string as NSString
+        page.view.setSelectedRange(ns.range(of: "about four minutes"))
+        expect(page.controller.canCommentSelection, "Comment… is enabled for selected words in reading mode")
+        let paletteRows = Palette(page: page.controller, workspace: .constant(Workspace()), start: .commands).rows
+        expect(paletteRows.contains(where: { $0.id == "comment" && $0.key == "⇧⌘M" }),
+               "the command palette offers Comment… (⇧⌘M) when words are selected")
+
+        let addedID = page.controller.addComment(text: "Is that with a cold cache?", author: "tester", date: stamp, timeZone: utc, id: "7f3a1b")
+        let expected = """
+        # Build Notes
+
+        Keep _underscore_ untouched.
+
+        The build takes <!--c:7f3a1b-->about four minutes<!--/c:7f3a1b--> on a laptop.
+
+        - First list item
+        - Second list item
+
+        ```swift
+        let build = 4
+        ```
+
+        <!-- hashbrown:comments
+        7f3a1b · tester · 2026-12-09 07:31 · Is that with a cold cache?
+        -->
+
+        """
+        expect(addedID == "7f3a1b", "addComment returns the comment ID", "\(String(describing: addedID))")
+        expectSaved(page, expected, "adding a comment in reading mode writes exact markers and block and leaves every other block untouched")
+        expect(doc.isDocumentEdited, "adding a comment marks the window edited")
+
+        // One Undo in reading mode restores the exact original bytes.
+        _ = window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil)
+        expectSaved(page, source, "one Undo in reading mode restores the exact original bytes")
+        _ = window.firstResponder?.tryToPerform(Selector(("redo:")), with: nil)
+        expectSaved(page, expected, "and Redo in reading mode restores the comment")
+
+        // Edit mode: heading and list item work; code block and cross-block selections are off.
+        let (editPage, editWindow, editDoc) = windowed(source, editing: true)
+        defer { NSDocumentController.shared.removeDocument(editDoc) }
+        let editNS = editPage.view.string as NSString
+        editPage.view.setSelectedRange(editNS.range(of: "let build"))
+        expect(!editPage.controller.canCommentSelection, "Comment… is off inside a code block")
+        let crossStart = editNS.range(of: "laptop.").location
+        let crossEnd = NSMaxRange(editNS.range(of: "First"))
+        editPage.view.setSelectedRange(NSRange(location: crossStart, length: crossEnd - crossStart))
+        expect(!editPage.controller.canCommentSelection, "Comment… is off when selection crosses blocks")
+        let twoItemsStart = editNS.range(of: "First").location
+        let twoItemsEnd = NSMaxRange(editNS.range(of: "Second"))
+        editPage.view.setSelectedRange(NSRange(location: twoItemsStart, length: twoItemsEnd - twoItemsStart))
+        expect(!editPage.controller.canCommentSelection, "Comment… is off when selection crosses list items")
+
+        editPage.view.setSelectedRange(editNS.range(of: "Build"))
+        expect(editPage.controller.canCommentSelection, "Comment… is on inside a heading in Edit")
+        _ = editPage.controller.addComment(text: "Heading note", author: "tester", date: stamp, timeZone: utc, id: "aa1122")
+        expect(editPage.saved.contains("# <!--c:aa1122-->Build<!--/c:aa1122--> Notes"),
+               "commenting on a heading keeps the # prefix outside the marker", editPage.saved)
+        _ = editWindow.firstResponder?.tryToPerform(Selector(("undo:")), with: nil)
+        expectSaved(editPage, source, "one Undo in Edit restores the heading")
+
+        let itemNS = editPage.view.string as NSString
+        editPage.view.setSelectedRange(itemNS.range(of: "First list"))
+        expect(editPage.controller.canCommentSelection, "Comment… is on inside one list item")
+        _ = editPage.controller.addComment(text: "List note", author: "tester", date: stamp, timeZone: utc, id: "bb2233")
+        expect(editPage.saved.contains("- <!--c:bb2233-->First list<!--/c:bb2233--> item"),
+               "commenting on a list item keeps the list marker outside the comment marker", editPage.saved)
+
+        // Second comment in the same file appends to the existing comments block; one Undo removes only the second.
+        let secondNS = editPage.view.string as NSString
+        editPage.view.setSelectedRange(secondNS.range(of: "Build"))
+        let firstOnly = editPage.saved
+        _ = editPage.controller.addComment(text: "Second note", author: "tester", date: stamp, timeZone: utc, id: "cc3344")
+        expect(editPage.saved.contains("bb2233 · tester · 2026-12-09 07:31 · List note\ncc3344 · tester · 2026-12-09 07:31 · Second note"),
+               "a second comment appends to the existing comments block", editPage.saved)
+        _ = editWindow.firstResponder?.tryToPerform(Selector(("undo:")), with: nil)
+        expectSaved(editPage, firstOnly, "one Undo removes only the second comment")
+
+        // Inline formatting: whole bold span puts markers outside; partial bold span puts markers inside.
+        let (fmtPage, fmtWindow, fmtDoc) = windowed("This is **very fast** today.\n", editing: false)
+        defer { NSDocumentController.shared.removeDocument(fmtDoc) }
+        fmtPage.view.setSelectedRange((fmtPage.view.string as NSString).range(of: "very fast"))
+        _ = fmtPage.controller.addComment(text: "Whole bold", author: "tester", date: stamp, timeZone: utc, id: "dd4455")
+        expect(fmtPage.saved.contains("This is <!--c:dd4455-->**very fast**<!--/c:dd4455--> today."),
+               "commenting on a whole bold span keeps markers outside **", fmtPage.saved)
+        _ = fmtWindow.firstResponder?.tryToPerform(Selector(("undo:")), with: nil)
+        fmtPage.view.setSelectedRange((fmtPage.view.string as NSString).range(of: "fast"))
+        _ = fmtPage.controller.addComment(text: "Partial bold", author: "tester", date: stamp, timeZone: utc, id: "ee5566")
+        expect(fmtPage.saved.contains("This is **very <!--c:ee5566-->fast<!--/c:ee5566-->** today."),
+               "commenting on part of a bold span keeps markers inside **", fmtPage.saved)
+
+        // Disabled inside table cells, callouts, and raw HTML blocks.
+        let (widPage, widWindow, widDoc) = windowed("| A | B |\n|---|---|\n| Cell | Two |\n\n> [!NOTE]\n> Callout body\n\n<div>Raw HTML</div>\n", editing: true)
+        defer { NSDocumentController.shared.removeDocument(widDoc) }
+        widPage.view.setFrameSize(NSSize(width: 800, height: 600))
+        widPage.view.layoutManager?.ensureLayout(for: widPage.view.textContainer!)
+        if let bitmap = widPage.view.bitmapImageRepForCachingDisplay(in: widPage.view.bounds) { widPage.view.cacheDisplay(in: widPage.view.bounds, to: bitmap) }
+        func fields(_ view: NSView) -> [LinkField] { view.subviews.flatMap { ($0 as? LinkField).map { [$0] } ?? fields($0) } }
+        if let table = widPage.view.subviews.compactMap({ $0 as? TableBlockView }).first,
+           let cell = fields(table).first(where: { $0.tag == 1000 }) {
+            widWindow.makeFirstResponder(cell)
+            expect(!widPage.controller.canCommentSelection, "Comment… is off inside a table cell")
+        }
+        widWindow.makeFirstResponder(widPage.view)
+        widPage.view.setSelectedRange(NSRange(location: 0, length: (widPage.view.string as NSString).length))
+        expect(!widPage.controller.canCommentSelection, "Comment… is off across widgets (table, callout, raw HTML)")
+
+        // Composer input key behavior: Shift+Return inserts newline, Return submits, Escape cancels.
+        var submitted = 0, cancelled = 0
+        let input = CommentInputTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
+        input.onSubmit = { submitted += 1 }
+        input.onCancel = { cancelled += 1 }
+        input.string = "Line 1"
+        input.setSelectedRange(NSRange(location: 6, length: 0))
+        if let shiftRet = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+            input.keyDown(with: shiftRet)
+        }
+        input.insertText("Line 2", replacementRange: input.selectedRange())
+        if let ret = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+            input.keyDown(with: ret)
+        }
+        if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53) {
+            input.keyDown(with: esc)
+        }
+        expect(input.string == "Line 1\nLine 2" && submitted == 1 && cancelled == 1,
+               "composer input handles Shift+Return newline, Return submit, and Escape cancel",
+               "text=\(input.string.debugDescription) submitted=\(submitted) cancelled=\(cancelled)")
+
+        _ = (window, editWindow, fmtWindow, widWindow)
+    }
+
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
     /// its settings, `Application Support/Hashbrown/ql.json` and the sidebar's record in Caches, and a check
     /// run wrote all three into the home of whoever ran it: Quick Look then read the checks' settings, not
@@ -9359,6 +9527,7 @@ import WebKit
         if CommandLine.arguments.contains("--comments-checks") {
             checkCommentsHidden()
             checkCommentMarks()
+            checkCommentAdd()
             exit(failures == 0 ? 0 : 1)
         }
         // `--random-edits 200`: the random edits that many times over, stopping at the first disagreement
@@ -9715,6 +9884,7 @@ import WebKit
         checkWatchPassesOverBuilds()
         checkCommentsHidden()
         checkCommentMarks()
+        checkCommentAdd()
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser

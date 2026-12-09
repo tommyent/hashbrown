@@ -384,6 +384,10 @@ struct HashbrownCommands: Commands {
                     .keyboardShortcut("\\", modifiers: [.command, .shift])
             }
             .disabled(page?.editing != true || page?.kind != .markdown)
+            Divider()
+            Button("Comment…") { page?.openCommentComposer() }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(page?.canComment != true)
         }
         CommandMenu("Insert") {
             InsertMenu(page: page)

@@ -284,3 +284,571 @@ extension HBTextView {
         false
     }
 }
+
+extension PageController {
+    /// Whether the current selection can take a comment (selected words inside one paragraph, heading, or list item).
+    var canCommentSelection: Bool {
+        commentableSelectionRange() != nil
+    }
+
+    /// Returns the clean character range inside `HBTextView`'s `textStorage` eligible for a comment, or `nil`
+    /// when commenting is disabled (empty selection, non-Markdown, lossy file, widget/source editor focused,
+    /// code block, raw HTML, definition, crossing blocks, or crossing list items).
+    func commentableSelectionRange() -> NSRange? {
+        guard kind == .markdown, !lossy, let textView, let storage = textView.textStorage, storage.length > 0 else {
+            return nil
+        }
+        // Disable when focus is in an embedded widget editor (table cell, callout, diagram/HTML source)
+        // or the Markdown-beside-the-page source editor.
+        if let responder = textView.window?.firstResponder as? NSTextView, responder !== textView {
+            if responder is TableFieldEditor || responder is SourceEditor || responder is SourceTextView
+                || responder.isDescendant(of: textView) {
+                return nil
+            }
+        }
+
+        let rawSel = NSIntersectionRange(textView.selectedRange(), NSRange(location: 0, length: storage.length))
+        guard rawSel.length > 0 else { return nil }
+
+        let ns = storage.string as NSString
+        var start = rawSel.location
+        var end = NSMaxRange(rawSel)
+
+        // Trim any leading list marker or trailing newline from the selection edge.
+        while start < end, (storage.attribute(HBKey.marker, at: start, effectiveRange: nil) as? Int ?? 0) > 0 {
+            start += 1
+        }
+        while end > start, ns.character(at: end - 1) == 10 {
+            end -= 1
+        }
+        guard end > start else { return nil }
+
+        // Keep boundaries outside atomic inline spans (`code`, `math`, `image`, `footnote`, `verbatim`, `shownForTag`)
+        // and outside HTML tags / hidden comment markers so markers never split an inline construct.
+        func snapOutsideAtomic() {
+            let full = NSRange(location: 0, length: storage.length)
+            let atomicKeys: [NSAttributedString.Key] = [
+                HBKey.code, HBKey.math, HBKey.image, HBKey.footnote, HBKey.verbatim, HBKey.shownForTag
+            ]
+            for key in atomicKeys {
+                if start > 0, start < storage.length {
+                    var run = NSRange()
+                    if let val = storage.attribute(key, at: start, longestEffectiveRange: &run, in: full),
+                       let prev = storage.attribute(key, at: start - 1, effectiveRange: nil),
+                       sameAtomic(val, prev) {
+                        start = run.location
+                    }
+                }
+                if end > 0, end < storage.length {
+                    var run = NSRange()
+                    if let val = storage.attribute(key, at: end - 1, longestEffectiveRange: &run, in: full),
+                       let next = storage.attribute(key, at: end, effectiveRange: nil),
+                       sameAtomic(val, next) {
+                        end = NSMaxRange(run)
+                    }
+                }
+            }
+            if start > 0, start < storage.length {
+                var run = NSRange()
+                if let mark = storage.attribute(HBKey.tag, at: start, longestEffectiveRange: &run, in: full) as? InlineTagMark,
+                   let prev = storage.attribute(HBKey.tag, at: start - 1, effectiveRange: nil) as? InlineTagMark,
+                   mark === prev {
+                    start = mark.neverShow ? NSMaxRange(run) : run.location
+                }
+            }
+            if end > 0, end < storage.length {
+                var run = NSRange()
+                if let mark = storage.attribute(HBKey.tag, at: end - 1, longestEffectiveRange: &run, in: full) as? InlineTagMark,
+                   let next = storage.attribute(HBKey.tag, at: end, effectiveRange: nil) as? InlineTagMark,
+                   mark === next {
+                    end = mark.neverShow ? run.location : NSMaxRange(run)
+                }
+            }
+        }
+
+        func sameAtomic(_ a: Any, _ b: Any) -> Bool {
+            if let oa = a as? InlineImage, let ob = b as? InlineImage { return oa === ob }
+            if let oa = a as? FootnoteMark, let ob = b as? FootnoteMark { return oa === ob }
+            if let oa = a as? InlineTagMark, let ob = b as? InlineTagMark { return oa === ob }
+            if let ba = a as? Bool, let bb = b as? Bool { return ba && bb }
+            if let sa = a as? String, let sb = b as? String { return sa == sb }
+            return true
+        }
+
+        snapOutsideAtomic()
+        guard end > start else { return nil }
+        let range = NSRange(location: start, length: end - start)
+
+        // Verify the entire range stays inside one paragraph, heading, or single list item.
+        let allowedKinds: Set<String> = ["paragraph", "heading", "list"]
+        guard let blockID = storage.attribute(HBKey.block, at: range.location, effectiveRange: nil) as? String,
+              let blockKind = storage.attribute(HBKey.kind, at: range.location, effectiveRange: nil) as? String,
+              allowedKinds.contains(blockKind) else {
+            return nil
+        }
+        let firstPart = storage.attribute(HBKey.part, at: range.location, effectiveRange: nil) as? [Int]
+
+        var valid = true
+        storage.enumerateAttributes(in: range) { attrs, sub, stop in
+            if (attrs[HBKey.sep] as? Bool) == true
+                || attrs[.attachment] != nil
+                || attrs[HBKey.definition] != nil
+                || (attrs[HBKey.block] as? String) != blockID
+                || (attrs[HBKey.kind] as? String) != blockKind
+                || (attrs[HBKey.part] as? [Int]) != firstPart {
+                valid = false
+                stop.pointee = true
+                return
+            }
+            if blockKind == "list", (attrs[HBKey.marker] as? Int ?? 0) > 0 {
+                valid = false
+                stop.pointee = true
+                return
+            }
+            if blockKind == "list" {
+                // Reject a newline inside the selection that starts a new list item.
+                var search = sub.location
+                let limit = NSMaxRange(sub)
+                while search < limit {
+                    let nl = ns.range(of: "\n", options: [], range: NSRange(location: search, length: limit - search))
+                    if nl.location == NSNotFound { break }
+                    let after = nl.location + 1
+                    if after < storage.length, (storage.attribute(HBKey.marker, at: after, effectiveRange: nil) as? Int ?? 0) > 0 {
+                        valid = false
+                        stop.pointee = true
+                        return
+                    }
+                    search = after
+                }
+            }
+        }
+        guard valid else { return nil }
+
+        let visible = textView.readText(in: range).text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !visible.isEmpty else { return nil }
+        return range
+    }
+
+    /// Adds a comment anchored to the current selection in reading or Edit mode, leaving every other block's
+    /// bytes untouched, marking the window edited, and registering one Undo step.
+    @discardableResult
+    func addComment(text: String, author: String = NSUserName(), date: Date = Date(),
+                    timeZone: TimeZone = .current, id: String? = nil) -> String? {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty,
+              let sel = commentableSelectionRange(),
+              let textView, let storage = textView.textStorage else { return nil }
+        guard let blockEntry = shown.order.first(where: { NSIntersectionRange($0.range, sel) == sel }),
+              let blockUUID = UUID(uuidString: blockEntry.id),
+              let blockIndex = document.blocks.firstIndex(where: { $0.id == blockUUID }) else { return nil }
+
+        let commentID = id ?? MarkdownComments.generateID(avoiding: MarkdownComments.existingIDs(in: rawText))
+        guard MarkdownComments.isValidID(commentID) else { return nil }
+
+        let copy = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: blockEntry.range))
+        let localStart = sel.location - blockEntry.range.location
+        let localEnd = NSMaxRange(sel) - blockEntry.range.location
+        guard localStart >= 0, localEnd <= copy.length, localEnd > localStart else { return nil }
+
+        let blockKind = copy.attribute(HBKey.kind, at: localStart, effectiveRange: nil) as? String ?? "paragraph"
+        let isHeading = blockKind == "heading"
+
+        // Helper to inspect inline styles on visible characters so markers sit outside whole-span formatting
+        // (`<!--c:ID-->**bold**<!--/c:ID-->`) and inside partial-span formatting (`**very <!--c:ID-->bold<!--/c:ID-->**`).
+        func isHiddenOrMarker(_ idx: Int) -> Bool {
+            if (copy.attribute(HBKey.marker, at: idx, effectiveRange: nil) as? Int ?? 0) > 0 { return true }
+            if let mark = copy.attribute(HBKey.tag, at: idx, effectiveRange: nil) as? InlineTagMark, mark.neverShow { return true }
+            return false
+        }
+        func visibleIndexBefore(_ pos: Int) -> Int? {
+            var i = pos - 1
+            while i >= 0 {
+                if !isHiddenOrMarker(i) { return i }
+                i -= 1
+            }
+            return nil
+        }
+        func visibleIndexAtOrAfter(_ pos: Int, limit: Int) -> Int? {
+            var i = pos
+            while i < limit {
+                if !isHiddenOrMarker(i) { return i }
+                i += 1
+            }
+            return nil
+        }
+        func visibleIndexBeforeInRange(_ pos: Int, floor: Int) -> Int? {
+            var i = pos - 1
+            while i >= floor {
+                if !isHiddenOrMarker(i) { return i }
+                i -= 1
+            }
+            return nil
+        }
+
+        let beforeIdx = visibleIndexBefore(localStart)
+        let firstIdx = visibleIndexAtOrAfter(localStart, limit: localEnd) ?? localStart
+        let lastIdx = visibleIndexBeforeInRange(localEnd, floor: localStart) ?? (localEnd - 1)
+        let afterIdx = visibleIndexAtOrAfter(localEnd, limit: copy.length)
+
+        func styleFlags(at idx: Int) -> (bold: Bool, italic: Bool, strike: Bool, link: String?, ref: ReferenceMark?) {
+            let attrs = copy.attributes(at: idx, effectiveRange: nil)
+            let fromTag = attrs[HBKey.fromTag] as? Int ?? 0
+            let font = attrs[.font] as? NSFont
+            let traits = font.map { NSFontManager.shared.traits(of: $0) } ?? []
+            let bold = (isHeading ? (attrs[HBKey.strong] as? Bool) == true : traits.contains(.boldFontMask))
+                && (fromTag & TagEffect.bold == 0)
+            let italic = traits.contains(.italicFontMask) && (fromTag & TagEffect.italic == 0)
+            let strike = ((attrs[.strikethroughStyle] as? Int) ?? 0) != 0 && (fromTag & TagEffect.strike == 0)
+            let link = (fromTag & TagEffect.link == 0)
+                ? ((attrs[.link] as? String) ?? (attrs[.link] as? URL)?.absoluteString)
+                : nil
+            let ref = attrs[HBKey.reference] as? ReferenceMark
+            return (bold, italic, strike, link, ref)
+        }
+
+        let beforeStyle = beforeIdx.map(styleFlags(at:))
+        let firstStyle = styleFlags(at: firstIdx)
+        let lastStyle = styleFlags(at: lastIdx)
+        let afterStyle = afterIdx.map(styleFlags(at:))
+
+        // Check whether every visible char in the selection shares each inline style.
+        var allBold = true, allItalic = true, allStrike = true
+        let candidateLink = firstStyle.link
+        let candidateRef = firstStyle.ref
+        var allSameLink = candidateLink != nil
+        var allSameRef = candidateRef != nil
+        for i in localStart..<localEnd where !isHiddenOrMarker(i) {
+            let s = styleFlags(at: i)
+            if !s.bold { allBold = false }
+            if !s.italic { allItalic = false }
+            if !s.strike { allStrike = false }
+            if s.link != candidateLink { allSameLink = false }
+            if s.ref !== candidateRef { allSameRef = false }
+        }
+
+        let wholeBoldInside = allBold && (beforeStyle?.bold == true || afterStyle?.bold == true)
+        let openBold = wholeBoldInside || (beforeStyle?.bold == true && firstStyle.bold)
+        let closeBold = wholeBoldInside || (lastStyle.bold && afterStyle?.bold == true)
+
+        let wholeItalicInside = allItalic && (beforeStyle?.italic == true || afterStyle?.italic == true)
+        let openItalic = wholeItalicInside || (beforeStyle?.italic == true && firstStyle.italic)
+        let closeItalic = wholeItalicInside || (lastStyle.italic && afterStyle?.italic == true)
+
+        let wholeStrikeInside = allStrike && (beforeStyle?.strike == true || afterStyle?.strike == true)
+        let openStrike = wholeStrikeInside || (beforeStyle?.strike == true && firstStyle.strike)
+        let closeStrike = wholeStrikeInside || (lastStyle.strike && afterStyle?.strike == true)
+
+        let wholeLinkInside = allSameLink && (beforeStyle?.link == candidateLink || afterStyle?.link == candidateLink)
+        let openLink: String? = wholeLinkInside ? candidateLink : (beforeStyle?.link == firstStyle.link ? firstStyle.link : nil)
+        let closeLink: String? = wholeLinkInside ? candidateLink : (afterStyle?.link == lastStyle.link ? lastStyle.link : nil)
+
+        let wholeRefInside = allSameRef && (beforeStyle?.ref === candidateRef || afterStyle?.ref === candidateRef)
+        let openRef: ReferenceMark? = wholeRefInside ? candidateRef : (beforeStyle?.ref === firstStyle.ref ? firstStyle.ref : nil)
+        let closeRef: ReferenceMark? = wholeRefInside ? candidateRef : (afterStyle?.ref === lastStyle.ref ? lastStyle.ref : nil)
+
+        let structuralKeys: [NSAttributedString.Key] = [
+            HBKey.block, HBKey.kind, HBKey.level, HBKey.part, HBKey.depth, HBKey.ordered, HBKey.checked
+        ]
+
+        func markerAttrs(from idx: Int, mark: InlineTagMark, bold: Bool, italic: Bool, strike: Bool,
+                         link: String?, ref: ReferenceMark?) -> [NSAttributedString.Key: Any] {
+            let source = copy.attributes(at: idx, effectiveRange: nil)
+            var attrs: [NSAttributedString.Key: Any] = [HBKey.tag: mark]
+            for key in structuralKeys {
+                if let value = source[key] { attrs[key] = value }
+            }
+            var font = NSFont.systemFont(ofSize: HBMetrics.body(zoom), weight: (!isHeading && bold) ? .bold : .regular)
+            if italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+            attrs[.font] = font
+            if isHeading && bold { attrs[HBKey.strong] = true }
+            if strike { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if let link { attrs[.link] = link }
+            if let ref { attrs[HBKey.reference] = ref }
+            return attrs
+        }
+
+        let openMark = InlineTagMark()
+        openMark.commentMarker = (id: commentID, closing: false)
+        let closeMark = InlineTagMark()
+        closeMark.commentMarker = (id: commentID, closing: true)
+
+        let openAttr = NSAttributedString(
+            string: "<!--c:\(commentID)-->",
+            attributes: markerAttrs(from: firstIdx, mark: openMark, bold: openBold, italic: openItalic,
+                                    strike: openStrike, link: openLink, ref: openRef)
+        )
+        let closeAttr = NSAttributedString(
+            string: "<!--/c:\(commentID)-->",
+            attributes: markerAttrs(from: lastIdx, mark: closeMark, bold: closeBold, italic: closeItalic,
+                                    strike: closeStrike, link: closeLink, ref: closeRef)
+        )
+
+        // Insert closing marker first so `localStart` stays valid.
+        copy.insert(closeAttr, at: localEnd)
+        copy.insert(openAttr, at: localStart)
+
+        guard let rebuilt = MarkdownBridge.rebuildBlock(
+            copy,
+            range: NSRange(location: 0, length: copy.length),
+            id: blockUUID,
+            previous: document.blocks[blockIndex],
+            shown: shown.runs[blockEntry.id]
+        ) else { return nil }
+
+        var blocks = document.blocks
+        blocks[blockIndex] = rebuilt
+        let updatedDoc = MDDocument(blocks: blocks, sources: document.sources, layout: document.layout)
+        let withMarkers = MarkdownSerializer.serializeDocument(updatedDoc)
+        let updated = MarkdownComments.appendEntry(
+            to: withMarkers,
+            id: commentID,
+            text: body,
+            author: author,
+            date: date,
+            timeZone: timeZone
+        )
+
+        applyCommentEdit(updated, name: "Add Comment")
+        return commentID
+    }
+
+    /// Opens the comment composer popover anchored at the current selection.
+    func openCommentComposer() {
+        guard let sel = commentableSelectionRange(), let textView else { return }
+        activeCommentPopover?.close()
+        activeCommentPopover = nil
+        activeCommentID = nil
+
+        let quoted = textView.readText(in: sel).text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let anchorRect: NSRect
+        if let layout = textView.layoutManager, let container = textView.textContainer {
+            let glyphs = layout.glyphRange(forCharacterRange: sel, actualCharacterRange: nil)
+            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
+            anchorRect = rect.isEmpty ? NSRect(x: textView.bounds.midX, y: textView.bounds.midY, width: 1, height: 1) : rect
+        } else {
+            anchorRect = NSRect(x: textView.bounds.midX, y: textView.bounds.midY, width: 1, height: 1)
+        }
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        let delegate = CommentPopoverDelegate { [weak self, weak popover] in
+            guard let self else { return }
+            if self.activeCommentPopover === popover {
+                self.activeCommentPopover = nil
+                self.activeCommentID = nil
+            }
+        }
+        popover.delegate = delegate
+
+        let controller = CommentComposerViewController(
+            quotedWords: quoted,
+            theme: theme,
+            onSubmit: { [weak self, weak popover] text in
+                guard let self else { return }
+                _ = self.addComment(text: text)
+                popover?.close()
+            },
+            onCancel: { [weak popover] in
+                popover?.close()
+            }
+        )
+        controller.popoverDelegateHolder = delegate
+        popover.contentViewController = controller
+        activeCommentPopover = popover
+        popover.show(relativeTo: anchorRect, of: textView, preferredEdge: .maxY)
+        controller.focusInput()
+    }
+}
+
+/// Keeps the popover delegate alive while the popover is shown and notifies the controller on close.
+final class CommentPopoverDelegate: NSObject, NSPopoverDelegate {
+    private let onClose: () -> Void
+    init(onClose: @escaping () -> Void) { self.onClose = onClose }
+    func popoverDidClose(_ notification: Notification) { onClose() }
+}
+
+/// Single/multi-line text view for comment and reply input: Return submits, Shift+Return inserts a newline, Escape cancels.
+final class CommentInputTextView: NSTextView {
+    var onSubmit: (() -> Void)?
+    var onCancel: (() -> Void)?
+    var placeholderText = "Add a comment…"
+    var placeholderColor: NSColor = .secondaryLabelColor
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.keyCode == 53 { // Escape
+            onCancel?()
+            return
+        }
+        if event.keyCode == 36 || event.keyCode == 76 { // Return / Enter
+            if mods.contains(.shift) {
+                super.insertNewline(nil)
+                return
+            }
+            if mods.isEmpty {
+                onSubmit?()
+                return
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    override func doCommand(by commandSelector: Selector) {
+        if commandSelector == #selector(cancelOperation(_:)) {
+            onCancel?()
+            return
+        }
+        super.doCommand(by: commandSelector)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if string.isEmpty {
+            let inset = textContainerInset
+            let pad = textContainer?.lineFragmentPadding ?? 4
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font ?? NSFont.systemFont(ofSize: 13),
+                .foregroundColor: placeholderColor
+            ]
+            (placeholderText as NSString).draw(at: NSPoint(x: inset.width + pad, y: inset.height), withAttributes: attrs)
+        }
+    }
+}
+
+/// Popover content view controller for adding a new comment to selected words.
+final class CommentComposerViewController: NSViewController, NSTextViewDelegate {
+    private let quotedWords: String
+    private let theme: HBTheme
+    private let onSubmit: (String) -> Void
+    private let onCancel: () -> Void
+    var popoverDelegateHolder: CommentPopoverDelegate?
+
+    private let inputView = CommentInputTextView()
+    private let submitButton = NSButton()
+
+    init(quotedWords: String, theme: HBTheme, onSubmit: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+        self.quotedWords = quotedWords
+        self.theme = theme
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 170))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = theme.paper.cgColor
+
+        let quoteLabel = NSTextField(wrappingLabelWithString: "“\(quotedWords)”")
+        quoteLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        quoteLabel.textColor = theme.muted
+        quoteLabel.maximumNumberOfLines = 2
+        quoteLabel.lineBreakMode = .byTruncatingTail
+        quoteLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = true
+        scroll.backgroundColor = theme.codeBackground
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 6
+        scroll.layer?.borderWidth = 1
+        scroll.layer?.borderColor = theme.tableLine.cgColor
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        inputView.isRichText = false
+        inputView.isEditable = true
+        inputView.isSelectable = true
+        inputView.allowsUndo = true
+        inputView.drawsBackground = false
+        inputView.font = NSFont.systemFont(ofSize: 13)
+        inputView.textColor = theme.ink
+        inputView.insertionPointColor = theme.accent
+        inputView.placeholderText = "Add a comment…"
+        inputView.placeholderColor = theme.muted.withAlphaComponent(0.75)
+        inputView.textContainerInset = NSSize(width: 6, height: 6)
+        inputView.isVerticallyResizable = true
+        inputView.isHorizontallyResizable = false
+        inputView.autoresizingMask = [.width]
+        inputView.textContainer?.widthTracksTextView = true
+        inputView.delegate = self
+        inputView.onSubmit = { [weak self] in self?.submitIfReady() }
+        inputView.onCancel = { [weak self] in self?.onCancel() }
+        inputView.setAccessibilityLabel("Comment text")
+        scroll.documentView = inputView
+
+        let hint = NSTextField(labelWithString: "↩ post · ⇧↩ new line")
+        hint.font = NSFont.systemFont(ofSize: 11)
+        hint.textColor = theme.muted
+        hint.translatesAutoresizingMaskIntoConstraints = false
+
+        let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelPressed))
+        cancelButton.bezelStyle = .rounded
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+
+        submitButton.title = "Comment"
+        submitButton.bezelStyle = .rounded
+        submitButton.keyEquivalent = ""
+        submitButton.target = self
+        submitButton.action = #selector(submitPressed)
+        submitButton.isEnabled = false
+        submitButton.translatesAutoresizingMaskIntoConstraints = false
+
+        root.addSubview(quoteLabel)
+        root.addSubview(scroll)
+        root.addSubview(hint)
+        root.addSubview(cancelButton)
+        root.addSubview(submitButton)
+
+        NSLayoutConstraint.activate([
+            quoteLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            quoteLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            quoteLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+
+            scroll.topAnchor.constraint(equalTo: quoteLabel.bottomAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            scroll.heightAnchor.constraint(equalToConstant: 76),
+
+            hint.centerYAnchor.constraint(equalTo: submitButton.centerYAnchor),
+            hint.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+
+            submitButton.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
+            submitButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            submitButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+
+            cancelButton.centerYAnchor.constraint(equalTo: submitButton.centerYAnchor),
+            cancelButton.trailingAnchor.constraint(equalTo: submitButton.leadingAnchor, constant: -8),
+        ])
+
+        view = root
+    }
+
+    func focusInput() {
+        view.window?.makeFirstResponder(inputView)
+    }
+
+    func textDidChange(_ notification: Notification) {
+        submitButton.isEnabled = !inputView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        inputView.needsDisplay = true
+    }
+
+    @objc private func submitPressed() {
+        submitIfReady()
+    }
+
+    @objc private func cancelPressed() {
+        onCancel()
+    }
+
+    private func submitIfReady() {
+        let trimmed = inputView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onSubmit(trimmed)
+    }
+}
