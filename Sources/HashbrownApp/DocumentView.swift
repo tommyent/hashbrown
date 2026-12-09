@@ -198,8 +198,9 @@ struct DocumentView: View {
         .onChange(of: workspace) { old, new in
             wire()
             savedWorkspace = (try? JSONEncoder().encode(new)) ?? Data()
-            // A folder added here shows the sidebar; folders taken from another tab come with theirs as it is.
-            if taken.workspace == new { taken.workspace = nil } else if new.folders.count > old.folders.count { showsSidebar = true }
+            // A folder or pin added here shows the sidebar; changes taken from another tab come with theirs as it is.
+            if taken.workspace == new { taken.workspace = nil }
+            else if new.folders.count > old.folders.count || new.pinned.count > old.pinned.count { showsSidebar = true }
             // Only this window's own changes; loading or saving it under a name changes the name.
             if old.name == new.name { app.updateWorkspace(new) }
         }

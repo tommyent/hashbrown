@@ -11,6 +11,50 @@ extension Workspace {
         hidden = hidden.filter { !$0.isInside(folder) }
     }
 
+    private static func pinKey(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    func isPinned(_ url: URL) -> Bool {
+        let key = Self.pinKey(url)
+        return pinned.contains { Self.pinKey($0) == key }
+    }
+
+    /// Pins `url` at the end of the pinned list in order, without duplicates.
+    mutating func pin(_ url: URL) {
+        guard !isPinned(url) else { return }
+        pinned.append(url.standardizedFileURL)
+    }
+
+    mutating func unpin(_ url: URL) {
+        let key = Self.pinKey(url)
+        pinned.removeAll { Self.pinKey($0) == key }
+    }
+
+    mutating func togglePin(_ url: URL) {
+        if isPinned(url) { unpin(url) } else { pin(url) }
+    }
+
+    /// Pinned files that exist on disk right now, in the order they were pinned, narrowed by sidebar name search.
+    func visiblePinned(matching query: String = "") -> [URL] {
+        let present = pinned.filter { FileManager.default.fileExists(atPath: $0.path) }
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return present }
+        return present.filter { FolderScan.filter(FolderNode(url: $0, children: nil), query: trimmed) != nil }
+    }
+
+    /// The quieter folder shown after a pinned file's name: relative inside an added workspace folder (that
+    /// folder's name first), or its `~`-abbreviated folder when outside the workspace's folders.
+    func pinnedFolder(of file: URL) -> String {
+        let parent = file.deletingLastPathComponent()
+        let realFile = file.realPath
+        if let root = folders.first(where: { realFile.hasPrefix($0.realPath + "/") }) {
+            let rest = parent.realPath.dropFirst(root.realPath.count)
+            return root.lastPathComponent + rest
+        }
+        return (parent.path as NSString).abbreviatingWithTildeInPath
+    }
+
     /// The hidden folders that are there, each with what to call it: its path from the added folder it's
     /// in, that one's name first ("dev/site/vendor"). In that order. One that isn't there now (renamed,
     /// moved, a build folder between builds) has nothing to show; it stays hidden for when it's back.
@@ -874,6 +918,18 @@ struct FolderSidebar: View {
     }
 }
 
+/// Distinguishes a row in the Pinned section from the same file's row in the folder tree below.
+private enum SidebarRowID: Hashable {
+    case pinned(URL)
+    case item(URL)
+
+    var url: URL {
+        switch self {
+        case .pinned(let url), .item(let url): url
+        }
+    }
+}
+
 private struct FolderList: View {
     @Binding var workspace: Workspace
     @Binding var query: String
@@ -886,11 +942,13 @@ private struct FolderList: View {
     @State private var held = SidebarHold()
     /// The highlighted row. It follows the click, then goes back to this window's file, since a click that opens
     /// another tab would otherwise leave that row highlighted here, and clicking it again would do nothing.
-    @State private var selection: URL?
+    @State private var selection: SidebarRowID?
     /// A folder to bring into view and select: see `Workspace.add`.
     @State private var reveal: URL?
     /// Folders closed while searching. Every match starts open, and the folders' own open state is left alone.
     @State private var closedWhileSearching: Set<URL> = []
+    /// Bumped when the app activates so missing or restored pinned files outside watched folders refresh.
+    @State private var pinRefresh = 0
     @FocusState private var fieldFocused: Bool
     @FocusState private var listFocused: Bool
     /// The window this list is in, which is where what it opens goes. Not the key window: after New File…'s
@@ -904,39 +962,52 @@ private struct FolderList: View {
     var body: some View {
         VStack(spacing: 0) {
             if let title = WorkspaceMenu.title(for: workspace) { workspaceHeader(title) }
-            if !workspace.folders.isEmpty { searchField }
+            if !workspace.folders.isEmpty || !shownPinned.isEmpty { searchField }
             ScrollViewReader { proxy in
-                // Every row is selectable, folders too: SwiftUI tags each one with its URL.
-                List(selection: Binding(get: { selection }, set: { url in
-                    selection = url
+                // Every row is selectable, folders and pinned files too, tagged distinctly so a pinned file
+                // that is also in the folder tree never shares a row identity.
+                List(selection: Binding(get: { selection }, set: { row in
+                    selection = row
                     // Arrow keys only move the highlight. A click opens a file, as Return does; a folder's row
                     // opens and closes it by its own tap (FolderRow), which still works once it's highlighted.
                     guard NSApp.currentEvent?.type != .keyDown else { return }
                     // The click's own modifiers: ⌘-click opens a new tab.
                     // Opened in this tab, the row keeps the highlight: `shownCurrent` here is still the file before.
-                    if let url, !isFolder(url), open(url, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true) { return }
+                    if let row, !isFolderRow(row), open(row.url, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true) { return }
                     DispatchQueue.main.async { selection = shownCurrent }
                 })) {
                     if inFiles, searching {
                         results
                     } else {
+                        if !shownPinned.isEmpty {
+                            Section("Pinned") {
+                                ForEach(shownPinned, id: \.self) { url in
+                                    PinnedRow(url: url, folder: workspace.pinnedFolder(of: url), selected: selection == .pinned(url)) {
+                                        workspace.unpin(url)
+                                    }
+                                    .tag(SidebarRowID.pinned(url))
+                                    .id(SidebarRowID.pinned(url))
+                                }
+                            }
+                            .collapsible(false)
+                        }
                         roots
                     }
                 }
                 .listStyle(.sidebar)
-                .background(NoListHighlight(row: selection, here: here))
+                .background(NoListHighlight(row: selection?.url, here: here))
                 .focused($listFocused)
                 .onKeyPress(keys: [.return]) { press in
-                    let here = open(selection, newTab: press.modifiers.contains(.command))
+                    let here = open(selection?.url, newTab: press.modifiers.contains(.command))
                     // A folder keeps the highlight, so Return can close it again; so does a file now in this tab.
-                    if !here, let selection, !isFolder(selection) { DispatchQueue.main.async { self.selection = shownCurrent } }
+                    if !here, let selection, !isFolderRow(selection) { DispatchQueue.main.async { self.selection = shownCurrent } }
                     return .handled
                 }
                 .onChange(of: listFocused) { _, focused in if !focused { selection = shownCurrent } }
                 // A click can replace the window, and the new one's list starts at the top.
                 .onAppear {
                     selection = shownCurrent
-                    if let current { proxy.scrollTo(current) }
+                    if let target = shownCurrent { proxy.scrollTo(target) }
                 }
                 .onChange(of: current) { _, _ in selection = shownCurrent }
                 // A folder added that was already listed inside another: its row, in view and selected. The list
@@ -950,8 +1021,8 @@ private struct FolderList: View {
                         guard workspace.expanded.contains(folder) else { return }
                         for root in workspace.folders where folder.isInside(root) { trees.scan(root) }
                         listFocused = true
-                        selection = folder
-                        proxy.scrollTo(folder, anchor: .center)
+                        selection = .item(folder)
+                        proxy.scrollTo(SidebarRowID.item(folder), anchor: .center)
                     }
                 }
                 // The list can appear before its folders are read (the sidebar shown again, a folder just added):
@@ -961,7 +1032,7 @@ private struct FolderList: View {
                 .onChange(of: workspace.expanded) { _, _ in keepHighlightInView() }
                 .onChange(of: closedWhileSearching) { _, _ in keepHighlightInView() }
                 .overlay {
-                    if workspace.folders.isEmpty {
+                    if workspace.folders.isEmpty && shownPinned.isEmpty {
                         ContentUnavailableView {
                             Label("No Folders", systemImage: "folder")
                         } description: {
@@ -985,12 +1056,14 @@ private struct FolderList: View {
                         }
                     } else if inFiles, searching {
                         if found.isEmpty, searched == query { ContentUnavailableView("No Matches Inside Files", systemImage: "doc.text.magnifyingglass", description: Text("Nothing in these folders' files has “\(query)”.")) }
-                    } else if searching, shown.isEmpty {
+                    } else if searching, shown.isEmpty && shownPinned.isEmpty {
                         ContentUnavailableView.search(text: query)
                     }
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in pinRefresh += 1 }
+        .onChange(of: trees.trees) { _, _ in pinRefresh += 1 }
         .preference(key: FileListHeight.self, value: fullHeight)
         // Search in Files: the folders' files read off the main thread, a moment after the typing stops, and again
         // when the files listed change.
@@ -1114,11 +1187,13 @@ private struct FolderList: View {
                 // Return opens the first match; ↓ goes down into the list.
                 .onSubmit {
                     if inFiles, let first = found.first, let hit = first.hits.first { return open(first.file, line: hit.line) }
-                    open(shown.lazy.compactMap(\.firstFile).first, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
+                    open(shownPinned.first ?? shown.lazy.compactMap(\.firstFile).first, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
                 }
                 .onKeyPress(.downArrow) {
                     // While searching every match is open, so the first is in view; otherwise the open file is.
-                    selection = searching ? shown.lazy.compactMap(\.firstFile).first : shownCurrent
+                    selection = searching
+                        ? (shownPinned.first.map(SidebarRowID.pinned) ?? shown.lazy.compactMap(\.firstFile).first.map(SidebarRowID.item))
+                        : shownCurrent
                     listFocused = true
                     return .handled
                 }
@@ -1157,7 +1232,9 @@ private struct FolderList: View {
             // too, where the folders are.
             Menu {
                 Button("New File…") { newFileFolder.map(newFile(in:)) }
+                    .disabled(newFileFolder == nil)
                 Button("New Folder…") { newFileFolder.map(newFolder(in:)) }
+                    .disabled(newFileFolder == nil)
                 Divider()
                 Button("Add Folder…") { workspace.add(Workspace.chooseFolders()) }
                 Button("Save Workspace…") { requestSave(thenSwitchTo: nil) }
@@ -1236,14 +1313,22 @@ private struct FolderList: View {
     /// folders, or no match for the search, the room the note saying so takes.
     private var fullHeight: CGFloat {
         if inFiles, searching { return .infinity }
-        guard !workspace.folders.isEmpty, !(searching && shown.isEmpty) else { return 220 }
+        let hasItems = !workspace.folders.isEmpty || !shownPinned.isEmpty
+        guard hasItems, !(searching && shown.isEmpty && shownPinned.isEmpty) else { return 220 }
         func rows(_ node: FolderNode) -> Int {
             guard let children = node.children, isOpen(node.url) else { return 1 }
             return 1 + children.reduce(0) { $0 + rows($1) }
         }
-        let count = shown.reduce(0) { $0 + rows($1) }
+        let pinnedCount = shownPinned.isEmpty ? 0 : 1 + shownPinned.count
+        let count = shown.reduce(pinnedCount) { $0 + rows($1) }
         let header: CGFloat = WorkspaceMenu.title(for: workspace) == nil ? 0 : Self.workspaceHeaderHeight
         return header + 38 + 20 + CGFloat(count) * (rowSize == .small ? 24 : rowSize == .large ? 40 : 32)
+    }
+
+    /// Pinned files present on disk right now, filtered by name when searching by name.
+    private var shownPinned: [URL] {
+        _ = pinRefresh
+        return workspace.visiblePinned(matching: inFiles ? "" : query)
     }
 
     /// The added folders, cut down to what the search matches.
@@ -1255,16 +1340,23 @@ private struct FolderList: View {
     }
 
     private var roots: some View {
-        ForEach(shown) { node in
+        let selectedItem: URL? = if case .item(let url) = selection { url } else { nil }
+        return ForEach(shown) { node in
             FolderRow(node: node, trees: trees, opened: searching ? $closedWhileSearching : $workspace.expanded, listsClosed: searching,
-                      open: { open($0, newTab: $1) }, hide: { workspace.hidden.insert($0) }, newFile: { newFile(in: $0) }, newFolder: { newFolder(in: $0) }, remove: { workspace.remove(node.url) },
-                      hiddenInside: workspace.hiddenByName.filter { $0.url.isInside(node.url) }, show: { workspace.hidden.subtract($0) }, selected: selection)
+                      open: { open($0, newTab: $1) }, hide: { workspace.hidden.insert($0) }, newFile: { newFile(in: $0) }, newFolder: { newFolder(in: $0) },
+                      isPinned: { workspace.isPinned($0) }, togglePin: { workspace.togglePin($0) },
+                      remove: { workspace.remove(node.url) },
+                      hiddenInside: workspace.hiddenByName.filter { $0.url.isInside(node.url) }, show: { workspace.hidden.subtract($0) }, selected: selectedItem)
         }
     }
 
     /// Where the +'s New File… goes: the highlighted folder or the highlighted file's, else the first one added.
     private var newFileFolder: URL? {
-        selection.flatMap { row in shown.lazy.compactMap { $0.path(to: row) }.first?.last { $0.children != nil }?.url } ?? workspace.folders.first
+        if case .item(let row) = selection,
+           let folder = shown.lazy.compactMap({ $0.path(to: row) }).first?.last(where: { $0.children != nil })?.url {
+            return folder
+        }
+        return workspace.folders.first
     }
 
     /// New File…: makes the file, unfolds the folders on the way to it, and opens it in a new tab unless this
@@ -1277,7 +1369,7 @@ private struct FolderList: View {
     private func openCreated(_ file: URL, in folder: URL) {
         unfold(from: folder, to: file.deletingLastPathComponent())
         if SidebarOpen.openNewFile(file, from: window, current: current, hasText: pageHasText()) {
-            selection = file
+            selection = .item(file)
         }
     }
 
@@ -1312,6 +1404,11 @@ private struct FolderList: View {
         return false
     }
 
+    private func isFolderRow(_ row: SidebarRowID) -> Bool {
+        if case .item(let url) = row { return isFolder(url) }
+        return false
+    }
+
     private func isFolder(_ url: URL) -> Bool {
         shown.lazy.compactMap { $0.path(to: url) }.first?.last?.children != nil
     }
@@ -1326,13 +1423,26 @@ private struct FolderList: View {
         return path.dropLast().allSatisfy { isOpen($0.url) }
     }
 
+    private func isVisibleRow(_ row: SidebarRowID) -> Bool {
+        switch row {
+        case .pinned(let url): shownPinned.contains(url)
+        case .item(let url): isVisible(url)
+        }
+    }
+
     /// This window's file, for the highlight, unless a closed folder hides it.
-    private var shownCurrent: URL? {
-        current.flatMap { isVisible($0) ? $0 : nil }
+    private var shownCurrent: SidebarRowID? {
+        guard let current else { return nil }
+        if isVisible(current) { return .item(current) }
+        let key = current.standardizedFileURL.resolvingSymlinksInPath().path
+        if let pinned = shownPinned.first(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == key }) {
+            return .pinned(pinned)
+        }
+        return nil
     }
 
     private func keepHighlightInView() {
-        if selection.map(isVisible) != true { selection = shownCurrent }
+        if selection.map(isVisibleRow) != true { selection = shownCurrent }
     }
 }
 
@@ -1388,6 +1498,57 @@ private struct NoListHighlight: NSViewRepresentable {
     }
 }
 
+/// One pinned file at the top of the sidebar: its name, then its folder quieter after it (losing its start
+/// when narrow, as an `@` row does).
+private struct PinnedRow: View {
+    let url: URL
+    let folder: String
+    let selected: Bool
+    let unpin: () -> Void
+    @Environment(\.rowTint) private var tint
+
+    private var symbol: String {
+        switch FilePrep.detect(filename: url.lastPathComponent) {
+        case .json: "curlybraces"
+        case .html: "chevron.left.slash.chevron.right"
+        default: "doc.text"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(url.lastPathComponent)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
+            if !folder.isEmpty {
+                Text(folder)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(folder.isEmpty ? url.lastPathComponent : "\(url.lastPathComponent), \(folder)")
+        .help(url.path)
+        .listRowBackground(
+            Capsule().fill(tint.opacity(selected ? 0.2 : 0))
+                .overlay(Capsule().strokeBorder(tint.opacity(selected ? 0.4 : 0)))
+                .padding(.horizontal, 10)
+        )
+        .draggable(url)
+        .contextMenu {
+            Button("Unpin") { unpin() }
+            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+    }
+}
+
 private struct FolderRow: View {
     let node: FolderNode
     /// The listing this row is from, for its marks.
@@ -1401,6 +1562,9 @@ private struct FolderRow: View {
     /// New File… and New Folder… in a folder.
     let newFile: (URL) -> Void
     let newFolder: (URL) -> Void
+    /// Pin / Unpin on a file row.
+    let isPinned: (URL) -> Bool
+    let togglePin: (URL) -> Void
     /// The pointer is over this folder's row, which then shows its +.
     @State private var pointed = false
     /// Only for the folders added to the sidebar, not the ones inside them.
@@ -1434,7 +1598,7 @@ private struct FolderRow: View {
             DisclosureGroup(isExpanded: Binding(get: { opened.contains(node.url) != listsClosed }, set: { open in
                 if open != listsClosed { opened.insert(node.url) } else { opened.remove(node.url) }
             })) {
-                ForEach(children) { FolderRow(node: $0, trees: trees, opened: $opened, listsClosed: listsClosed, open: open, hide: hide, newFile: newFile, newFolder: newFolder, selected: selected) }
+                ForEach(children) { FolderRow(node: $0, trees: trees, opened: $opened, listsClosed: listsClosed, open: open, hide: hide, newFile: newFile, newFolder: newFolder, isPinned: isPinned, togglePin: togglePin, selected: selected) }
             } label: {
                 HStack(spacing: 4) {
                     Label {
@@ -1490,6 +1654,8 @@ private struct FolderRow: View {
                         }
                     }
             }
+            .tag(SidebarRowID.item(node.url))
+            .id(SidebarRowID.item(node.url))
             .listRowBackground(pill)
         } else {
             Label(node.name, systemImage: FilePrep.detect(filename: node.name) == .json ? "curlybraces" : FilePrep.detect(filename: node.name) == .html ? "chevron.left.slash.chevron.right" : "doc.text")
@@ -1503,12 +1669,14 @@ private struct FolderRow: View {
                        + (change.map { Text(unread ? " " + String($0) : String($0)).foregroundColor($0 == "M" ? .orange : .green) } ?? Text("")) : nil)
                 .accessibilityValue([unread ? "Changed since you last read it" : nil,
                                      change.map { $0 == "M" ? "Changed since the last commit" : "New since the last commit" }].compactMap { $0 }.joined(separator: ", "))
-                .tag(node.url)
+                .tag(SidebarRowID.item(node.url))
+                .id(SidebarRowID.item(node.url))
                 .listRowBackground(pill)
                 // Onto the page, a file becomes a link to it.
                 .draggable(node.url)
                 .contextMenu {
                     Button("Open in New Tab") { open(node.url, true) }
+                    Button(isPinned(node.url) ? "Unpin" : "Pin") { togglePin(node.url) }
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
                     Button("Copy Path") {
                         NSPasteboard.general.clearContents()

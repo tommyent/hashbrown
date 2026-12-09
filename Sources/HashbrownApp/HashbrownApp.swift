@@ -256,6 +256,11 @@ struct HashbrownCommands: Commands {
             }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(workspace == nil)
+            // Pins the open file to this window's sidebar (also how a file outside its folders gets pinned).
+            Button((page?.fileURL).map { workspace?.isPinned($0) == true } == true ? "Unpin This File" : "Pin This File") {
+                if let file = page?.fileURL { workspace?.togglePin(file) }
+            }
+                .disabled(page?.fileURL == nil || workspace == nil)
             // This window's workspace only, and saved with it: off unless it's turned on.
             Toggle("Include JSON Files", isOn: Binding(get: { workspace?.includeJSON ?? false }, set: { workspace?.includeJSON = $0 }))
                 .disabled(workspace?.folders.isEmpty != false)

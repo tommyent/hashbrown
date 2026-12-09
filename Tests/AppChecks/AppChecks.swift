@@ -5385,6 +5385,16 @@ import WebKit
                             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         win1.isReleasedWhenClosed = false
         win1.contentView = host1
+        func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
+            guard let view else { return [] }
+            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        func settle(_ windows: [NSWindow], until done: () -> Bool) {
+            let end = Date().addingTimeInterval(5)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); windows.forEach { $0.layoutIfNeeded() } } while !done() && Date() < end
+            finishQueuedWork()
+        }
+        settle([win1]) { views(TabsHook.self, in: host1).first?.tabs.sidebar != nil }
         let host2 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Two\n")), fileURL: file2))
         let win2 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
                             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -5395,23 +5405,14 @@ import WebKit
             win1.contentView = nil; win1.toolbar = nil; win1.close()
             win2.contentView = nil; win2.toolbar = nil; win2.close()
         }
-        func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
-            guard let view else { return [] }
-            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
-        }
-        func settle(until done: () -> Bool) {
-            let end = Date().addingTimeInterval(5)
-            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); win1.layoutIfNeeded(); win2.layoutIfNeeded() } while !done() && Date() < end
-            finishQueuedWork()
-        }
-        settle { views(TabsHook.self, in: host1).first?.tabs.sidebar != nil && views(TabsHook.self, in: host2).first?.tabs.sidebar != nil }
+        settle([win1, win2]) { views(TabsHook.self, in: host2).first?.tabs.sidebar != nil }
         guard let tabs1 = views(TabsHook.self, in: host1).first?.tabs,
               let tabs2 = views(TabsHook.self, in: host2).first?.tabs,
               let page1 = views(HBTextView.self, in: host1).first?.page else {
             return expect(false, "two-tab workspace window initialized")
         }
         win1.addTabbedWindow(win2, ordered: .above)
-        settle { tabs2.read(); return tabs2.sidebar?.get().workspace == alpha }
+        settle([win1, win2]) { tabs2.read(); return tabs2.sidebar?.get().workspace == alpha }
 
         // Workspace header popup sits above the search field; workspace name is not a section header row in the outline.
         let searchField = views(NSTextField.self, in: host1).first { $0.placeholderString == "Search folders and files" }
@@ -5429,7 +5430,7 @@ import WebKit
 
         // Switch in place to Beta: tabs stay, both tabs take Beta, page1.workspaceFolders updates.
         tabs1.switchWorkspace?(beta)
-        settle { tabs1.sidebar?.get().workspace == beta && tabs2.sidebar?.get().workspace == beta && page1.workspaceFolders == [folderB] }
+        settle([win1, win2]) { tabs1.sidebar?.get().workspace == beta && tabs2.sidebar?.get().workspace == beta && page1.workspaceFolders == [folderB] }
         expect(win1.tabGroup?.windows.count == 2 && tabs1.sidebar?.get().workspace == beta && tabs2.sidebar?.get().workspace == beta && page1.workspaceFolders == [folderB],
                "switching workspace in place updates the sidebar in every tab of the window while keeping the tabs open",
                "tabs=\(win1.tabGroup?.windows.count ?? 0), t1=\(String(describing: tabs1.sidebar?.get().workspace.name)), t2=\(String(describing: tabs2.sidebar?.get().workspace.name))")
@@ -5437,14 +5438,14 @@ import WebKit
         // Rename Beta -> Beta 2: stays linked (does not become unnamed), and refuses renaming onto Alpha.
         expect(!AppState.shared.renameWorkspace(from: "Beta", to: "Alpha"), "renaming onto an existing workspace name is refused")
         let renamed = AppState.shared.renameWorkspace(from: "Beta", to: "Beta 2")
-        settle { tabs1.sidebar?.get().workspace.name == "Beta 2" }
+        settle([win1, win2]) { tabs1.sidebar?.get().workspace.name == "Beta 2" }
         expect(renamed && tabs1.sidebar?.get().workspace.name == "Beta 2" && AppState.shared.workspaces.contains { $0.name == "Beta 2" },
                "renaming the open workspace updates the saved list and keeps the window linked under the new name",
                "renamed=\(renamed), open=\(String(describing: tabs1.sidebar?.get().workspace.name))")
 
         // Delete Beta 2: window keeps folders, becomes unnamed ("Folders").
         AppState.shared.deleteWorkspace(named: "Beta 2")
-        settle { tabs1.sidebar?.get().workspace.name == nil }
+        settle([win1, win2]) { tabs1.sidebar?.get().workspace.name == nil }
         expect(tabs1.sidebar?.get().workspace.name == nil && tabs1.sidebar?.get().workspace.folders == [folderB],
                "deleting the open workspace removes it from the saved list while keeping this window’s folders",
                "name=\(String(describing: tabs1.sidebar?.get().workspace.name)), folders=\(tabs1.sidebar?.get().workspace.folders.count ?? 0)")
@@ -5453,6 +5454,131 @@ import WebKit
         let startActions = StartPane.Action.allCases.map(\.rawValue)
         expect(startActions == ["New Document", "Open File…", "Open Folder…", "New Workspace…"],
                "the start window includes New Workspace… beside Open Folder…", "\(startActions)")
+    }
+
+    /// Pinned files: pin, unpin, preserved pin order, saved workspace keeping them, missing file omitted and
+    /// restored when it returns, sidebar search finding outside pinned files by name, shared across tabs, and
+    /// opening a pinned file from outside the workspace's folders in the tab.
+    static func checkPinnedFiles() {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("hashbrown-pins-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        let folder = root.appendingPathComponent("project", isDirectory: true)
+        let sub = folder.appendingPathComponent("docs", isDirectory: true)
+        let outside = root.appendingPathComponent("loose", isDirectory: true)
+        try? fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        let f1 = folder.appendingPathComponent("readme.md")
+        let f2 = sub.appendingPathComponent("guide.md")
+        let f3 = outside.appendingPathComponent("brief.md")
+        try? Data("# Readme\n".utf8).write(to: f1)
+        try? Data("# Guide\n".utf8).write(to: f2)
+        try? Data("# Outside Brief\n".utf8).write(to: f3)
+        let savedBefore = AppState.shared.workspaces
+        defer {
+            for ws in AppState.shared.workspaces where !savedBefore.contains(where: { $0.name == ws.name }) {
+                if let name = ws.name { AppState.shared.deleteWorkspace(named: name) }
+            }
+            for ws in savedBefore { AppState.shared.saveWorkspace(ws) }
+            FolderTrees.shared.forget(folder)
+            try? fm.removeItem(at: SidebarRecord.file(for: folder))
+            try? fm.removeItem(at: root)
+        }
+
+        var ws = Workspace()
+        ws.name = "Pinned Test"
+        ws.folders = [folder]
+        ws.pin(f2)
+        ws.pin(f3)
+        ws.pin(f1)
+        // Re-pinning an existing file does not duplicate or change order.
+        ws.pin(f2)
+        expect(ws.pinned == [f2, f3, f1] && ws.isPinned(f2) && ws.isPinned(f3) && ws.isPinned(f1),
+               "pinning keeps exact pin order without duplicates", "\(ws.pinned.map(\.lastPathComponent))")
+
+        ws.unpin(f3)
+        expect(ws.pinned == [f2, f1] && !ws.isPinned(f3) && ws.isPinned(f2),
+               "unpin removes only that file and keeps the rest in order", "\(ws.pinned.map(\.lastPathComponent))")
+        ws.pin(f3)
+        expect(ws.pinned == [f2, f1, f3], "re-pinning puts the file at the end in the new pin order", "\(ws.pinned.map(\.lastPathComponent))")
+
+        // Saved workspace keeps pinned files across save and read.
+        AppState.shared.saveWorkspace(ws)
+        let reloaded = AppState.shared.workspaces.first { $0.name == "Pinned Test" }
+        expect(reloaded?.pinned == [f2, f1, f3], "a saved workspace keeps its pinned files in order",
+               "\(String(describing: reloaded?.pinned.map(\.lastPathComponent)))")
+
+        // Folder labels: relative inside workspace folder, ~-abbreviated outside.
+        expect(ws.pinnedFolder(of: f2) == "project/docs" && ws.pinnedFolder(of: f1) == "project" && ws.pinnedFolder(of: f3).hasSuffix("/loose"),
+               "a pinned row shows its folder quieter after its name, relative inside the workspace or its folder outside",
+               "f2=\(ws.pinnedFolder(of: f2)), f1=\(ws.pinnedFolder(of: f1)), f3=\(ws.pinnedFolder(of: f3))")
+
+        // Sidebar search finds a pinned file from outside the workspace's folders by name.
+        expect(ws.visiblePinned(matching: "brief") == [f3] && ws.visiblePinned(matching: "zzz").isEmpty,
+               "sidebar search finds pinned files from outside the folders by name",
+               "\(ws.visiblePinned(matching: "brief").map(\.lastPathComponent))")
+
+        // Missing file is left out of visiblePinned and comes back in place when it returns.
+        try? fm.removeItem(at: f1)
+        expect(ws.visiblePinned() == [f2, f3] && ws.pinned == [f2, f1, f3],
+               "a missing pinned file is left out of the Pinned section without forgetting it",
+               "visible=\(ws.visiblePinned().map(\.lastPathComponent))")
+        try? Data("# Readme\n".utf8).write(to: f1)
+        expect(ws.visiblePinned() == [f2, f1, f3],
+               "when a missing pinned file returns, it comes back in its original place",
+               "visible=\(ws.visiblePinned().map(\.lastPathComponent))")
+
+        // Opening a pinned file from outside the workspace's folders in the tab.
+        let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        let doc = ReadingDocument()
+        doc.fileURL = f1
+        doc.addWindowController(NSWindowController(window: win))
+        NSDocumentController.shared.addDocument(doc)
+        defer { NSDocumentController.shared.removeDocument(doc); win.close() }
+        let openedHere = SidebarOpen.open(f3, from: win, newTab: false)
+        expect(openedHere && doc.fileURL == f3 && doc.read == Data("# Outside Brief\n".utf8),
+               "a pinned file from outside the workspace’s folders opens in the tab",
+               "opened=\(openedHere), url=\(doc.fileURL?.lastPathComponent ?? "nil")")
+
+        // Live sidebar renders Pinned section above the folders and syncs pins across tabs of the window.
+        SidebarOpen.handoff[f1] = WindowTabs.Sidebar(shown: true, workspace: ws)
+        let host1 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Readme\n")), fileURL: f1))
+        let win1 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        win1.isReleasedWhenClosed = false
+        win1.contentView = host1
+        func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
+            guard let view else { return [] }
+            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        func settle(_ windows: [NSWindow], until done: () -> Bool) {
+            let end = Date().addingTimeInterval(5)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); windows.forEach { $0.layoutIfNeeded() } } while !done() && Date() < end
+            finishQueuedWork()
+        }
+        settle([win1]) { views(TabsHook.self, in: host1).first?.tabs.sidebar != nil }
+        let host2 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Guide\n")), fileURL: f2))
+        let win2 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        win2.isReleasedWhenClosed = false
+        win2.contentView = host2
+        defer {
+            win2.tabGroup?.removeWindow(win2)
+            win1.contentView = nil; win1.toolbar = nil; win1.close()
+            win2.contentView = nil; win2.toolbar = nil; win2.close()
+        }
+        settle([win1, win2]) { views(TabsHook.self, in: host2).first?.tabs.sidebar != nil }
+        guard let tabs1 = views(TabsHook.self, in: host1).first?.tabs,
+              let tabs2 = views(TabsHook.self, in: host2).first?.tabs else {
+            return expect(false, "pinned two-tab window initialized")
+        }
+        win1.addTabbedWindow(win2, ordered: .above)
+        settle([win1, win2]) { tabs2.read(); return tabs2.sidebar?.get().workspace.pinned == [f2, f1, f3] }
+        let outline = views(NSOutlineView.self, in: host1).first { $0.window != nil && $0.visibleRect.width > 0 }
+        // With `folder` collapsed (1 row) plus Pinned section header (1) + 3 pinned rows = 5 rows.
+        expect(tabs1.sidebar?.get().workspace.pinned == [f2, f1, f3] && tabs2.sidebar?.get().workspace.pinned == [f2, f1, f3] && (outline?.numberOfRows ?? 0) >= 5,
+               "every tab of the window shows the same Pinned section above the folders",
+               "tab2Pins=\(tabs2.sidebar?.get().workspace.pinned.count ?? -1), outlineRows=\(outline?.numberOfRows ?? -1)")
     }
 
     /// A document that reads its file as the app's does (`HashbrownDocument.init(configuration:)`).
@@ -8459,6 +8585,7 @@ import WebKit
             checkNewFileOpensInOwnTab()
             checkReopenClosedTab()
             checkWorkspaceSwitcher()
+            checkPinnedFiles()
             checkTheTabsScroll()
             exit(failures == 0 ? 0 : 1)
         }
@@ -8764,6 +8891,7 @@ import WebKit
         checkNewFileOpensInOwnTab()
         checkReopenClosedTab()
         checkWorkspaceSwitcher()
+        checkPinnedFiles()
         checkTableCells()
         checkFactSheetTableSource()
         checkCopyMarkdown()

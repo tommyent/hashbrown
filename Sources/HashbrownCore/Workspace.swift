@@ -14,11 +14,14 @@ public struct Workspace: Codable, Equatable {
     /// Folders inside the added ones that this workspace leaves out (right-click → Hide Folder): build
     /// output, a vendor's copies. A hidden folder isn't listed, read or watched, nor is anything in it.
     public var hidden: Set<URL> = []
+    /// Files pinned at the top of the sidebar, in the order they were pinned. May include files outside
+    /// `folders`; a missing file stays on the list and comes back when the file returns.
+    public var pinned: [URL] = []
 
     public init() {}
 
     /// A workspace saved before there was a JSON switch reads as off, and one saved before folders could
-    /// be hidden as hiding none.
+    /// be hidden or files pinned as having none.
     public init(from decoder: Decoder) throws {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
         folders = try saved.decodeIfPresent([URL].self, forKey: .folders) ?? []
@@ -27,6 +30,7 @@ public struct Workspace: Codable, Equatable {
         includeJSON = try saved.decodeIfPresent(Bool.self, forKey: .includeJSON) ?? false
         includeHTML = try saved.decodeIfPresent(Bool.self, forKey: .includeHTML) ?? false
         hidden = try saved.decodeIfPresent(Set<URL>.self, forKey: .hidden) ?? []
+        pinned = try saved.decodeIfPresent([URL].self, forKey: .pinned) ?? []
     }
 
     /// The workspaces saved in the app, read from its settings (`settings`, as `defaults` keeps them), for

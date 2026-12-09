@@ -1588,12 +1588,13 @@ final class CoreTests: XCTestCase {
         notes.name = "Notes"
         notes.folders = [URL(fileURLWithPath: "/tmp/notes"), URL(fileURLWithPath: "/tmp/site")]
         notes.hidden = [URL(fileURLWithPath: "/tmp/site/vendor")]
+        notes.pinned = [URL(fileURLWithPath: "/tmp/notes/plan.md"), URL(fileURLWithPath: "/tmp/outside.md")]
         notes.includeJSON = true
         XCTAssertEqual(Workspace.saved(in: ["workspaces": try JSONEncoder().encode([notes])]), [notes])
         let old = Workspace.saved(in: ["workspaces": Data(#"[{"name":"Old","folders":["file:///tmp/old/"]}]"#.utf8)])
         XCTAssertEqual(old.map(\.name), ["Old"])
         XCTAssertEqual(old.first?.folders.map(\.path), ["/tmp/old"])
-        XCTAssertEqual(old.first.map { [$0.includeJSON, $0.includeHTML, !$0.hidden.isEmpty] }, [false, false, false])
+        XCTAssertEqual(old.first.map { [$0.includeJSON, $0.includeHTML, !$0.hidden.isEmpty, !$0.pinned.isEmpty] }, [false, false, false, false])
         XCTAssertEqual(Workspace.saved(in: [:]), [])
         XCTAssertEqual(Workspace.saved(in: ["workspaces": Data("not JSON".utf8)]), [])
     }
