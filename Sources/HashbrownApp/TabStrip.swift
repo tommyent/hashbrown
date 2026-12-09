@@ -20,17 +20,58 @@ final class WindowTabs: ObservableObject {
     private(set) weak var window: NSWindow?
     private var watch: NSObjectProtocol?
     private var closing: NSObjectProtocol?
+    private var tabWatch: NSKeyValueObservation?
+    private weak var lastGroup: NSWindowTabGroup?
+    private var lastPeers: [ClosedTabs.WeakWindow] = []
+    fileprivate private(set) var closed = false
+    /// This tab's file URL, for recording it when the tab closes.
+    var fileURL: (() -> URL?)?
 
     func attach(_ window: NSWindow?) {
         self.window = window
+        closed = false
+        tabWatch = nil
+        lastGroup = window?.tabGroup
+        lastPeers = []
         if let window {
             Self.models.setObject(self, forKey: window)
             if born == 0 { Self.made += 1; born = Self.made }
+            // Track sibling tabs as soon as the window joins a tab group, because AppKit detaches a closing
+            // tab from its tab group before posting `NSWindow.willCloseNotification`.
+            tabWatch = window.observe(\.tabbedWindows, options: [.initial, .new]) { [weak self] win, _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.closed else { return }
+                    let others = (win.tabGroup?.windows ?? win.tabbedWindows ?? []).filter { $0 !== win }
+                    if !others.isEmpty {
+                        self.lastGroup = win.tabGroup
+                        self.lastPeers = others.map(ClosedTabs.WeakWindow.init)
+                    }
+                }
+            }
             // A closed tab lets go of its page: `sidebar` holds the page's view, whose state holds this, so a
             // closed tab's page stayed in memory for as long as the app ran.
             if let closing { NotificationCenter.default.removeObserver(closing) }
-            closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sidebar = nil }
+            closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.closed = true
+                    self.tabWatch = nil
+                    let closingWindow = note.object as? NSWindow
+                    let url = closingWindow.flatMap { NSDocumentController.shared.document(for: $0)?.fileURL }
+                        ?? self.fileURL?()
+                        ?? closingWindow?.representedURL.flatMap { $0.isFileURL ? $0 : nil }
+                    if let url {
+                        let liveGroup = closingWindow?.tabGroup
+                        let livePeers = (liveGroup?.windows ?? []).filter { $0 !== closingWindow }
+                        let group = livePeers.isEmpty ? self.lastGroup : liveGroup
+                        let peers = livePeers.isEmpty ? self.lastPeers.compactMap(\.window).filter { $0 !== closingWindow } : livePeers
+                        ClosedTabs.shared.record(url, group: group, peers: peers)
+                    }
+                    self.lastGroup = nil
+                    self.lastPeers = []
+                    self.sidebar = nil
+                    self.fileURL = nil
+                }
             }
         }
         // After every event: a tab opened, closed, renamed or picked from the Window menu posts nothing of its own.
@@ -91,6 +132,14 @@ final class WindowTabs: ObservableObject {
         if lifted != nil, NSEvent.pressedMouseButtons & 1 == 0 { drop() }
         let group = window.tabGroup
         let windows = group?.windows ?? []
+        let others = windows.filter { $0 !== window }
+        if !others.isEmpty {
+            lastGroup = group
+            lastPeers = others.map(ClosedTabs.WeakWindow.init)
+        } else if group !== lastGroup {
+            lastGroup = group
+            lastPeers = []
+        }
         let next = (windows.count > 1 ? windows : [window])
             .map { Tab(id: $0.windowNumber, title: $0.title, selected: windows.count < 2 || $0 === group?.selectedWindow, edited: Self.edited($0)) }
         if next != tabs { tabs = next }
@@ -338,6 +387,93 @@ final class WindowTabs: ObservableObject {
         group.selectedWindow = moved
         NotificationCenter.default.post(name: NSApplication.didUpdateNotification, object: NSApp)
         return true
+    }
+}
+
+/// Recently closed file tabs for this run of the app (File › Reopen Closed Tab, ⇧⌘T).
+/// Recorded only once a close actually happens (`NSWindow.willCloseNotification`), never on a cancel at
+/// the save prompt, and capped at 20.
+@MainActor
+final class ClosedTabs: ObservableObject {
+    static let shared = ClosedTabs()
+    static let limit = 20
+
+    struct Entry {
+        let url: URL
+        weak var group: NSWindowTabGroup?
+        let peers: [WeakWindow]
+
+        /// The window this tab was closed in, if any of its tabs are still open.
+        @MainActor var targetWindow: NSWindow? {
+            if let selected = group?.selectedWindow, ClosedTabs.isOpen(selected) { return selected }
+            if let any = group?.windows.first(where: ClosedTabs.isOpen) { return any }
+            if let peer = peers.compactMap(\.window).first(where: ClosedTabs.isOpen) {
+                return peer.tabGroup?.selectedWindow.flatMap { ClosedTabs.isOpen($0) ? $0 : nil } ?? peer
+            }
+            return nil
+        }
+    }
+
+    final class WeakWindow {
+        weak var window: NSWindow?
+        init(_ window: NSWindow) { self.window = window }
+    }
+
+    @Published private(set) var entries: [Entry] = []
+
+    var canReopen: Bool { !entries.isEmpty }
+    var urls: [URL] { entries.map(\.url) }
+
+    /// Records a file tab that just closed. Untitled tabs are never recorded.
+    func record(_ url: URL, closedIn window: NSWindow?) {
+        let peers = (window?.tabGroup?.windows ?? []).filter { $0 !== window }
+        record(url, group: window?.tabGroup, peers: peers)
+    }
+
+    func record(_ url: URL, group: NSWindowTabGroup?, peers: [NSWindow]) {
+        let file = url.standardizedFileURL
+        entries.removeAll { $0.url == file }
+        entries.append(Entry(url: file, group: group, peers: peers.map(WeakWindow.init)))
+        if entries.count > Self.limit {
+            entries.removeFirst(entries.count - Self.limit)
+        }
+    }
+
+    /// Pops the most recently closed file that is still on disk (passing over any that have gone)
+    /// and returns it with the window to reopen it in (the window it was closed in if still open,
+    /// else the front document window).
+    func next(front: NSWindow? = nil) -> (url: URL, target: NSWindow?)? {
+        while let last = entries.popLast() {
+            guard FileManager.default.fileExists(atPath: last.url.path) else { continue }
+            let target = last.targetWindow ?? front ?? Self.frontDocumentWindow()
+            return (last.url, target)
+        }
+        return nil
+    }
+
+    /// Reopens the most recently closed file tab as a tab after the open one.
+    @discardableResult
+    func reopen(front: NSWindow? = nil) -> URL? {
+        guard let picked = next(front: front) else { return nil }
+        SidebarOpen.open(picked.url, from: picked.target, newTab: true)
+        return picked.url
+    }
+
+    func clear() {
+        entries = []
+    }
+
+    private static func isOpen(_ window: NSWindow) -> Bool {
+        if let model = WindowTabs.models.object(forKey: window) { return !model.closed }
+        return window.isVisible || NSDocumentController.shared.document(for: window) != nil
+    }
+
+    private static func frontDocumentWindow() -> NSWindow? {
+        if let key = NSApp.keyWindow, NSDocumentController.shared.document(for: key) != nil { return key }
+        if let visible = NSApp.orderedWindows.first(where: { $0.isVisible && NSDocumentController.shared.document(for: $0) != nil }) {
+            return visible
+        }
+        return NSDocumentController.shared.documents.first?.windowControllers.first?.window
     }
 }
 

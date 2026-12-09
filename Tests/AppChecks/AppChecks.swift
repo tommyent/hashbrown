@@ -5175,6 +5175,135 @@ import WebKit
                "reused \(reusedForBlank), doc3 \(doc3.fileURL?.lastPathComponent ?? "nil")")
     }
 
+    /// Reopen Closed Tab (⇧⌘T): LIFO order, 20-tab limit, only tabs holding a file, never a close cancelled
+    /// at the save prompt, missing files passed over, reopens in the window it was closed in (else the front one),
+    /// menu item disabled when none, and command palette row present when available.
+    static func checkReopenClosedTab() {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("hashbrown-reopen-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            ClosedTabs.shared.clear()
+            try? fm.removeItem(at: folder)
+        }
+        ClosedTabs.shared.clear()
+
+        expect(!HashbrownCommands.canReopenClosedTab(), "File › Reopen Closed Tab starts disabled when no tab has closed")
+
+        let page = Page("# Test\n")
+        let paletteEmpty = Palette(page: page.controller, workspace: .constant(Workspace()), start: .commands)
+        expect(!paletteEmpty.rows.contains { $0.id == "reopenTab" }, "the command palette hides Reopen Closed Tab when there is none")
+
+        // A delegate that cancels close until allowed (as the save prompt's Cancel does).
+        final class CloseGate: NSObject, NSWindowDelegate {
+            var allow = false
+            func windowShouldClose(_ sender: NSWindow) -> Bool { allow }
+        }
+
+        let files = (1...23).map { folder.appendingPathComponent("note-\($0).md") }
+        for file in files { try? Data("# \(file.lastPathComponent)\n".utf8).write(to: file) }
+
+        var docs: [NSDocument] = []
+        var wins: [NSWindow] = []
+        var tabModels: [WindowTabs] = []
+        let oldOpen = SidebarOpen.openDocument
+        defer {
+            SidebarOpen.openDocument = oldOpen
+            for doc in docs { NSDocumentController.shared.removeDocument(doc) }
+            for win in wins { win.close() }
+            tabModels.removeAll()
+        }
+        SidebarOpen.openDocument = { url, done in
+            let doc = ReadingDocument()
+            doc.fileURL = url
+            let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            doc.addWindowController(NSWindowController(window: win))
+            NSDocumentController.shared.addDocument(doc)
+            docs.append(doc)
+            wins.append(win)
+            done(doc, nil)
+        }
+
+        func makeTab(file: URL?) -> (NSWindow, ReadingDocument, WindowTabs) {
+            let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            let doc = ReadingDocument()
+            doc.fileURL = file
+            doc.addWindowController(NSWindowController(window: win))
+            NSDocumentController.shared.addDocument(doc)
+            let tabs = WindowTabs()
+            tabs.attach(win)
+            tabs.fileURL = { file }
+            docs.append(doc)
+            wins.append(win)
+            tabModels.append(tabs)
+            return (win, doc, tabs)
+        }
+
+        // Cancelled close is not recorded; closing an Untitled tab is not recorded; real close IS recorded.
+        let gate = CloseGate()
+        let (winA, _, tabsA) = makeTab(file: files[0])
+        let (winKeep, _, tabsKeep) = makeTab(file: files[1])
+        winKeep.addTabbedWindow(winA, ordered: .above)
+        winA.delegate = gate
+        winA.performClose(nil)
+        expect(!ClosedTabs.shared.canReopen && ClosedTabs.shared.urls.isEmpty,
+               "a close cancelled at the save prompt is not recorded", "\(ClosedTabs.shared.urls)")
+
+        let (winUntitled, _, tabsUntitled) = makeTab(file: nil)
+        winUntitled.performClose(nil)
+        expect(!ClosedTabs.shared.canReopen && ClosedTabs.shared.urls.isEmpty,
+               "closing an Untitled tab with no file is not recorded", "\(ClosedTabs.shared.urls)")
+
+        gate.allow = true
+        winA.performClose(nil)
+        _ = (tabsA, tabsKeep, tabsUntitled)
+        expect(ClosedTabs.shared.canReopen && HashbrownCommands.canReopenClosedTab() && ClosedTabs.shared.urls == [files[0]],
+               "once a file tab actually closes, it is recorded and Reopen Closed Tab enables", "\(ClosedTabs.shared.urls.map(\.lastPathComponent))")
+
+        let paletteWithClosed = Palette(page: page.controller, workspace: .constant(Workspace()), start: .commands)
+        let row = paletteWithClosed.rows.first { $0.id == "reopenTab" }
+        expect(row?.title == "Reopen Closed Tab" && row?.key == "⇧⌘T",
+               "the command palette offers Reopen Closed Tab (⇧⌘T) once a tab has closed", "\(String(describing: row?.title))")
+
+        // Reopens in the window it was closed in (winKeep's tab group), even when another window is in front.
+        let (winOther, _, tabsOther) = makeTab(file: files[2])
+        _ = tabsOther
+        let reopened = ClosedTabs.shared.reopen(front: winOther)
+        let keepGroup = winKeep.tabGroup?.windows ?? []
+        expect(reopened == files[0] && keepGroup.count == 2 && keepGroup[0] === winKeep && winKeep.tabGroup?.selectedWindow === keepGroup[1]
+               && !HashbrownCommands.canReopenClosedTab(),
+               "reopening puts the file back as a tab after the open one in the window it was closed in, and disables when the list empties",
+               "reopened \(reopened?.lastPathComponent ?? "nil"), group \(keepGroup.count)")
+
+        // Window it was closed in is gone -> falls back to the front window.
+        let (winSolo, _, tabsSolo) = makeTab(file: files[3])
+        _ = tabsSolo
+        winSolo.performClose(nil)
+        let reopenedFallback = ClosedTabs.shared.reopen(front: winOther)
+        let otherGroup = winOther.tabGroup?.windows ?? []
+        expect(reopenedFallback == files[3] && otherGroup.count == 2 && otherGroup[0] === winOther && winOther.tabGroup?.selectedWindow === otherGroup[1],
+               "when the original window is gone, reopening puts the tab after the open one in the front window",
+               "reopened \(reopenedFallback?.lastPathComponent ?? "nil"), otherGroup \(otherGroup.count)")
+
+        // Order (LIFO), 20-tab limit, and passing over a deleted file.
+        ClosedTabs.shared.clear()
+        for file in files { ClosedTabs.shared.record(file, closedIn: nil) }
+        expect(ClosedTabs.shared.urls.count == 20 && ClosedTabs.shared.urls.first == files[3] && ClosedTabs.shared.urls.last == files[22],
+               "closed tabs are capped at 20, keeping the newest in order",
+               "count \(ClosedTabs.shared.urls.count), first \(ClosedTabs.shared.urls.first?.lastPathComponent ?? "nil"), last \(ClosedTabs.shared.urls.last?.lastPathComponent ?? "nil")")
+
+        // Delete the newest two files on disk -> reopening passes over them and opens note-21.md, then note-20.md.
+        try? fm.removeItem(at: files[22])
+        try? fm.removeItem(at: files[21])
+        let firstBack = ClosedTabs.shared.reopen(front: winOther)
+        let secondBack = ClosedTabs.shared.reopen(front: winOther)
+        expect(firstBack == files[20] && secondBack == files[19],
+               "reopening passes over files that have gone and returns the one before in LIFO order",
+               "got \(firstBack?.lastPathComponent ?? "nil"), \(secondBack?.lastPathComponent ?? "nil")")
+    }
+
     /// A document that reads its file as the app's does (`HashbrownDocument.init(configuration:)`).
     final class ReadingDocument: NSDocument {
         var read = Data()
@@ -8177,6 +8306,7 @@ import WebKit
             checkTabsInSidebar()
             checkNewFile()
             checkNewFileOpensInOwnTab()
+            checkReopenClosedTab()
             checkTheTabsScroll()
             exit(failures == 0 ? 0 : 1)
         }
@@ -8480,6 +8610,7 @@ import WebKit
         checkTabsInSidebar()
         checkNewFile()
         checkNewFileOpensInOwnTab()
+        checkReopenClosedTab()
         checkTableCells()
         checkFactSheetTableSource()
         checkCopyMarkdown()

@@ -207,6 +207,9 @@ struct HashbrownCommands: Commands {
     @FocusedValue(\.aboutSpot) private var aboutSpot
     @FocusedValue(\.saveWorkspace) private var saveWorkspace
     @ObservedObject private var app = AppState.shared
+    @ObservedObject private var closedTabs = ClosedTabs.shared
+
+    @MainActor static func canReopenClosedTab(_ closed: ClosedTabs? = nil) -> Bool { (closed ?? .shared).canReopen }
 
     private var editing: Binding<Bool> {
         Binding(get: { page?.editing ?? false }, set: { page?.setEditing($0) })
@@ -237,6 +240,9 @@ struct HashbrownCommands: Commands {
         CommandGroup(after: .newItem) {
             Button("New Tab") { newTab() }
                 .keyboardShortcut("t")
+            Button("Reopen Closed Tab") { closedTabs.reopen() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(!Self.canReopenClosedTab(closedTabs))
             // A window of its own with the folders picked, as a folder dropped on the app opens.
             Button("New Workspace…") { AppDelegate.open(Workspace.chooseFolders()) }
             Button("Add Folder to Sidebar…") {

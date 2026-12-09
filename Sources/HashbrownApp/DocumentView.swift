@@ -171,6 +171,8 @@ struct DocumentView: View {
         .onAppear {
             let handed = SidebarOpen.take(fileURL)
             tabs.sidebar = (get: { sidebar }, set: take)
+            let page = self.page
+            tabs.fileURL = { [weak page] in page?.fileURL }
             workspace = linked(handed?.workspace ?? (try? JSONDecoder().decode(Workspace.self, from: savedWorkspace)) ?? Workspace())
             wire()
             if let fileURL { ReadRecord.mark(fileURL) }

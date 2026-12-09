@@ -663,13 +663,18 @@ enum SidebarOpen {
             }
             guard let new = document.windowControllers.first?.window else { return }
             DispatchQueue.main.async { SidebarScroll.restore(scrollY, in: new) }
-            guard let window, let group = window.tabGroup else { return }
-            // The new window is the tab just after this one. If the Mac's "prefer tabs" setting already tabbed
-            // it, it's taken out of the tab bar first.
-            if new.tabGroup === group { group.removeWindow(new) }
-            guard let index = group.windows.firstIndex(of: window) else { return }
-            group.insertWindow(new, at: index + 1)
-            group.selectedWindow = new
+            guard let window else { return }
+            if let group = window.tabGroup, group.windows.contains(window) {
+                // The new window is the tab just after this one. If the Mac's "prefer tabs" setting already tabbed
+                // it, it's taken out of the tab bar first.
+                if new.tabGroup === group { group.removeWindow(new) }
+                guard let index = group.windows.firstIndex(of: window) else { return }
+                group.insertWindow(new, at: index + 1)
+                group.selectedWindow = new
+            } else {
+                window.addTabbedWindow(new, ordered: .above)
+                new.tabGroup?.selectedWindow = new
+            }
         }
         return false
     }

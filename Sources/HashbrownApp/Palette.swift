@@ -206,6 +206,9 @@ final class Palette: ObservableObject {
         rows.append(Row(id: "pdf", symbol: "doc.richtext", title: "Export as PDF…", key: "⇧⌘E", run: closing { page.exportPDF() }))
         if page.kind == .markdown { rows.append(Row(id: "links", symbol: "checkmark.circle", title: "Check Links…", key: "⌃⌘L", run: closing { page.checkLinks() })) }
         rows.append(Row(id: "find", symbol: "magnifyingglass", title: "Find in This File…", key: "⌘F", run: closing { page.showFindBar() }))
+        if ClosedTabs.shared.canReopen {
+            rows.append(Row(id: "reopenTab", symbol: "arrow.uturn.backward", title: "Reopen Closed Tab", key: "⇧⌘T", run: closing { ClosedTabs.shared.reopen() }))
+        }
         rows.append(Row(id: "stats", symbol: "textformat.123", title: "Word Count & Statistics", detail: page.statsPillText, key: "⌥⌘I", run: closing { page.showStats = true }))
         rows.append(Row(id: "wordCount", symbol: "character.textbox", title: AppState.shared.showWordCount ? "Hide Word Count" : "Show Word Count", run: closing { AppState.shared.showWordCount.toggle() }))
         // The menus' workspace commands, so "workspace" typed here finds more than Save: each saved one by its name.
