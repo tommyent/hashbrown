@@ -9130,6 +9130,105 @@ import WebKit
     /// What the standard settings held when the run began, to see at the end that the run left them alone.
     private static var standardSettings: [String: Any]?
 
+    /// Item 2: comment markers and the trailing comments block stay completely hidden on the page in reading and
+    /// Edit alike, stay invisible to Find/spelling/word count/headings, and keep the comments block last across edits.
+    static func checkCommentsHidden() {
+        let source = """
+        # Heading <!--c:h1a2b3-->part<!--/c:h1a2b3--> title
+
+        The build takes <!--c:7f3a-->about four minutes<!--/c:7f3a--> on a laptop.
+
+        <!-- hashbrown:comments
+        h1a2b3 · you · 2026-12-09 · Title note
+        7f3a · you · 2026-12-09 · Is that with a cold cache?
+        -->
+
+        """
+        func width(_ page: Page, _ needle: String) -> CGFloat {
+            guard let layout = page.view.layoutManager, let container = page.view.textContainer else { return -1 }
+            let range = (page.view.string as NSString).range(of: needle)
+            guard range.location != NSNotFound else { return -1 }
+            layout.ensureLayout(for: container)
+            let next = layout.glyphIndexForCharacter(at: NSMaxRange(range))
+            let end = layout.lineFragmentRect(forGlyphAt: next, effectiveRange: nil).minX + layout.location(forGlyphAt: next).x
+            guard range.location > 0 else { return end - container.lineFragmentPadding }
+            let previous = layout.glyphRange(forCharacterRange: NSRange(location: range.location - 1, length: 1), actualCharacterRange: nil)
+            return end - layout.boundingRect(forGlyphRange: previous, in: container).maxX
+        }
+
+        let page = Page(source)
+        expect(page.controller.widgets.liveViews.compactMap { $0 as? HTMLBlockView }.isEmpty,
+               "the comments block is never drawn as an HTML widget",
+               "\(page.controller.widgets.liveViews.count) widgets")
+
+        // In Edit, moving the caret onto the commented words or right next to a marker never shows the marker.
+        let openRange = (page.view.string as NSString).range(of: "<!--c:7f3a-->")
+        let closeRange = (page.view.string as NSString).range(of: "<!--/c:7f3a-->")
+        let wordsRange = (page.view.string as NSString).range(of: "about four minutes")
+        page.view.setSelectedRange(NSRange(location: wordsRange.location + 2, length: 0))
+        expect(width(page, "<!--c:7f3a-->") < 1 && width(page, "<!--/c:7f3a-->") < 1,
+               "comment markers stay hidden with the caret inside commented words in Edit",
+               "\(width(page, "<!--c:7f3a-->")), \(width(page, "<!--/c:7f3a-->"))")
+        page.view.setSelectedRange(NSRange(location: openRange.location, length: 0))
+        expect(width(page, "<!--c:7f3a-->") < 1,
+               "comment opening marker stays hidden with the caret at it in Edit",
+               "\(width(page, "<!--c:7f3a-->"))")
+        page.view.setSelectedRange(NSRange(location: NSMaxRange(closeRange), length: 0))
+        expect(width(page, "<!--/c:7f3a-->") < 1,
+               "comment closing marker stays hidden with the caret right after it in Edit",
+               "\(width(page, "<!--/c:7f3a-->"))")
+
+        // Typing beside and inside commented words, then adding a paragraph at the end, preserves markers and keeps the comments block last.
+        page.type("s", after: "laptop")
+        page.type(" very", after: "about")
+        page.pressReturn(after: "laptops.")
+        page.type("Second paragraph.")
+        let expected = """
+        # Heading <!--c:h1a2b3-->part<!--/c:h1a2b3--> title
+
+        The build takes <!--c:7f3a-->about very four minutes<!--/c:7f3a--> on a laptops.
+
+        Second paragraph.
+
+        <!-- hashbrown:comments
+        h1a2b3 · you · 2026-12-09 · Title note
+        7f3a · you · 2026-12-09 · Is that with a cold cache?
+        -->
+
+        """
+        expectSaved(page, expected, "typing beside/inside commented words and adding a paragraph at the end keeps markers and the comments block last")
+
+        // Backspace right after a closing marker deletes the visible character before it without breaking the marker.
+        let bsPage = Page(source)
+        let bsClose = (bsPage.view.string as NSString).range(of: "<!--/c:7f3a-->")
+        bsPage.view.setSelectedRange(NSRange(location: NSMaxRange(bsClose), length: 0))
+        bsPage.view.deleteBackward(nil)
+        expectSaved(bsPage, source.replacingOccurrences(of: "minutes<!--/c:7f3a-->", with: "minute<!--/c:7f3a-->"),
+                    "backspace right after a hidden closing marker edits visible text and keeps the marker intact")
+
+        // Word count, Find, spelling, and heading anchor do not see comment markers or the comments block.
+        let clean = Page(source)
+        clean.controller.refreshStatsNow()
+        expect(clean.controller.stats.words == 12, "word count ignores comment markers and the comments block", "\(clean.controller.stats.words)")
+        clean.controller.query = "takes about four"
+        clean.controller.refreshFind()
+        let hitsWords = clean.controller.findCount
+        clean.controller.query = "7f3a"
+        clean.controller.refreshFind()
+        let hitsID = clean.controller.findCount
+        clean.controller.query = "hashbrown:comments"
+        clean.controller.refreshFind()
+        let hitsBlock = clean.controller.findCount
+        expect(hitsWords == 1 && hitsID == 0 && hitsBlock == 0,
+               "Find crosses comment markers and ignores marker IDs and the comments block",
+               "\(hitsWords), \(hitsID), \(hitsBlock)")
+        expect(clean.controller.headings.map(\.title) == ["Heading part title"] && LinkCheck.anchors(in: clean.controller.document) == ["heading-part-title"],
+               "heading title and anchor ignore comment markers",
+               "\(clean.controller.headings.map(\.title)) / \(LinkCheck.anchors(in: clean.controller.document))")
+        let markerAt = (clean.view.string as NSString).range(of: "<!--c:7f3a-->")
+        expect(clean.view.shouldSkipSpelling(in: markerAt), "spelling skips hidden comment markers")
+    }
+
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
     /// its settings, `Application Support/Hashbrown/ql.json` and the sidebar's record in Caches, and a check
     /// run wrote all three into the home of whoever ran it: Quick Look then read the checks' settings, not
@@ -9214,6 +9313,10 @@ import WebKit
         }
         if CommandLine.arguments.contains("--cold-spell") {
             exit(checkColdSpell() ? 0 : 1)
+        }
+        if CommandLine.arguments.contains("--comments-checks") {
+            checkCommentsHidden()
+            exit(failures == 0 ? 0 : 1)
         }
         // `--random-edits 200`: the random edits that many times over, stopping at the first disagreement
         // with every step that led to it. For a failure that shows once in many runs.
@@ -9567,6 +9670,7 @@ import WebKit
         checkVersionHistory()
         checkSidebarLetsGo()
         checkWatchPassesOverBuilds()
+        checkCommentsHidden()
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser

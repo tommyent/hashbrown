@@ -1207,9 +1207,10 @@ final class PageController: ObservableObject {
             && storage.attribute(HBKey.image, at: at - 1, effectiveRange: nil).map { $0 as AnyObject }
                 === storage.attribute(HBKey.image, at: at, effectiveRange: nil).map { $0 as AnyObject }
         // Typing inside an HTML tag that's showing edits the tag; typing at either end of it is ordinary text,
-        // as is typing after the line break or picture the page shows for a tag.
-        let tagBefore = at > 0 ? storage.attribute(HBKey.tag, at: at - 1, effectiveRange: nil) as AnyObject? : nil
-        let insideTag = tagBefore != nil && at < storage.length && tagBefore === storage.attribute(HBKey.tag, at: at, effectiveRange: nil) as AnyObject?
+        // as is typing beside a hidden comment marker or after the line break or picture shown for a tag.
+        let tagBefore = at > 0 ? storage.attribute(HBKey.tag, at: at - 1, effectiveRange: nil) as? InlineTagMark : nil
+        let insideTag = tagBefore != nil && tagBefore?.neverShow != true && at < storage.length
+            && tagBefore === storage.attribute(HBKey.tag, at: at, effectiveRange: nil) as? InlineTagMark
         // Typing inside Markdown the page shows as written edits it as written; typing at either end is ordinary text.
         let insideVerbatim = at > 0 && at < storage.length && storage.attribute(HBKey.verbatim, at: at - 1, effectiveRange: nil) != nil
             && storage.attribute(HBKey.verbatim, at: at, effectiveRange: nil) != nil
@@ -2032,6 +2033,79 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
 
     // MARK: Typing, pasting and dropping
 
+    /// Full range of a hidden comment marker (`neverShow`) if `index` falls strictly inside it.
+    private func hiddenCommentMarkerRange(containing index: Int) -> NSRange? {
+        guard hasTags, let storage = textStorage, index > 0, index < storage.length else { return nil }
+        guard let mark = storage.attribute(HBKey.tag, at: index, effectiveRange: nil) as? InlineTagMark,
+              mark.neverShow,
+              (storage.attribute(HBKey.tag, at: index - 1, effectiveRange: nil) as? InlineTagMark) === mark else { return nil }
+        var start = index
+        while start > 0, (storage.attribute(HBKey.tag, at: start - 1, effectiveRange: nil) as? InlineTagMark) === mark { start -= 1 }
+        var end = index
+        while end < storage.length, (storage.attribute(HBKey.tag, at: end, effectiveRange: nil) as? InlineTagMark) === mark { end += 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    override func selectionRange(forProposedRange proposedCharRange: NSRange, granularity: NSSelectionGranularity) -> NSRange {
+        var range = super.selectionRange(forProposedRange: proposedCharRange, granularity: granularity)
+        guard hasTags, let storage = textStorage, storage.length > 0 else { return range }
+        if range.length == 0 {
+            if let marker = hiddenCommentMarkerRange(containing: range.location) {
+                let movingRight = range.location >= selectedRange().location
+                range.location = movingRight ? NSMaxRange(marker) : marker.location
+            }
+            return range
+        }
+        var start = range.location
+        var end = NSMaxRange(range)
+        if let marker = hiddenCommentMarkerRange(containing: start) { start = NSMaxRange(marker) }
+        if let marker = hiddenCommentMarkerRange(containing: end) { end = marker.location }
+        if start <= end { return NSRange(location: start, length: end - start) }
+        return NSRange(location: start, length: 0)
+    }
+
+    /// Backspace beside a hidden comment marker skips over the marker to delete the visible character before it,
+    /// so hidden comment markers can never be broken open into visible text.
+    override func deleteBackward(_ sender: Any?) {
+        if page?.editing == true, hasTags, let storage = textStorage, selectedRange().length == 0 {
+            var pos = selectedRange().location
+            var skipped = false
+            while pos > 0,
+                  let mark = storage.attribute(HBKey.tag, at: pos - 1, effectiveRange: nil) as? InlineTagMark,
+                  mark.neverShow {
+                var run = NSRange()
+                _ = storage.attribute(HBKey.tag, at: pos - 1, effectiveRange: &run)
+                pos = run.location
+                skipped = true
+            }
+            if skipped {
+                guard pos > 0 else { return }
+                setSelectedRange(NSRange(location: pos, length: 0))
+            }
+        }
+        super.deleteBackward(sender)
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        if page?.editing == true, hasTags, let storage = textStorage, selectedRange().length == 0 {
+            var pos = selectedRange().location
+            var skipped = false
+            while pos < storage.length,
+                  let mark = storage.attribute(HBKey.tag, at: pos, effectiveRange: nil) as? InlineTagMark,
+                  mark.neverShow {
+                var run = NSRange()
+                _ = storage.attribute(HBKey.tag, at: pos, effectiveRange: &run)
+                pos = NSMaxRange(run)
+                skipped = true
+            }
+            if skipped {
+                guard pos < storage.length else { return }
+                setSelectedRange(NSRange(location: pos, length: 0))
+            }
+        }
+        super.deleteForward(sender)
+    }
+
     /// A space after a Markdown marker makes the block it stands for, and `/` on an empty line offers every block.
     override func insertText(_ string: Any, replacementRange: NSRange) {
         if let text = string as? String, let page {
@@ -2327,7 +2401,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             } else if NSMaxRange(span) < storage.length, storage.attribute(HBKey.shownForTag, at: NSMaxRange(span), effectiveRange: nil) != nil {
                 span.length += 1
             }
-            let show = selection.map { $0.location <= NSMaxRange(span) && NSMaxRange($0) >= span.location } ?? false
+            let show = !tag.mark.neverShow && (selection.map { $0.location <= NSMaxRange(span) && NSMaxRange($0) >= span.location } ?? false)
             guard tag.mark.shown != show else { continue }
             tag.mark.shown = show
             changed.append(tag.range)

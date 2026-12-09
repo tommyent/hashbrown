@@ -372,7 +372,7 @@ extension PageController {
                 self.headText = text
                 self.headRevision = commit.hash
                 self.loadedBase = commit
-                self.headBlocks = MDDocument.parse(text).blocks.map { MarkdownSerializer.serialize([$0]) }
+                self.headBlocks = MDDocument.parse(text).visibleBlocks.map { MarkdownSerializer.serialize([$0]) }
                 self.compareWithHead()
             }
         } else {
@@ -541,7 +541,7 @@ extension PageController {
             self.headText = base
             self.headRevision = revision
             self.loadedBase = nil
-            self.headBlocks = base.map { MDDocument.parse($0).blocks.map { MarkdownSerializer.serialize([$0]) } }
+            self.headBlocks = base.map { MDDocument.parse($0).visibleBlocks.map { MarkdownSerializer.serialize([$0]) } }
             self.compareWithHead()
         }
     }
@@ -554,7 +554,7 @@ extension PageController {
         var removedAtEnd = false
         var edits: [ReviewEdit] = []
         if showChanges || showHistory, kind == .markdown, let old = headBlocks {
-            let blocks = document.blocks
+            let blocks = document.visibleBlocks
             let new = blocks.map { MarkdownSerializer.serialize([$0]) }
             var removed = Set<Int>()
             var added = Set<Int>()

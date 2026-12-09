@@ -729,3 +729,16 @@ public enum MarkdownComments {
         return InlineParser.parse(slice).plain
     }
 }
+
+public extension MDDocument {
+    /// The trailing `<!-- hashbrown:comments … -->` block when it is the document's last block.
+    var commentsBlock: MDBlock? {
+        guard case .html(_, let source)? = blocks.last, MarkdownComments.isCommentsBlock(source) else { return nil }
+        return blocks.last
+    }
+
+    /// Blocks drawn on the page (all blocks except the hidden trailing comments block).
+    var visibleBlocks: [MDBlock] {
+        commentsBlock != nil ? Array(blocks.dropLast()) : blocks
+    }
+}

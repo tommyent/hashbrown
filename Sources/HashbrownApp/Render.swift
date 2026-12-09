@@ -79,6 +79,9 @@ final class InlineTagMark: NSObject {
     var shown = false
     /// Never left out: the tag of a picture that can't be drawn stays on the page as typed.
     var always = false
+    /// An inline comment marker (`<!--c:ID-->` or `<!--/c:ID-->`): never shown as typed, even with the caret at it.
+    var commentMarker: (id: String, closing: Bool)?
+    var neverShow: Bool { commentMarker != nil }
     /// The text last checked, and whether it was still one whole tag. One that's been typed into until it
     /// isn't a tag shows as the text it now is.
     private var checked: (text: String, whole: Bool)?
@@ -140,7 +143,7 @@ final class InlineImage: NSObject {
 @MainActor
 enum PageRenderer {
     static func markdown(_ document: MDDocument, theme: HBTheme, zoom: CGFloat, baseURL: URL?, widgets: WidgetFactory) -> NSAttributedString {
-        let result = blocks(document.blocks, theme: theme, zoom: zoom, baseURL: baseURL, widgets: widgets)
+        let result = blocks(document.visibleBlocks, theme: theme, zoom: zoom, baseURL: baseURL, widgets: widgets)
         // An empty page is one block break; what's typed there starts a paragraph.
         if result.length == 0 { result.append(separator(theme: theme, zoom: zoom)) }
         return result
@@ -438,6 +441,7 @@ enum PageRenderer {
                     }
                     // The tag itself, in the text as written and styled as the Markdown around it is.
                     let mark = InlineTagMark()
+                    mark.commentMarker = MarkdownComments.parseMarker(raw)
                     if tags.depth > before {
                         open.append(mark)
                     } else if tags.depth < before, open.indices.contains(tags.depth) {
@@ -710,6 +714,9 @@ enum MarkdownBridge {
             read(NSRange(location: 0, length: storage.length))
         }
         shown = next
+        if let trailingComments = previous.commentsBlock {
+            blocks.append(trailingComments)
+        }
         return MDDocument(blocks: blocks, sources: previous.sources, layout: previous.layout)
     }
 

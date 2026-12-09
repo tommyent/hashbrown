@@ -173,6 +173,7 @@ public struct DocumentStats: Equatable, Sendable {
         case .math(_, let latex):
             return count(text: latex)
         case .html(_, let source):
+            if MarkdownComments.isCommentsBlock(source) { return .zero }
             return count(html: source)
         case .image, .rule:
             return .zero
