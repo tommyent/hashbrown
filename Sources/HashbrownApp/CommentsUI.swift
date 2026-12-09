@@ -116,10 +116,7 @@ extension HBTextView {
     func commentWashAlpha(for id: String) -> CGFloat {
         guard let page, commentSpans.contains(where: { $0.id == id }) else { return 0 }
         let emphasized = hoveredCommentID == id || page.activeCommentID == id
-        if page.theme.isDark {
-            return emphasized ? 0.42 : 0.22
-        }
-        return emphasized ? 0.32 : 0.15
+        return page.theme.commentWash(emphasized: emphasized).alphaComponent
     }
 
     /// Line-by-line wash rects in view coordinates behind the commented words of `id`.
@@ -230,15 +227,23 @@ extension HBTextView {
         let theme = page.theme
         let zoom = page.zoom
 
-        // 1. Soft wash behind commented words.
+        // 1. Soft wash behind commented words (AA-checked tint per theme).
         for span in commentSpans where NSIntersectionRange(span.textRange, visible).length > 0 {
             let rects = commentWashRects(for: span)
             guard !rects.isEmpty else { continue }
-            let alpha = commentWashAlpha(for: span.id)
-            theme.primary.withAlphaComponent(alpha).setFill()
+            let emphasized = hoveredCommentID == span.id || page.activeCommentID == span.id
+            let wash = theme.commentWash(emphasized: emphasized)
+            wash.setFill()
             let radius = 3 * zoom
             for rect in rects where rect.intersects(dirtyRect) {
                 NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            }
+            if emphasized {
+                theme.accent.withAlphaComponent(theme.isDark ? 0.55 : 0.45).setFill()
+                for rect in rects where rect.intersects(dirtyRect) {
+                    let bar = NSRect(x: rect.minX + 2, y: rect.maxY - 1.5, width: max(0, rect.width - 4), height: 1.5)
+                    NSBezierPath(roundedRect: bar, xRadius: 0.75, yRadius: 0.75).fill()
+                }
             }
         }
 

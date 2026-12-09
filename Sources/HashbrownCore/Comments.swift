@@ -413,8 +413,11 @@ public enum MarkdownComments {
     }
 
     private static func commentsBlock(in text: String, document: MDDocument, lines: [LineRange]) -> CommentsBlockInfo? {
-        guard case .html(let id, let source)? = document.blocks.last,
-              isCommentsBlock(source),
+        guard let matched = document.blocks.last(where: {
+            if case .html(_, let source) = $0 { return isCommentsBlock(source) }
+            return false
+        }),
+              case .html(let id, let source) = matched,
               let meta = document.sources[id],
               meta.line >= 1 else { return nil }
         let startLine = meta.line - 1
@@ -479,6 +482,19 @@ public enum MarkdownComments {
         if document.blocks.count <= 1 {
             let start = text.hasPrefix("\u{feff}") ? text.index(after: text.startIndex) : text.startIndex
             return start..<text.endIndex
+        }
+        let hasContentAfter = block.endLine < lines.count
+            && lines[block.endLine...].contains { !text[$0.content].allSatisfy(\.isWhitespace) }
+        if hasContentAfter {
+            let blankBefore = block.startLine >= 1 && text[lines[block.startLine - 1].content].allSatisfy(\.isWhitespace)
+            let blankAfter = block.endLine < lines.count && text[lines[block.endLine].content].allSatisfy(\.isWhitespace)
+            if blankBefore {
+                return lines[block.startLine - 1].full.lowerBound..<lines[block.endLine - 1].full.upperBound
+            }
+            if blankAfter {
+                return lines[block.startLine].full.lowerBound..<lines[block.endLine].full.upperBound
+            }
+            return lines[block.startLine].full.lowerBound..<lines[block.endLine - 1].full.upperBound
         }
         let cutStart: String.Index
         if block.startLine >= 2 && text[lines[block.startLine - 1].content].allSatisfy(\.isWhitespace) {
@@ -734,14 +750,19 @@ public enum MarkdownComments {
 }
 
 public extension MDDocument {
-    /// The trailing `<!-- hashbrown:comments … -->` block when it is the document's last block.
+    /// The `<!-- hashbrown:comments … -->` block (normally last; also found if content was appended after it).
     var commentsBlock: MDBlock? {
-        guard case .html(_, let source)? = blocks.last, MarkdownComments.isCommentsBlock(source) else { return nil }
-        return blocks.last
+        blocks.last {
+            if case .html(_, let source) = $0 { return MarkdownComments.isCommentsBlock(source) }
+            return false
+        }
     }
 
-    /// Blocks drawn on the page (all blocks except the hidden trailing comments block).
+    /// Blocks drawn on the page (all blocks except any hidden comments block).
     var visibleBlocks: [MDBlock] {
-        commentsBlock != nil ? Array(blocks.dropLast()) : blocks
+        blocks.filter {
+            if case .html(_, let source) = $0 { return !MarkdownComments.isCommentsBlock(source) }
+            return true
+        }
     }
 }

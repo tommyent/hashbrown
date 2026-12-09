@@ -166,6 +166,56 @@ public struct HBTheme: Equatable, Sendable, Identifiable {
             alpha: alpha
         )
     }
+
+    /// Soft tint laid behind commented words, keeping both body ink and links at WCAG AA (4.5:1) in every theme.
+    public func commentWash(emphasized: Bool) -> NSColor {
+        let base = primary.usingColorSpace(.sRGB) ?? primary
+        let emphTarget: CGFloat = isDark ? 0.36 : 0.26
+        let restTarget: CGFloat = isDark ? 0.18 : 0.13
+        let minRatio: CGFloat = 4.5
+        func fits(_ color: NSColor, _ alpha: CGFloat) -> Bool {
+            let bg = BarWash.lay(color, alpha, over: paper)
+            return HBTheme.contrast(ink, bg) >= minRatio && HBTheme.contrast(link, bg) >= minRatio
+        }
+        func maxSafeAlpha(for color: NSColor) -> CGFloat {
+            if fits(color, emphTarget) { return emphTarget }
+            var lo: CGFloat = 0, hi = emphTarget
+            for _ in 0..<14 {
+                let mid = (lo + hi) / 2
+                if fits(color, mid) { lo = mid } else { hi = mid }
+            }
+            return lo
+        }
+
+        // Prefer the theme's primary directly; when it drops ink or links below 4.5:1, shift brightness
+        // toward paper's dark/light pole (keeping the theme's hue and saturation) so the wash stays clearly
+        // visible while preserving WCAG AA contrast in both resting and hovered/open states.
+        var chosenColor = base
+        var chosenMax = maxSafeAlpha(for: base)
+        if chosenMax < emphTarget {
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            base.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            let poleB: CGFloat = isDark ? 0.22 : 0.98
+            let poleS: CGFloat = isDark ? min(s, 0.85) : min(s, 0.65)
+            for step in stride(from: CGFloat(0.25), through: 1.0, by: 0.25) {
+                let candidate = NSColor(
+                    hue: h,
+                    saturation: s + (poleS - s) * step,
+                    brightness: b + (poleB - b) * step,
+                    alpha: 1
+                ).usingColorSpace(.sRGB) ?? base
+                let safe = maxSafeAlpha(for: candidate)
+                if safe > chosenMax {
+                    chosenColor = candidate
+                    chosenMax = safe
+                    if chosenMax >= emphTarget { break }
+                }
+            }
+        }
+        let emphAlpha = min(emphTarget, chosenMax)
+        let restAlpha = min(restTarget, emphAlpha * 0.55)
+        return chosenColor.withAlphaComponent(emphasized ? emphAlpha : restAlpha)
+    }
 }
 
 /// The colour the top bar takes from the theme: a soft wash behind its plain icons, and the tint of

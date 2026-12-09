@@ -3103,6 +3103,62 @@ final class CoreTests: XCTestCase {
         let nestedComments = MarkdownComments.comments(in: nested)
         XCTAssertEqual(nestedComments.map(\.id), ["outer1", "inner2"])
         XCTAssertEqual(nestedComments.map(\.words), ["takes about four", "four"])
+
+        // Review finding 4: comments block remains recognized, edited, resolved, and stripped even when text is appended after it.
+        let withAppended = """
+        The build takes <!--c:7f3a-->about four minutes<!--/c:7f3a--> on a laptop.
+
+        <!-- hashbrown:comments
+        7f3a · you · 2026-12-09 · Is that with a cold cache?
+        -->
+
+        ## Added later
+
+        More text.
+
+        """
+        let midComments = MarkdownComments.comments(in: withAppended)
+        XCTAssertEqual(midComments.count, 1)
+        XCTAssertEqual(midComments.first?.entries.count, 1, "entries in a non-last comments block must still be read")
+        let midDoc = MDDocument.parse(withAppended)
+        XCTAssertNotNil(midDoc.commentsBlock, "MDDocument.commentsBlock must find a comments block before appended sections")
+        XCTAssertFalse(midDoc.visibleBlocks.contains { if case .html(_, let s) = $0 { return MarkdownComments.isCommentsBlock(s) }; return false })
+        let midAdded = MarkdownComments.add(in: withAppended, range: withAppended.range(of: "More text")!, text: "Second note", author: "tester", date: stamp, timeZone: utc, id: "bb2233")
+        XCTAssertEqual(midAdded.text.components(separatedBy: "<!-- hashbrown:comments").count - 1, 1, "adding a comment must reuse the existing comments block, never create a second one")
+        let midResolved = MarkdownComments.resolve(in: withAppended, id: "7f3a")
+        XCTAssertEqual(midResolved, """
+        The build takes about four minutes on a laptop.
+
+        ## Added later
+
+        More text.
+
+        """, "resolving the last entry in a middle comments block keeps one blank line between surrounding blocks")
+    }
+
+    func testCommentWashReadsAtAA() {
+        #if canImport(AppKit)
+        var failures: [String] = []
+        for theme in HBTheme.all {
+            let rest = theme.commentWash(emphasized: false)
+            let emph = theme.commentWash(emphasized: true)
+            if emph.alphaComponent <= rest.alphaComponent {
+                failures.append("\(theme.id)(\(theme.isDark ? "dark" : "light")) emphasized alpha \(emph.alphaComponent) <= resting \(rest.alphaComponent)")
+            }
+            for (label, wash) in [("rest", rest), ("emph", emph)] {
+                let bg = BarWash.lay(wash.withAlphaComponent(1), wash.alphaComponent, over: theme.paper)
+                let inkRatio = HBTheme.contrast(theme.ink, bg)
+                let linkRatio = HBTheme.contrast(theme.link, bg)
+                if inkRatio < 4.5 {
+                    failures.append("\(theme.id)(\(theme.isDark ? "dark" : "light")) \(label) ink=\(String(format: "%.2f", inkRatio))")
+                }
+                if linkRatio < 4.5 {
+                    failures.append("\(theme.id)(\(theme.isDark ? "dark" : "light")) \(label) link=\(String(format: "%.2f", linkRatio))")
+                }
+            }
+        }
+        XCTAssertTrue(failures.isEmpty, "comment wash fell below 4.5:1 AA:\n" + failures.prefix(12).joined(separator: "\n"))
+        #endif
     }
 
     func testCommentsStrippedInPDFAndQuickLook() {
@@ -3264,5 +3320,28 @@ final class CoreTests: XCTestCase {
         let emptyList = runCLI(["comments", emptyFile.path, "--json"])
         XCTAssertEqual(emptyList.status, 0)
         XCTAssertEqual(emptyList.stdout.trimmingCharacters(in: .whitespacesAndNewlines), "[\n\n]")
+
+        // 8. Review finding 7: --reply and --resolve on a symlink update the real file and preserve the symlink.
+        let realFile = dir.appendingPathComponent("real.md")
+        let linkFile = dir.appendingPathComponent("link.md")
+        try """
+        Hello <!--c:aa11bb-->world<!--/c:aa11bb-->.
+
+        <!-- hashbrown:comments
+        aa11bb · alice · 2026-12-09 07:31 · Check this
+        -->
+
+        """.write(to: realFile, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: linkFile, withDestinationURL: realFile)
+        let symReply = runCLI(["comments", linkFile.path, "--reply", "aa11bb", "Checked", "--by", "claude"])
+        XCTAssertEqual(symReply.status, 0, "stderr: \(symReply.stderr)")
+        let linkAttrsAfterReply = try FileManager.default.attributesOfItem(atPath: linkFile.path)
+        XCTAssertEqual(linkAttrsAfterReply[.type] as? FileAttributeType, .typeSymbolicLink, "symlink must remain a symlink after --reply")
+        XCTAssertTrue((try String(contentsOf: realFile, encoding: .utf8)).contains("aa11bb · claude · "), "real target file must receive the reply")
+        let symResolve = runCLI(["comments", linkFile.path, "--resolve", "aa11bb"])
+        XCTAssertEqual(symResolve.status, 0, "stderr: \(symResolve.stderr)")
+        let linkAttrsAfterResolve = try FileManager.default.attributesOfItem(atPath: linkFile.path)
+        XCTAssertEqual(linkAttrsAfterResolve[.type] as? FileAttributeType, .typeSymbolicLink, "symlink must remain a symlink after --resolve")
+        XCTAssertEqual(try String(contentsOf: realFile, encoding: .utf8), "Hello world.\n")
     }
 }

@@ -192,10 +192,11 @@ case "comments":
             FileHandle.standardError.write(Data("hashbrown comments: no comment with ID \(id)\n".utf8))
             exit(1)
         }
+        let target = file.resolvingSymlinksInPath()
         do {
-            try Data(updated.utf8).write(to: file, options: .atomic)
+            try Data(updated.utf8).write(to: target, options: .atomic)
         } catch {
-            fail("hashbrown comments: couldn't write \(file.path): \(error.localizedDescription)")
+            fail("hashbrown comments: couldn't write \(target.path): \(error.localizedDescription)")
         }
         if json {
             printJSON(["action": "reply", "author": author, "file": file.path, "id": id])
@@ -208,10 +209,11 @@ case "comments":
             FileHandle.standardError.write(Data("hashbrown comments: no comment with ID \(id)\n".utf8))
             exit(1)
         }
+        let target = file.resolvingSymlinksInPath()
         do {
-            try Data(updated.utf8).write(to: file, options: .atomic)
+            try Data(updated.utf8).write(to: target, options: .atomic)
         } catch {
-            fail("hashbrown comments: couldn't write \(file.path): \(error.localizedDescription)")
+            fail("hashbrown comments: couldn't write \(target.path): \(error.localizedDescription)")
         }
         if json {
             printJSON(["action": "resolve", "file": file.path, "id": id])
