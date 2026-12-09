@@ -11,6 +11,9 @@ struct SlashCommand {
     var badge: (text: String, size: CGFloat)? = nil
     /// Said after the title, quieter: the folder an `@` row's file is in.
     var detail: String? = nil
+    /// Optional work run before the trigger text is removed (e.g. creating a file for `@`).
+    /// Returning a reason leaves the page untouched and shows that reason in the list.
+    var prepare: (@MainActor (PageController) -> String?)? = nil
     let run: @MainActor (PageController) -> Void
 
     static let all: [SlashCommand] = {
@@ -201,17 +204,28 @@ extension PageController {
         return CharacterSet.whitespacesAndNewlines.contains(before) || "([{\"'“‘".unicodeScalars.contains(before)
     }
 
+    /// The path `Workspace.create` would make for what was typed after `@` (with `.md` when no ending is given).
+    static func plannedCreatePath(for typed: String) -> String {
+        let parts = typed.split(separator: "/").map(String.init)
+        guard let last = parts.last else { return typed }
+        let file = (last == "." || last == ".." || !(last as NSString).pathExtension.isEmpty) ? last : last + ".md"
+        return (parts.dropLast() + [file]).joined(separator: "/")
+    }
+
     /// `@`'s rows: this file's headings, then the Markdown files a link can point at (the Link dialog's), each
-    /// writing a plain relative link as that dialog does.
+    /// writing a plain relative link as that dialog does. On a saved page, when no file is named exactly what was
+    /// typed, the last row offers to create it beside this page and link to it.
     func atRows(_ query: String) -> [SlashCommand] {
-        let query = query.lowercased()
-        func hit(_ text: String) -> Bool { query.isEmpty || text.lowercased().contains(query) }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = query.lowercased()
+        func hit(_ text: String) -> Bool { lower.isEmpty || text.lowercased().contains(lower) }
         var rows = headings.filter { hit($0.title) }.map { heading in
             SlashCommand(title: heading.title, symbol: "number", keywords: []) { $0.insertLink(text: heading.title, target: "#" + LinkCheck.slug(heading.title)) }
         }
         // A file's row is its name, then its folder: files whose name has what was typed, then those whose path has.
+        let targets = linkTargets()
         var inPath: [SlashCommand] = []
-        for file in linkTargets() where file != fileURL?.standardizedFileURL && rows.count < 60 {
+        for file in targets where file != fileURL?.standardizedFileURL && rows.count < 60 {
             let path = linkPath(to: file)
             let shown = path.removingPercentEncoding ?? path
             // The whole path counts too: someone who types it from the root finds the file on a saved page as well.
@@ -221,7 +235,50 @@ extension PageController {
             let row = SlashCommand(title: name, symbol: "doc.text", keywords: [], detail: folder.isEmpty ? nil : folder) { $0.insertLink(text: file.deletingPathExtension().lastPathComponent, target: path) }
             if hit(name) { rows.append(row) } else if inPath.count < 60 { inPath.append(row) }
         }
-        return rows + inPath.prefix(max(60 - rows.count, 0))
+        var result = rows + inPath.prefix(max(60 - rows.count, 0))
+        if fileURL != nil, let base = baseURL, !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.hasSuffix("/") {
+            let planned = Self.plannedCreatePath(for: trimmed)
+            let plannedLower = planned.lowercased()
+            let hasSlash = trimmed.contains("/")
+            let hasExact = targets.contains { file in
+                let path = (linkPath(to: file).removingPercentEncoding ?? linkPath(to: file)).lowercased()
+                return path == plannedLower || (!hasSlash && file.lastPathComponent.lowercased() == plannedLower)
+            } || {
+                let parts = planned.split(separator: "/").map(String.init)
+                guard !parts.isEmpty, !parts.contains("."), !parts.contains("..") else { return false }
+                let candidate = parts.dropLast().reduce(base) { $0.appendingPathComponent($1, isDirectory: true) }
+                    .appendingPathComponent(parts.last!, isDirectory: false)
+                return FileManager.default.fileExists(atPath: candidate.path)
+            }()
+            if !hasExact {
+                var created: URL?
+                result.append(SlashCommand(
+                    title: "Create “\(planned)”",
+                    symbol: "doc.badge.plus",
+                    keywords: [],
+                    prepare: { page in
+                        guard let base = page.baseURL else { return "Save this page first." }
+                        do {
+                            let made = try Workspace.create(trimmed, in: base)
+                            created = made
+                            FolderTrees.scanAll(containing: made)
+                            return nil
+                        } catch let error as CocoaError where error.code == .fileWriteInvalidFileName {
+                            return "Can’t create “\(planned)”: invalid file name"
+                        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                            return "“\(planned)” already exists"
+                        } catch {
+                            return error.localizedDescription
+                        }
+                    },
+                    run: { page in
+                        guard let made = created else { return }
+                        page.insertLink(text: made.deletingPathExtension().lastPathComponent, target: page.linkPath(to: made))
+                    }
+                ))
+            }
+        }
+        return result
     }
 
     /// What's typed after the slash so far, or nil once the caret has left it or a space has ended it.
@@ -300,6 +357,13 @@ extension PageController {
         guard let start = slashStart, let list = slashList, list.commands.indices.contains(index),
               let textView, let storage = textView.textStorage else { return }
         let command = list.commands[index]
+        if let problem = command.prepare?(self) {
+            list.commands = [SlashCommand(title: problem, symbol: "exclamationmark.triangle", keywords: [], prepare: { _ in problem }) { _ in }]
+            list.selected = 0
+            list.isHidden = false
+            list.frame.size = list.listSize
+            return
+        }
         let typed = NSRange(location: start, length: max(0, min(textView.selectedRange().location, storage.length) - start))
         endSlash()
         let undo = textView.undoManager

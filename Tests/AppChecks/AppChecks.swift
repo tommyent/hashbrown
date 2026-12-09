@@ -4534,7 +4534,7 @@ import WebKit
         expect(list?.isHidden == false && titles.contains("Set up") && titles.contains("set up.md"), "@ at the start of a word lists the headings and the window's files", "\(titles)")
         expect(list?.commands.first { $0.title == "set up.md" }?.detail == "docs", "a file's row is its name, then its folder: a long path cut the name off")
         keys("set")
-        expect(page.controller.slashList?.commands.map(\.title) == ["Set up", "set up.md"], "typing narrows them", "\(page.controller.slashList?.commands.map(\.title) ?? [])")
+        expect(page.controller.slashList?.commands.map(\.title) == ["Set up", "set up.md", "Create “set.md”"], "typing narrows them", "\(page.controller.slashList?.commands.map(\.title) ?? [])")
         page.controller.slashList?.selected = 1
         _ = page.controller.slashKey(#selector(NSResponder.insertNewline(_:)))
         undo.endUndoGrouping()
@@ -4552,7 +4552,7 @@ import WebKit
 
         // The owner typed a path of 41 characters and the list went (2026-12-09).
         keys(" @" + deep + "/de", after: "example.com")
-        expect(page.controller.slashList?.isHidden == false && page.controller.slashList?.commands.map(\.title) == ["deep.md"],
+        expect(page.controller.slashList?.isHidden == false && page.controller.slashList?.commands.map(\.title) == ["deep.md", "Create “\(deep)/de.md”"],
                "a long path typed after the @ keeps the list open", "\(page.controller.slashList?.commands.map(\.title) ?? [])")
         if let list = page.controller.slashList, let layout = page.view.layoutManager, let container = page.view.textContainer {
             func line(of character: Int) -> NSRect {
@@ -4571,7 +4571,7 @@ import WebKit
         _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
         keys(" @docs", after: folder.path + "/zd")
         let ranked = page.controller.slashList?.commands.map(\.title) ?? []
-        expect(ranked.first == "zdocs.md" && Set(ranked) == ["zdocs.md", "deep.md", "set up.md"], "a name with what was typed comes before a path with it", "\(ranked)")
+        expect(ranked.first == "zdocs.md" && ranked.last == "Create “docs.md”" && Set(ranked.dropLast()) == ["zdocs.md", "deep.md", "set up.md"], "a name with what was typed comes before a path with it", "\(ranked)")
         _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
         page.controller.load(text: "Before.\n\n```\nlet a = 1\n```\n\nTry `this` out.\n", filename: "notes.md", url: notes)
         page.controller.setEditing(true)
@@ -4581,6 +4581,109 @@ import WebKit
         expect(page.controller.slashList?.isHidden != false, "and so is one in code inside a sentence")
         keys(" @", after: "Before.")
         expect(page.controller.slashList?.isHidden == false, "while one in the words beside them still lists")
+        _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
+    }
+
+    /// @ create-and-link: on a saved page, offers "Create “<name>.md”" (with folder when a path is typed)
+    /// as the last row when no file has that exact name; picking it makes the file beside this page and inserts
+    /// the link in one undo step (undo removes the link while the file stays); invalid names write nothing and
+    /// explain why in the list; unsaved pages never offer Create.
+    static func checkAtCreateAndLink() {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("hashbrown-at-create-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        let folder = root.appendingPathComponent("notes", isDirectory: true)
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let notes = folder.appendingPathComponent("notes.md")
+        let existing = folder.appendingPathComponent("existing.md")
+        let start = "See .\n"
+        try? start.write(to: notes, atomically: true, encoding: .utf8)
+        try? "# Existing\n".write(to: existing, atomically: true, encoding: .utf8)
+
+        let page = Page(start)
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = page.view
+        window.makeFirstResponder(page.view)
+        defer { window.contentView = nil }
+        page.controller.load(text: start, filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        page.controller.workspaceFolders = [folder]
+        FolderTrees.shared.show(folder)
+        let wait = Date().addingTimeInterval(3)
+        while FolderTrees.shared.trees[folder] == nil && Date() < wait { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        defer { FolderTrees.shared.forget(folder) }
+        guard let undo = page.view.undoManager else { return expect(false, "create-and-link page has an undo manager") }
+
+        func keys(_ text: String, after needle: String? = nil) {
+            if let needle { page.view.setSelectedRange(NSRange(location: NSMaxRange((page.view.string as NSString).range(of: needle)), length: 0)) }
+            for ch in text { page.type(String(ch)) }
+        }
+
+        // Exact file name match -> no Create row; partial match -> Create is the last row.
+        keys("@existing", after: "See ")
+        let exactTitles = page.controller.slashList?.commands.map(\.title) ?? []
+        expect(exactTitles == ["existing.md"], "@ does not offer Create when a file already has that exact name", "\(exactTitles)")
+        keys(".md")
+        let exactWithExt = page.controller.slashList?.commands.map(\.title) ?? []
+        expect(exactWithExt == ["existing.md"], "nor when typed with .md", "\(exactWithExt)")
+        _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
+
+        page.controller.load(text: start, filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        keys("@exis", after: "See ")
+        let partialTitles = page.controller.slashList?.commands.map(\.title) ?? []
+        expect(partialTitles == ["existing.md", "Create “exis.md”"],
+               "@ puts Create “<name>.md” as the last row when no file has that exact name", "\(partialTitles)")
+        _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
+
+        // Create with a subfolder path, insert relative link, keep page open and caret after link, and one Undo removes link while file stays.
+        page.controller.load(text: start, filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        undo.removeAllActions()
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        keys("@drafts/new-idea", after: "See ")
+        undo.endUndoGrouping()
+        let pathTitles = page.controller.slashList?.commands.map(\.title) ?? []
+        expect(pathTitles == ["Create “drafts/new-idea.md”"],
+               "@ offers Create with the folder too when a path was typed", "\(pathTitles)")
+        _ = page.controller.slashKey(#selector(NSResponder.insertNewline(_:)))
+        let created = folder.appendingPathComponent("drafts/new-idea.md")
+        let caretAfter = NSMaxRange((page.view.string as NSString).range(of: "new-idea"))
+        expect(fm.fileExists(atPath: created.path) && (try? Data(contentsOf: created))?.isEmpty == true,
+               "picking Create makes the file beside this page (and its folder)", "\(created.path)")
+        expectSaved(page, "See [new-idea](drafts/new-idea.md).\n", "and writes the relative Markdown link")
+        expect(page.controller.fileURL == notes && page.view.selectedRange().location == caretAfter,
+               "the page stays open and keeps the caret right after the link",
+               "file=\(page.controller.fileURL?.lastPathComponent ?? "nil"), caret=\(page.view.selectedRange().location) vs \(caretAfter)")
+        undo.undo()
+        expect(!page.saved.contains("[new-idea](drafts/new-idea.md)") && fm.fileExists(atPath: created.path),
+               "one Undo removes the link while the created file stays on disk",
+               "saved=\(page.saved.debugDescription), exists=\(fm.fileExists(atPath: created.path))")
+        undo.groupsByEvent = true
+
+        // Invalid name (leads outside the folder): writes nothing, creates no file, and the list says why.
+        page.controller.load(text: start, filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        keys("@../out", after: "See ")
+        let beforeBad = page.saved
+        let badTitles = page.controller.slashList?.commands.map(\.title) ?? []
+        expect(badTitles == ["Create “../out.md”"], "an invalid name still shows its Create row before attempting creation", "\(badTitles)")
+        _ = page.controller.slashKey(#selector(NSResponder.insertNewline(_:)))
+        let outside = root.appendingPathComponent("out.md")
+        let errorRow = page.controller.slashList?.commands.first?.title ?? ""
+        expect(page.saved == beforeBad && !fm.fileExists(atPath: outside.path)
+               && page.controller.slashList?.isHidden == false && errorRow.lowercased().contains("invalid"),
+               "when the file can't be made, nothing is written and the list says why",
+               "saved=\(page.saved.debugDescription), outside=\(fm.fileExists(atPath: outside.path)), errorRow=\(errorRow)")
+        _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
+
+        // Unsaved page (no fileURL yet): never offers Create.
+        page.controller.load(text: start, filename: nil, url: nil)
+        page.controller.setEditing(true)
+        keys("@brandnew", after: "See ")
+        expect(page.controller.slashList?.isHidden != false, "on a page with no file yet, @ never offers Create",
+               "\(page.controller.slashList?.commands.map(\.title) ?? [])")
         _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
     }
 
@@ -8880,6 +8983,7 @@ import WebKit
         checkWordCount()
         checkSpellChecking()
         checkAtLinks()
+        checkAtCreateAndLink()
         checkFindFloats()
         checkTopBar()
         checkAClosedTabLetsGo()

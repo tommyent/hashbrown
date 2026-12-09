@@ -469,6 +469,15 @@ final class FolderTrees: ObservableObject {
         all.lazy.compactMap { $0.trees[folder] }.first?.files.filter { FilePrep.detect(filename: $0.lastPathComponent).isMarkdown } ?? []
     }
 
+    /// Scans every active listing that includes a folder containing `file`, so a file made outside the sidebar
+    /// (such as `@` Create and link) appears right away without waiting for the watch throttle.
+    static func scanAll(containing file: URL) {
+        let real = file.realPath
+        for trees in all {
+            for root in trees.shown where real.hasPrefix(root.realPath + "/") { trees.scan(root) }
+        }
+    }
+
     let json: Bool
     let html: Bool
     /// The folders this listing leaves out: never read, and changes in them aren't a reason to scan.
