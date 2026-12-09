@@ -8,11 +8,16 @@ hashbrown open notes.md:120                  # Open a file at a line
 hashbrown check docs README.md               # Check local links and images
 hashbrown check docs --web --json            # Check web links and return JSON
 hashbrown outline README.md --json           # List headings, lines, and anchors
+hashbrown comments notes.md --json           # List comments, words, lines, and replies
+hashbrown comments notes.md --reply 7f3a1b "Yes, cold cache." --by claude
+hashbrown comments notes.md --resolve 7f3a1b # Remove a comment and its markers
 hashbrown pdf README.md -o README.pdf        # Export a PDF
 hashbrown workspaces --json                  # List saved workspaces and their folders
 ```
 
 Given a folder, `check` scans Markdown files, including those Git ignores. It uses the sidebar’s default folder scan and ignores window-specific settings such as hidden folders. Name a file explicitly to check it regardless of the folder scan rules. Exit codes are 0 if the check finds no issues, 1 if it finds a broken link, and 2 for misuse. Its JSON contains `files`, `links`, `web`, and `issues`. Each issue includes the file, link text, target, problem, image flag, and a line number when found. `--web` also asks each web address's server.
+
+`comments` reads and updates hidden comments in a Markdown file without modifying untouched parts of the file. Listing (`hashbrown comments <file> [--json]`) reports each comment's `id`, `words`, `line`, `entries` (`author`, `date`, `text`), and `status` (`open`, `markers-without-lines`, or `lines-without-markers`). `--reply <ID> <text> [--by <name>]` appends an answer (defaulting `--by` to the current account name), and `--resolve <ID>` removes the comment's markers and lines, deleting the trailing comments block when no non-blank lines remain. Exit codes are 0 on success, 1 when a named comment ID is not found, and 2 for misuse.
 
 `workspaces` reads the workspaces saved in Hashbrown (File → Save Workspace) and changes nothing. Its JSON is a list with each workspace's `name`, its `folders`, the `hidden` folders inside them, and `includeJSON` and `includeHTML`, which say whether its sidebar also lists JSON or HTML files.
 

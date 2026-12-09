@@ -42,6 +42,16 @@ Use `⌘K` to link a web address, a heading on the page, or another Markdown fil
 
 VoiceOver reads task boxes as checkboxes and table and callout links as links, and can activate them. **Format → Toggle Task** (`⌥⌘↩`) also works from the keyboard.
 
+## Comment on words in Markdown
+
+Select words inside a paragraph, heading, or list item and choose **Format → Comment…** (`⇧⌘M`), **Comment…** from the context menu, or **Comment…** in the command palette (`⇧⌘P`). This works in both reading mode and Edit. Type your note in the popover and press Return to post (`⇧↩` adds a line break; Escape cancels). Commenting is disabled inside tables, callouts, code blocks, raw HTML blocks, and selections that cross blocks or list items.
+
+Commented words get a soft wash of the theme's colour and a small comment icon in the margin beside their first line. Pointing at the icon strengthens the wash on its words. Click the icon or the washed words to open the thread popover, read entries, post a reply, or click **Resolve** to remove the comment. Adding, replying, and resolving are each one undo step and mark the window edited.
+
+Hashbrown stores comments inside the Markdown file itself as hidden HTML comments—`<!--c:ID-->…<!--/c:ID-->` around the words and a trailing `<!-- hashbrown:comments … -->` block at the end of the file—so other Markdown viewers and GitHub draw the bare sentence. Hashbrown hides the markers and block on the page, in word counts, in Find, in spelling, and in heading anchors, and leaves untouched blocks byte-for-byte intact.
+
+**Copy**, **Copy as Markdown**, **Copy Section as Markdown**, PDF export, printing, and Quick Look leave comments out. **File → Export as Markdown Without Comments…** saves a copy of the file without markers or the comments block. Coding agents and scripts can list, answer, and resolve comments from the command line with `hashbrown comments`.
+
 ## Review files and links
 
 In a Git folder, green bars in the margin mark new blocks, amber bars mark changed blocks, and a red notch marks removed blocks. The toolbar counts changes. **View → Version History** lists committed versions. **View → Compare with Selected Version** (`⌃⌘D`) shows line changes beside the page. The sidebar also marks changed and new files.
