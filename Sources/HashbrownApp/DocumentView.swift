@@ -763,9 +763,10 @@ private struct DocumentChrome: ViewModifier {
                 // and at its top: the page kept the place the file before was scrolled to. One with nothing in it
                 // yet (the sidebar's New File…) is for writing.
                 if let fileURL, SidebarOpen.picked.remove(fileURL) != nil {
-                    page.setEditing(document.text.isEmpty)
+                    let wantsEdit = document.text.isEmpty || SidebarOpen.consumeOpenInEdit(fileURL)
+                    page.setEditing(wantsEdit)
                     page.textView?.scroll(.zero)
-                    if document.text.isEmpty { DispatchQueue.main.async { page.textView?.window?.makeFirstResponder(page.textView) } }
+                    if wantsEdit { DispatchQueue.main.async { page.textView?.window?.makeFirstResponder(page.textView) } }
                 }
                 if let fileURL { ReadRecord.mark(fileURL) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrollToPendingAnchor() }
@@ -818,9 +819,10 @@ private struct DocumentChrome: ViewModifier {
         page.setTheme(dark: app.showsDark)
         page.lossy = document.lossy
         page.load(text: document.text, filename: fileURL?.lastPathComponent, url: fileURL)
-        // An empty page is for writing: a new one, or a file with nothing in it yet (New File… opened in a tab
-        // of its own). Other files, and the welcome page, open for reading.
-        if document.text.isEmpty {
+        // An empty page or a file just made from a template is for writing. Other files, and the welcome page,
+        // open for reading.
+        let wantsEdit = document.text.isEmpty || fileURL.map(SidebarOpen.consumeOpenInEdit) == true
+        if wantsEdit {
             page.setEditing(true)
             // Once the page is in its window: with the sidebar open, the window gave the keyboard to its search
             // field (seen on macOS 27: a new tab's first words went there).

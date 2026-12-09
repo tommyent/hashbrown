@@ -5684,6 +5684,114 @@ import WebKit
                "tab2Pins=\(tabs2.sidebar?.get().workspace.pinned.count ?? -1), outlineRows=\(outline?.numberOfRows ?? -1)")
     }
 
+    /// New from Template…: lists only Markdown files from the templates folder sorted in Finder order without `.md`,
+    /// returns empty when no folder is set or the folder is gone, persists the folder in UserDefaults.hashbrown,
+    /// copies the template's exact bytes byte-for-byte, never overwrites a taken name, and opens the non-empty
+    /// created file in Edit.
+    static func checkTemplates() {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("hashbrown-templates-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        let tplDir = root.appendingPathComponent("templates", isDirectory: true)
+        let destDir = root.appendingPathComponent("notes", isDirectory: true)
+        try? fm.createDirectory(at: tplDir.appendingPathComponent("nested.md", isDirectory: true), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+        let priorFolder = AppState.shared.templatesFolder
+        defer {
+            AppState.shared.templatesFolder = priorFolder
+            try? fm.removeItem(at: root)
+        }
+
+        // Before a folder is chosen -> empty list.
+        expect(Templates.list(in: nil).isEmpty, "before a templates folder is chosen, the template list is empty")
+
+        // Mixed files: only visible Markdown files (not txt, json, png, hidden .md, or directory named .md), sorted.
+        let meetingBytes = Data("# Meeting Notes\r\n\r\n- [ ] Action item  \r\n".utf8)
+        let meeting = tplDir.appendingPathComponent("Meeting Notes.md")
+        let note10 = tplDir.appendingPathComponent("Note 10.md")
+        let note2 = tplDir.appendingPathComponent("Note 2.markdown")
+        let hidden = tplDir.appendingPathComponent(".secret.md")
+        let plain = tplDir.appendingPathComponent("ignore.txt")
+        let json = tplDir.appendingPathComponent("data.json")
+        try? meetingBytes.write(to: meeting)
+        try? Data("# 10\n".utf8).write(to: note10)
+        try? Data("# 2\n".utf8).write(to: note2)
+        try? Data("# Hidden\n".utf8).write(to: hidden)
+        try? Data("plain\n".utf8).write(to: plain)
+        try? Data("{}\n".utf8).write(to: json)
+
+        let listed = Templates.list(in: tplDir)
+        expect(listed.map(\.name) == ["Meeting Notes", "Note 2", "Note 10"],
+               "templates lists only Markdown files sorted in Finder order without their extension",
+               "\(listed.map(\.name))")
+
+        // Settings persistence through UserDefaults.hashbrown.
+        AppState.shared.templatesFolder = tplDir
+        expect(UserDefaults.hashbrown.string(forKey: AppState.templatesFolderKey) == tplDir.standardizedFileURL.path,
+               "the templates folder is stored in the app's settings (UserDefaults.hashbrown)",
+               "\(String(describing: UserDefaults.hashbrown.string(forKey: AppState.templatesFolderKey)))")
+
+        // Creating from a template copies its bytes byte-for-byte, including CRLF and trailing spaces.
+        let made = try? Workspace.create("weekly/sync", in: destDir, from: meeting)
+        let actualBytes = made.flatMap { try? Data(contentsOf: $0) }
+        expect(made?.path == destDir.appendingPathComponent("weekly/sync.md").path && actualBytes == meetingBytes,
+               "creating from a template writes the template's exact bytes byte for byte",
+               "made=\(String(describing: made?.path)), bytes=\(actualBytes?.count ?? -1) vs \(meetingBytes.count)")
+
+        // Taken name: never overwrites an existing file.
+        let taken = destDir.appendingPathComponent("taken.md")
+        let original = Data("keep me\n".utf8)
+        try? original.write(to: taken)
+        expect((try? Workspace.create("taken", in: destDir, from: meeting)) == nil && (try? Data(contentsOf: taken)) == original,
+               "a taken name makes nothing and keeps the existing file's bytes")
+
+        // Non-empty file created from a template opens in Edit (both in a new tab and in a reused blank tab).
+        if let made {
+            let text = String(decoding: meetingBytes, as: UTF8.self)
+            let oldOpen = SidebarOpen.openDocument
+            SidebarOpen.openDocument = { _, _ in }
+            _ = SidebarOpen.openNewFile(made, from: nil, current: nil, hasText: true)
+            SidebarOpen.openDocument = oldOpen
+            let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: made))
+            let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 500),
+                               styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.contentView = hosting
+            defer { win.contentView = nil; win.toolbar = nil; win.close() }
+            func pageText(_ view: NSView) -> HBTextView? { (view as? HBTextView) ?? view.subviews.lazy.compactMap(pageText).first }
+            let end = Date().addingTimeInterval(3)
+            while pageText(hosting)?.page?.fileURL != made && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            finishQueuedWork()
+            expect(pageText(hosting)?.page?.editing == true,
+                   "a non-empty file created from a template opens in Edit",
+                   "editing=\(String(describing: pageText(hosting)?.page?.editing))")
+
+            // Reusing a blank Untitled tab for a non-empty template file also opens in Edit.
+            let secondMade = try? Workspace.create("weekly/sync-2", in: destDir, from: meeting)
+            if let secondMade {
+                let blankHost = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "")), fileURL: nil))
+                let blankWin = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 500),
+                                        styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                blankWin.isReleasedWhenClosed = false
+                blankWin.contentView = blankHost
+                defer { blankWin.contentView = nil; blankWin.toolbar = nil; blankWin.close() }
+                finishQueuedWork()
+                SidebarOpen.picked.insert(secondMade)
+                SidebarOpen.markOpenInEdit(secondMade)
+                blankHost.rootView = DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: secondMade)
+                let end2 = Date().addingTimeInterval(3)
+                while pageText(blankHost)?.page?.fileURL != secondMade && Date() < end2 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                finishQueuedWork()
+                expect(pageText(blankHost)?.page?.editing == true,
+                       "and when a template file takes a blank Untitled tab, it opens in Edit too",
+                       "editing=\(String(describing: pageText(blankHost)?.page?.editing))")
+            }
+        }
+
+        // Templates folder that has gone -> empty list, no crash.
+        try? fm.removeItem(at: tplDir)
+        expect(Templates.list(in: tplDir).isEmpty, "when the templates folder is gone, the list is empty")
+    }
+
     /// A document that reads its file as the app's does (`HashbrownDocument.init(configuration:)`).
     final class ReadingDocument: NSDocument {
         var read = Data()
@@ -8689,6 +8797,7 @@ import WebKit
             checkReopenClosedTab()
             checkWorkspaceSwitcher()
             checkPinnedFiles()
+            checkTemplates()
             checkTheTabsScroll()
             exit(failures == 0 ? 0 : 1)
         }
@@ -8996,6 +9105,7 @@ import WebKit
         checkReopenClosedTab()
         checkWorkspaceSwitcher()
         checkPinnedFiles()
+        checkTemplates()
         checkTableCells()
         checkFactSheetTableSource()
         checkCopyMarkdown()

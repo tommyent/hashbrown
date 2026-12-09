@@ -57,6 +57,17 @@ final class AppState: ObservableObject {
     /// key hides the supporter's spot. Everything else is free for everyone.
     @Published private(set) var license: License?
     @Published var quickLookStatus = "Checking…"
+    static let templatesFolderKey = "templatesFolder"
+    /// One templates folder for the app (New from Template…), stored in the app's settings.
+    @Published var templatesFolder: URL? {
+        didSet {
+            if let path = templatesFolder?.standardizedFileURL.path {
+                defaults.set(path, forKey: Self.templatesFolderKey)
+            } else {
+                defaults.removeObject(forKey: Self.templatesFolderKey)
+            }
+        }
+    }
     /// Saved workspaces, sorted by name, for File → Open Workspace and the Dock menu.
     @Published private(set) var workspaces: [Workspace] {
         didSet { defaults.set(try? JSONEncoder().encode(workspaces), forKey: "workspaces") }
@@ -99,6 +110,7 @@ final class AppState: ObservableObject {
         qlCSV = defaults.object(forKey: "qlCSV") as? Bool ?? true
         qlPlain = defaults.object(forKey: "qlPlain") as? Bool ?? true
         workspaces = defaults.data(forKey: "workspaces").flatMap { try? JSONDecoder().decode([Workspace].self, from: $0) } ?? []
+        templatesFolder = defaults.string(forKey: Self.templatesFolderKey).map { URL(fileURLWithPath: $0, isDirectory: true) }
         licenseKey = defaults.string(forKey: "licenseKey") ?? ""
         license = LicenseKey.verify(licenseKey)
         // Left by the checksum keys before signed ones. (`automaticUpdates`, the update switch before Sparkle,

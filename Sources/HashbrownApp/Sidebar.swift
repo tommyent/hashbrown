@@ -122,15 +122,21 @@ extension Workspace {
 
     /// New File…'s file: `typed` in `folder`, with the folders its name goes through ("drafts/idea.md") made
     /// on the way and `.md` for a name with no ending. Never over a file that's there, never outside the folder.
-    static func create(_ typed: String, in folder: URL) throws -> URL {
+    static func create(_ typed: String, in folder: URL, contents: Data = Data()) throws -> URL {
         let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = (name.isEmpty ? "Untitled" : name).split(separator: "/").map(String.init)
         guard let last = parts.last, !parts.contains(where: { $0 == ".." || $0 == "." }) else { throw CocoaError(.fileWriteInvalidFileName) }
         let file = parts.dropLast().reduce(folder) { $0.appendingPathComponent($1, isDirectory: true) }
             .appendingPathComponent((last as NSString).pathExtension.isEmpty ? last + ".md" : last, isDirectory: false)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data().write(to: file, options: .withoutOverwriting)
+        try contents.write(to: file, options: .withoutOverwriting)
         return file
+    }
+
+    /// Creates a file in `folder` with the exact bytes of `template` (byte for byte).
+    static func create(_ typed: String, in folder: URL, from template: URL) throws -> URL {
+        let bytes = try Data(contentsOf: template)
+        return try create(typed, in: folder, contents: bytes)
     }
 
     /// New Folder…'s folder: `typed` in `folder`, with the folders its name goes through made on the way.
@@ -176,6 +182,22 @@ extension Workspace {
     static func newFile(in folder: URL) -> URL? {
         askName("New file in “\(folder.lastPathComponent)”", hint: "A name like drafts/idea.md makes the folder too.",
                 placeholder: "Untitled.md", label: "File name") { try create($0, in: folder) }
+    }
+
+    /// New from Template… asks for the name as New File… does and writes the template's exact bytes.
+    @MainActor
+    static func newFile(in folder: URL, from template: URL) -> URL? {
+        let bytes: Data
+        do {
+            bytes = try Data(contentsOf: template)
+        } catch {
+            NSApp.presentError(error)
+            return nil
+        }
+        let title = template.deletingPathExtension().lastPathComponent
+        return askName("New “\(title)” in “\(folder.lastPathComponent)”",
+                       hint: "A name like drafts/idea.md makes the folder too.",
+                       placeholder: "Untitled.md", label: "File name") { try create($0, in: folder, contents: bytes) }
     }
 
     /// New Folder… asks for the name, and has the sidebar list the folder while it's empty (`MadeFolders`).
@@ -259,6 +281,52 @@ extension Workspace {
         made.add(folders)
         AppState.shared.saveWorkspace(made)
         return made
+    }
+}
+
+/// Markdown templates offered under New from Template… in the sidebar's + and folder menus.
+enum Templates {
+    struct Item: Identifiable, Equatable {
+        let url: URL
+        /// Shown in the menu: the filename without its Markdown extension.
+        let name: String
+        var id: URL { url }
+    }
+
+    /// Visible Markdown files directly inside `folder`, sorted in Finder order, by name without extension.
+    /// Empty when no folder is set or the folder no longer exists.
+    static func list(in folder: URL?) -> [Item] {
+        guard let folder else { return [] }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue,
+              let entries = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        return entries.compactMap { url in
+            let resolved = url.resolvingSymlinksInPath()
+            var entryIsDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &entryIsDir), !entryIsDir.boolValue else { return nil }
+            guard FilePrep.detect(filename: url.lastPathComponent).isMarkdown else { return nil }
+            return Item(url: url.standardizedFileURL, name: url.deletingPathExtension().lastPathComponent)
+        }
+        .sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame
+                ? $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending
+                : order == .orderedAscending
+        }
+    }
+
+    @MainActor
+    static func chooseFolder(startingAt current: URL?) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = current
+        panel.prompt = "Choose"
+        panel.message = "Choose a folder of Markdown files to offer under New from Template."
+        return panel.runModal() == .OK ? panel.url : nil
     }
 }
 
@@ -791,11 +859,23 @@ enum SidebarOpen {
         return old.fileURL != nil || old.isDocumentEdited
     }
 
+    /// Newly created files (e.g. from a template) that should open in Edit even when non-empty.
+    private static var openInEdit: Set<String> = []
+
+    static func markOpenInEdit(_ url: URL) {
+        openInEdit.insert(url.standardizedFileURL.resolvingSymlinksInPath().path)
+    }
+
+    static func consumeOpenInEdit(_ url: URL) -> Bool {
+        openInEdit.remove(url.standardizedFileURL.resolvingSymlinksInPath().path) != nil
+    }
+
     /// Opens a file just made in the sidebar: in a tab after this one when this tab holds a file or has
-    /// anything in it, otherwise in this blank Untitled tab.
+    /// anything in it, otherwise in this blank Untitled tab. Newly made files always open in Edit.
     @discardableResult
     static func openNewFile(_ url: URL, from window: NSWindow?, current: URL? = nil, hasText: Bool = false) -> Bool {
-        open(url, from: window, newTab: opensNewFileInNewTab(window: window, current: current, hasText: hasText))
+        markOpenInEdit(url)
+        return open(url, from: window, newTab: opensNewFileInNewTab(window: window, current: current, hasText: hasText))
     }
 
     /// Shows the file in this tab, unless the tab's page has unsaved edits or a new tab was asked for: then in
@@ -824,6 +904,7 @@ enum SidebarOpen {
         openDocument(url) { document, error in
             guard let document else {
                 handoff[url] = nil
+                _ = consumeOpenInEdit(url)
                 if let error { NSApp.presentError(error) }
                 return
             }
@@ -1242,6 +1323,9 @@ private struct FolderList: View {
             Menu {
                 Button("New File…") { newFileFolder.map(newFile(in:)) }
                     .disabled(newFileFolder == nil)
+                TemplateMenu(templates: templates, enabled: newFileFolder != nil,
+                             pick: { template in newFileFolder.map { newFile(in: $0, from: template) } },
+                             chooseFolder: chooseTemplatesFolder)
                 Button("New Folder…") { newFileFolder.map(newFolder(in:)) }
                     .disabled(newFileFolder == nil)
                 Divider()
@@ -1348,11 +1432,26 @@ private struct FolderList: View {
         }
     }
 
+    private var templates: [Templates.Item] {
+        _ = pinRefresh
+        return Templates.list(in: app.templatesFolder)
+    }
+
+    private func chooseTemplatesFolder() {
+        if let picked = Templates.chooseFolder(startingAt: app.templatesFolder) {
+            app.templatesFolder = picked
+        }
+    }
+
     private var roots: some View {
         let selectedItem: URL? = if case .item(let url) = selection { url } else { nil }
+        let currentTemplates = templates
         return ForEach(shown) { node in
             FolderRow(node: node, trees: trees, opened: searching ? $closedWhileSearching : $workspace.expanded, listsClosed: searching,
-                      open: { open($0, newTab: $1) }, hide: { workspace.hidden.insert($0) }, newFile: { newFile(in: $0) }, newFolder: { newFolder(in: $0) },
+                      open: { open($0, newTab: $1) }, hide: { workspace.hidden.insert($0) },
+                      newFile: { newFile(in: $0) }, newFileFromTemplate: { newFile(in: $0, from: $1) },
+                      templates: currentTemplates, chooseTemplatesFolder: chooseTemplatesFolder,
+                      newFolder: { newFolder(in: $0) },
                       isPinned: { workspace.isPinned($0) }, togglePin: { workspace.togglePin($0) },
                       remove: { workspace.remove(node.url) },
                       hiddenInside: workspace.hiddenByName.filter { $0.url.isInside(node.url) }, show: { workspace.hidden.subtract($0) }, selected: selectedItem)
@@ -1372,6 +1471,11 @@ private struct FolderList: View {
     /// tab is a blank Untitled page.
     private func newFile(in folder: URL) {
         guard let file = Workspace.newFile(in: folder) else { return }
+        openCreated(file, in: folder)
+    }
+
+    private func newFile(in folder: URL, from template: URL) {
+        guard let file = Workspace.newFile(in: folder, from: template) else { return }
         openCreated(file, in: folder)
     }
 
@@ -1558,6 +1662,27 @@ private struct PinnedRow: View {
     }
 }
 
+/// Submenu under New File… in the sidebar's + menu and every folder's menu.
+private struct TemplateMenu: View {
+    let templates: [Templates.Item]
+    let enabled: Bool
+    let pick: (URL) -> Void
+    let chooseFolder: () -> Void
+
+    var body: some View {
+        Menu("New from Template") {
+            if !templates.isEmpty {
+                ForEach(templates) { item in
+                    Button(item.name) { pick(item.url) }
+                        .disabled(!enabled)
+                }
+                Divider()
+            }
+            Button("Choose Templates Folder…", action: chooseFolder)
+        }
+    }
+}
+
 private struct FolderRow: View {
     let node: FolderNode
     /// The listing this row is from, for its marks.
@@ -1568,8 +1693,11 @@ private struct FolderRow: View {
     let open: (URL, Bool) -> Void
     /// Hides a folder inside an added one, for this workspace.
     let hide: (URL) -> Void
-    /// New File… and New Folder… in a folder.
+    /// New File…, New from Template… and New Folder… in a folder.
     let newFile: (URL) -> Void
+    let newFileFromTemplate: (URL, URL) -> Void
+    let templates: [Templates.Item]
+    let chooseTemplatesFolder: () -> Void
     let newFolder: (URL) -> Void
     /// Pin / Unpin on a file row.
     let isPinned: (URL) -> Bool
@@ -1607,7 +1735,7 @@ private struct FolderRow: View {
             DisclosureGroup(isExpanded: Binding(get: { opened.contains(node.url) != listsClosed }, set: { open in
                 if open != listsClosed { opened.insert(node.url) } else { opened.remove(node.url) }
             })) {
-                ForEach(children) { FolderRow(node: $0, trees: trees, opened: $opened, listsClosed: listsClosed, open: open, hide: hide, newFile: newFile, newFolder: newFolder, isPinned: isPinned, togglePin: togglePin, selected: selected) }
+                ForEach(children) { FolderRow(node: $0, trees: trees, opened: $opened, listsClosed: listsClosed, open: open, hide: hide, newFile: newFile, newFileFromTemplate: newFileFromTemplate, templates: templates, chooseTemplatesFolder: chooseTemplatesFolder, newFolder: newFolder, isPinned: isPinned, togglePin: togglePin, selected: selected) }
             } label: {
                 HStack(spacing: 4) {
                     Label {
@@ -1651,6 +1779,9 @@ private struct FolderRow: View {
                     .help(node.url.path)
                     .contextMenu {
                         Button("New File…") { newFile(node.url) }
+                        TemplateMenu(templates: templates, enabled: true,
+                                     pick: { newFileFromTemplate(node.url, $0) },
+                                     chooseFolder: chooseTemplatesFolder)
                         Button("New Folder…") { newFolder(node.url) }
                         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
                         if let remove {
