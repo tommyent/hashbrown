@@ -233,6 +233,14 @@ final class PageController: ObservableObject {
     var activeCommentID: String? {
         didSet { if activeCommentID != oldValue { textView?.needsDisplay = true } }
     }
+    /// Comment ID transiently dismissed by an outside left-mouse-down event, so clicking the same icon
+    /// or washed words toggles it closed instead of immediately reopening on the same click.
+    var transientClosedComment: (id: String, eventNumber: Int)?
+    func wasTransientlyClosed(_ id: String, by eventNumber: Int) -> Bool {
+        guard let closed = transientClosedComment, closed.id == id, closed.eventNumber == eventNumber else { return false }
+        transientClosedComment = nil
+        return true
+    }
     static let commentUndoActionNames: Set<String> = ["Add Comment", "Reply to Comment", "Resolve Comment"]
     var canUndoWhileReading: Bool {
         guard let undo = textView?.undoManager, undo.canUndo else { return false }
@@ -2108,6 +2116,8 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     var commentSpans: [CommentSpan] = []
     var hoveredCommentID: String?
     private var commentTrackingArea: NSTrackingArea?
+    private var pressedCommentIconID: String?
+    private var pressedCommentWasOpen = false
 
     override func accessibilityChildren() -> [Any]? {
         // The same element for the same box, so one VoiceOver is reading stays valid.
@@ -2212,6 +2222,16 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         page?.editing != true
     }
 
+    /// `NSTextView.hitTest(_:)` rejects points beyond the text container's right edge, which is where
+    /// margin comment icons sit. Claim hits on those icons so clicks reach `mouseDown`/`mouseUp`.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let hit = super.hitTest(point) { return hit }
+        guard !isHiddenOrHasHiddenAncestor, !commentSpans.isEmpty else { return nil }
+        let local = convert(point, from: superview)
+        guard bounds.contains(local), commentIconHit(at: local) != nil else { return nil }
+        return self
+    }
+
     override func mouseDown(with event: NSEvent) {
         let clickPoint = convert(event.locationInWindow, from: nil)
         if let page, page.showSource, let id = page.matchingRenderedBlock,
@@ -2225,18 +2245,19 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             return
         }
         if let commentID = commentIconHit(at: clickPoint) {
-            if page?.activeCommentID == commentID {
-                page?.closeCommentPopover()
-            } else {
-                openComment(id: commentID)
-            }
+            pressedCommentIconID = commentID
+            pressedCommentWasOpen = page?.activeCommentID == commentID
+                || page?.wasTransientlyClosed(commentID, by: event.eventNumber) == true
             return
         }
+        pressedCommentIconID = nil
+        pressedCommentWasOpen = false
         if toggleTask(atIndex: characterIndexForInsertion(at: clickPoint)) { return }
-        let wasOpenCommentID = page?.activeCommentID
         let washedID = (shouldOpenCommentOnWashClick && event.clickCount == 1 && !commentSpans.isEmpty)
             ? commentSpanHit(at: clickPoint)
             : nil
+        let wasOpenCommentID = page?.activeCommentID
+            ?? (washedID.flatMap { page?.wasTransientlyClosed($0, by: event.eventNumber) == true ? $0 : nil })
         let clickedLink = washedID != nil && hasLink(at: clickPoint)
         super.mouseDown(with: event)
         if let washedID, !clickedLink, selectedRange().length == 0 {
@@ -2246,6 +2267,24 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
                 openComment(id: washedID)
             }
         }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let pressed = pressedCommentIconID {
+            let wasOpen = pressedCommentWasOpen
+            pressedCommentIconID = nil
+            pressedCommentWasOpen = false
+            let upPoint = convert(event.locationInWindow, from: nil)
+            if commentIconHit(at: upPoint) == pressed {
+                if wasOpen || page?.activeCommentID == pressed {
+                    page?.closeCommentPopover()
+                } else {
+                    openComment(id: pressed)
+                }
+            }
+            return
+        }
+        super.mouseUp(with: event)
     }
 
     private func hasLink(at point: NSPoint) -> Bool {

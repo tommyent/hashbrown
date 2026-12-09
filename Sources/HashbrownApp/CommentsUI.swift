@@ -26,14 +26,26 @@ final class CommentIconElement: NSAccessibilityElement {
         setAccessibilityRole(.button)
         setAccessibilityLabel(words.isEmpty ? "Comment" : "Comment on “\(words)”")
         setAccessibilityParent(textView)
+        setAccessibilityEnabled(true)
     }
 
     func matches(_ other: CommentIconElement) -> Bool {
         commentID == other.commentID && words == other.words
     }
 
-    override func accessibilityFrame() -> NSRect {
+    private var live: Bool {
         MainActor.assumeIsolated {
+            guard let textView, let page = textView.page else { return false }
+            return textView.commentSpans.contains(where: { $0.id == commentID })
+                && page.comment(id: commentID)?.hasEntries == true
+        }
+    }
+
+    override func isAccessibilityEnabled() -> Bool { live }
+
+    override func accessibilityFrame() -> NSRect {
+        guard live else { return .zero }
+        return MainActor.assumeIsolated {
             guard let textView, let window = textView.window,
                   let rect = textView.commentIconRect(for: commentID) else { return .zero }
             return window.convertToScreen(textView.convert(rect, to: nil))
@@ -41,7 +53,8 @@ final class CommentIconElement: NSAccessibilityElement {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        MainActor.assumeIsolated {
+        guard live else { return false }
+        return MainActor.assumeIsolated {
             guard let textView else { return false }
             return textView.openComment(id: commentID)
         }
@@ -313,6 +326,9 @@ extension HBTextView {
         let delegate = CommentPopoverDelegate { [weak page, weak popover] in
             guard let page else { return }
             if page.activeCommentPopover === popover {
+                if let event = NSApp.currentEvent, event.type == .leftMouseDown {
+                    page.transientClosedComment = (id: id, eventNumber: event.eventNumber)
+                }
                 page.activeCommentPopover = nil
                 page.activeCommentID = nil
             }

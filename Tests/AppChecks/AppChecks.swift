@@ -10095,6 +10095,158 @@ import WebKit
                footnoteTriple.saved)
     }
 
+    /// Item 11: clicking a margin comment icon with real mouse-down and mouse-up events through the window opens
+    /// its thread popover in both reading and Edit modes (including at narrow widths), leaves the caret untouched
+    /// in Edit, toggles closed on a second click, and exposes an enabled accessibility button with a press action.
+    static func checkCommentIconClick() {
+        let sample = """
+        # Build notes
+
+        The build takes <!--c:7f3a-->about four minutes<!--/c:7f3a--> on a laptop. Most of that is the first compile; the
+        second run is much faster because nothing has to be fetched again.
+
+        <!--c:b2c4-->Releases go out on Fridays<!--/c:b2c4--> unless a check fails. The person on call that week signs
+        the build and writes the notes.
+
+        <!-- hashbrown:comments
+        7f3a · agents · 2026-12-09 07:31 · Is that with a cold cache?
+        7f3a · codex · 2026-12-09 07:40 · Yes. Warm it is about forty seconds.
+        b2c4 · agents · 2026-12-09 08:02 · Fridays even before a holiday?
+        -->
+        """
+        func texts(in view: NSView?) -> [HBTextView] {
+            guard let view else { return [] }
+            return ((view as? HBTextView).map { [$0] } ?? []) + view.subviews.flatMap { texts(in: $0) }
+        }
+        let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: sample)), fileURL: nil))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 700),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer {
+            texts(in: hosting).first?.page?.closeCommentPopover()
+            window.contentView = nil
+            window.toolbar = nil
+            window.close()
+        }
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            window.layoutIfNeeded()
+        } while (texts(in: hosting).first?.commentSpans.count ?? 0) < 2 && Date() < deadline
+
+        guard let text = texts(in: hosting).first, let page = text.page else {
+            expect(false, "document window opens with page for comment icon click check")
+            return
+        }
+        text.layoutManager?.ensureLayout(for: text.textContainer!)
+
+        func sendMouseClick(at viewPoint: NSPoint, releaseAt releaseViewPoint: NSPoint? = nil) {
+            let downWin = text.convert(viewPoint, to: nil)
+            let upWin = text.convert(releaseViewPoint ?? viewPoint, to: nil)
+            let t = ProcessInfo.processInfo.systemUptime
+            guard let target = window.contentView?.superview?.hitTest(downWin) else { return }
+            if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: downWin, modifierFlags: [], timestamp: t, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+                target.mouseDown(with: down)
+            }
+            if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: upWin, modifierFlags: [], timestamp: t + 0.02, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0) {
+                target.mouseUp(with: up)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        func threadOpen(for id: String) -> Bool {
+            page.activeCommentID == id && (page.activeCommentPopover?.contentViewController as? CommentThreadViewController) != nil
+        }
+
+        // 1. Accessibility elements: enabled buttons with a working press action (and disabled once resolved).
+        let icons = (text.accessibilityChildren() ?? []).compactMap { $0 as? CommentIconElement }
+        expect(icons.count == 2, "both margin comment icons appear as accessibility children", "count=\(icons.count)")
+        let pressSel = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
+        let overridesPress = CommentIconElement.instanceMethod(for: pressSel) != NSAccessibilityElement.instanceMethod(for: pressSel)
+        for icon in icons {
+            let hasPress = icon.isAccessibilitySelectorAllowed(pressSel) && overridesPress
+            expect(icon.accessibilityRole() == .button && icon.isAccessibilityEnabled() && hasPress,
+                   "margin comment icon \(icon.commentID) is an enabled accessibility button with a press action",
+                   "role=\(String(describing: icon.accessibilityRole())) enabled=\(icon.isAccessibilityEnabled()) hasPress=\(hasPress)")
+        }
+        if let firstIcon = icons.first(where: { $0.commentID == "7f3a" }) {
+            let pressed = firstIcon.accessibilityPerformPress()
+            expect(pressed && threadOpen(for: "7f3a"),
+                   "pressing the margin comment icon accessibility element opens its thread",
+                   "pressed=\(pressed) active=\(String(describing: page.activeCommentID)) hasPopover=\(page.activeCommentPopover != nil)")
+            page.closeCommentPopover()
+        }
+
+        // 2. Reading mode: mouse-down + mouse-up on each icon through window.sendEvent opens its thread, and
+        // clicking the open icon again closes it; pressing and dragging away leaves it closed.
+        page.setEditing(false)
+        text.layoutManager?.ensureLayout(for: text.textContainer!)
+        guard let icon1 = text.commentIconRect(for: "7f3a"),
+              let icon2 = text.commentIconRect(for: "b2c4") else {
+            expect(false, "both margin comment icon rects exist")
+            return
+        }
+        sendMouseClick(at: NSPoint(x: icon1.midX, y: icon1.midY))
+        expect(threadOpen(for: "7f3a"),
+               "mouse click on first comment icon opens its thread in reading mode",
+               "active=\(String(describing: page.activeCommentID)) hasPopover=\(page.activeCommentPopover != nil)")
+
+        sendMouseClick(at: NSPoint(x: icon2.midX, y: icon2.midY))
+        expect(threadOpen(for: "b2c4"),
+               "mouse click on second comment icon switches to its thread in reading mode",
+               "active=\(String(describing: page.activeCommentID)) hasPopover=\(page.activeCommentPopover != nil)")
+
+        sendMouseClick(at: NSPoint(x: icon2.midX, y: icon2.midY))
+        expect(page.activeCommentID == nil && page.activeCommentPopover == nil,
+               "clicking an open comment icon again closes its thread",
+               "active=\(String(describing: page.activeCommentID)) hasPopover=\(page.activeCommentPopover != nil)")
+
+        sendMouseClick(at: NSPoint(x: icon1.midX, y: icon1.midY), releaseAt: NSPoint(x: 40, y: 40))
+        expect(page.activeCommentID == nil && page.activeCommentPopover == nil,
+               "pressing a comment icon and releasing away from it leaves the thread closed",
+               "active=\(String(describing: page.activeCommentID))")
+
+        // 3. Edit mode: mouse click on the icon opens its thread and keeps the caret where it was.
+        page.setEditing(true)
+        text.layoutManager?.ensureLayout(for: text.textContainer!)
+        let caretAt = (text.string as NSString).range(of: "four minutes").location
+        text.setSelectedRange(NSRange(location: caretAt, length: 0))
+        let editIcon1 = text.commentIconRect(for: "7f3a")!
+        sendMouseClick(at: NSPoint(x: editIcon1.midX, y: editIcon1.midY))
+        expect(threadOpen(for: "7f3a"),
+               "mouse click on comment icon opens its thread in Edit mode",
+               "active=\(String(describing: page.activeCommentID)) hasPopover=\(page.activeCommentPopover != nil)")
+        expect(text.selectedRange() == NSRange(location: caretAt, length: 0),
+               "clicking a comment icon in Edit does not move the text caret",
+               "got=\(text.selectedRange()) expected={\(caretAt), 0}")
+        page.closeCommentPopover()
+
+        // 4. Narrow window (443 pt, matching the screen check's minimum width): icon click still opens the thread.
+        page.setEditing(false)
+        window.setContentSize(NSSize(width: 443, height: 700))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        window.layoutIfNeeded()
+        text.layoutManager?.ensureLayout(for: text.textContainer!)
+        if let narrowIcon = text.commentIconRect(for: "7f3a") {
+            sendMouseClick(at: NSPoint(x: narrowIcon.midX, y: narrowIcon.midY))
+            expect(threadOpen(for: "7f3a"),
+                   "mouse click on comment icon opens its thread at narrow window width",
+                   "active=\(String(describing: page.activeCommentID)) hasPopover=\(page.activeCommentPopover != nil)")
+            page.closeCommentPopover()
+        } else {
+            expect(false, "margin comment icon rect exists at narrow window width")
+        }
+
+        // 5. Stale accessibility element reports disabled once its comment is resolved.
+        if let secondIcon = icons.first(where: { $0.commentID == "b2c4" }) {
+            _ = page.resolveComment(id: "b2c4")
+            expect(!secondIcon.isAccessibilityEnabled() && !secondIcon.accessibilityPerformPress(),
+                   "a resolved comment icon's stale accessibility element reports disabled and refuses press",
+                   "enabled=\(secondIcon.isAccessibilityEnabled())")
+        }
+    }
+
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
     /// its settings, `Application Support/Hashbrown/ql.json` and the sidebar's record in Caches, and a check
     /// run wrote all three into the home of whoever ran it: Quick Look then read the checks' settings, not
@@ -10188,6 +10340,7 @@ import WebKit
             checkCommentsStripped()
             checkCommentReviewFixes()
             checkCommentLineStartShield()
+            checkCommentIconClick()
             exit(failures == 0 ? 0 : 1)
         }
         // `--random-edits 200`: the random edits that many times over, stopping at the first disagreement
@@ -10549,6 +10702,7 @@ import WebKit
         checkCommentsStripped()
         checkCommentReviewFixes()
         checkCommentLineStartShield()
+        checkCommentIconClick()
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser
