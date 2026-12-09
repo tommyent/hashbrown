@@ -9229,6 +9229,48 @@ import WebKit
         expect(clean.view.shouldSkipSpelling(in: markerAt), "spelling skips hidden comment markers")
     }
 
+    /// Item 3: commented words carry a soft wash of the theme's colour, a small comment icon sits in the margin
+    /// beside their first line with an accessibility label, and pointing at the icon strengthens the wash.
+    static func checkCommentMarks() {
+        let source = """
+        The build takes <!--c:7f3a-->about four minutes<!--/c:7f3a--> on a laptop.
+
+        <!-- hashbrown:comments
+        7f3a · you · 2026-12-09 · Is that with a cold cache?
+        -->
+
+        """
+        let page = Page(source)
+        page.controller.setEditing(false)
+        page.view.textContainerInset = NSSize(width: 64, height: 36)
+        page.view.setFrameSize(NSSize(width: 900, height: 300))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = page.view
+        page.view.layoutManager?.ensureLayout(for: page.view.textContainer!)
+
+        let wash = page.view.commentWashRects(for: "7f3a")
+        let icon = page.view.commentIconRect(for: "7f3a")
+        expect(!wash.isEmpty && wash[0].width > 40, "commented words have a wash rect on the page", "\(wash)")
+        let colRight = page.view.textContainerOrigin.x + (page.view.textContainer?.size.width ?? 0)
+        expect(icon != nil && icon!.minX >= colRight && abs(icon!.midY - (wash.first?.midY ?? -100)) < 12,
+               "a small comment icon sits in the margin beside the commented words' first line",
+               "icon=\(String(describing: icon)) colRight=\(colRight) wash=\(wash)")
+
+        let resting = page.view.commentWashAlpha(for: "7f3a")
+        page.view.setHoveredComment("7f3a")
+        let hovered = page.view.commentWashAlpha(for: "7f3a")
+        page.view.setHoveredComment(nil)
+        expect(resting > 0 && hovered > resting,
+               "pointing at the comment icon strengthens the wash on its words",
+               "resting=\(resting) hovered=\(hovered)")
+
+        let icons = (page.view.accessibilityChildren() ?? []).compactMap { $0 as? CommentIconElement }
+        expect(icons.count == 1 && icons[0].accessibilityLabel()?.contains("about four minutes") == true && icons[0].accessibilityFrame().width > 0,
+               "the margin comment icon exposes an accessibility label and real frame",
+               "\(icons.map { ($0.accessibilityLabel() ?? "", $0.accessibilityFrame()) })")
+        _ = window
+    }
+
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
     /// its settings, `Application Support/Hashbrown/ql.json` and the sidebar's record in Caches, and a check
     /// run wrote all three into the home of whoever ran it: Quick Look then read the checks' settings, not
@@ -9316,6 +9358,7 @@ import WebKit
         }
         if CommandLine.arguments.contains("--comments-checks") {
             checkCommentsHidden()
+            checkCommentMarks()
             exit(failures == 0 ? 0 : 1)
         }
         // `--random-edits 200`: the random edits that many times over, stopping at the first disagreement
@@ -9671,6 +9714,7 @@ import WebKit
         checkSidebarLetsGo()
         checkWatchPassesOverBuilds()
         checkCommentsHidden()
+        checkCommentMarks()
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser

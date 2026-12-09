@@ -219,6 +219,18 @@ final class PageController: ObservableObject {
         }
         return found
     }
+    /// Cached comments for the current Markdown document.
+    private(set) var documentComments: [DocumentComment] = []
+    /// Comment ID whose popover is currently open (strengthens its wash and icon).
+    var activeCommentID: String? {
+        didSet { if activeCommentID != oldValue { textView?.needsDisplay = true } }
+    }
+    func comment(id: String) -> DocumentComment? {
+        documentComments.first { $0.id == id }
+    }
+    func refreshComments() {
+        documentComments = kind == .markdown ? MarkdownComments.comments(in: rawText) : []
+    }
     private var suppress = false
     fileprivate var userEditing = false
     var userMayEdit: Bool { editing && !suppress }
@@ -322,9 +334,11 @@ final class PageController: ObservableObject {
         if kind == .markdown {
             document = MDDocument.parse(prepared.text)
             sourceText = text
+            refreshComments()
         } else {
             rawText = prepared.text
             sourceText = prepared.text
+            documentComments = []
             markStatsDirty()
         }
         jsonFields = kind == .json ? JSONField.fields(in: rawText) : []
@@ -469,6 +483,9 @@ final class PageController: ObservableObject {
             document = MarkdownBridge.document(from: textView.textStorage ?? NSAttributedString(), previous: document, shown: &shown, edit: edit, archive: archive)
             if document.definitions != definitions { follow(document.definitions) }
             rawText = MarkdownSerializer.serializeDocument(document)
+            refreshComments()
+            textView.refreshCommentSpans()
+            textView.needsDisplay = true
         default:
             rawText = textView.string
             markStatsDirty()
@@ -536,6 +553,7 @@ final class PageController: ObservableObject {
         rawText = text
         sourceText = text
         document = MDDocument.parse(text)
+        refreshComments()
         commit(text)
         rebuild(keepUndo: true)
         registerUndo(restoring: current, name: name)
@@ -928,6 +946,7 @@ final class PageController: ObservableObject {
     private func publish() {
         rawText = MarkdownSerializer.serializeDocument(document)
         sourceText = rawText
+        refreshComments()
         commit(rawText)
     }
 
@@ -1466,6 +1485,7 @@ final class PageController: ObservableObject {
         rawText = text
         sourceText = text
         document = MDDocument.parse(text)
+        refreshComments()
         commit(text)
         rebuild(spellCheckDelay: 0.12)
     }
@@ -1949,6 +1969,10 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
 
     /// A JSON page's folded ranges, in order and not overlapping: no glyphs and no height (`JSONFolding.swift`).
     var foldedRanges: [NSRange] = []
+    /// Anchored comments currently shown on the page, hovered icon ID, and tracking area (`CommentsUI.swift`).
+    var commentSpans: [CommentSpan] = []
+    var hoveredCommentID: String?
+    private var commentTrackingArea: NSTrackingArea?
 
     override func accessibilityChildren() -> [Any]? {
         // The same element for the same box, so one VoiceOver is reading stays valid.
@@ -1956,12 +1980,15 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         taskElements = taskBoxes().map { box in old.first { $0.matches(box) } ?? box }
         let oldMath = mathElements
         mathElements = inlineMath().map { math in oldMath.first { $0.index == math.index && $0.latex == math.latex } ?? math }
-        return (super.accessibilityChildren() ?? []) + (page?.widgets.liveViews ?? []) + taskElements + mathElements
+        let oldComments = commentElements
+        commentElements = commentIconAccessibilityElements().map { icon in oldComments.first { $0.matches(icon) } ?? icon }
+        return (super.accessibilityChildren() ?? []) + (page?.widgets.liveViews ?? []) + taskElements + mathElements + commentElements
     }
 
     /// Held here: VoiceOver only keeps a reference, and an element nothing holds is gone before it's read.
     private var taskElements: [TaskBoxElement] = []
     private var mathElements: [InlineMathElement] = []
+    private var commentElements: [CommentIconElement] = []
 
     /// Each formula in a sentence, by its attachment character: the text there is only that character, which VoiceOver
     /// read as nothing. A display formula is a widget of its own and reads itself.
@@ -2009,6 +2036,36 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         rect.origin.x += textContainerOrigin.x
         rect.origin.y += textContainerOrigin.y
         return window.convertToScreen(convert(rect, to: nil))
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = commentTrackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        commentTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard !commentSpans.isEmpty else {
+            setHoveredComment(nil)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        setHoveredComment(commentIconHit(at: point))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        setHoveredComment(nil)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        for layout in commentIconLayouts() {
+            addCursorRect(layout.rect, cursor: .pointingHand)
+        }
     }
 
     override func magnify(with event: NSEvent) {
@@ -2181,6 +2238,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         let origin = textContainerOrigin
         let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
         let visible = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        drawComments(in: rect, visible: visible)
         // Solid, since a quote's paragraphs overlap by a hair and see-through bars would show the seams.
         (page.theme.quoteBar.blended(withFraction: 0.35, of: page.theme.paper) ?? page.theme.quoteBar).setFill()
         for bar in quoteBars(in: visible) { NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill() }
@@ -2326,6 +2384,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         storage.enumerateAttribute(HBKey.tag, in: NSRange(location: 0, length: storage.length)) { value, _, stop in
             if value != nil { hasTags = true; stop.pointee = true }
         }
+        refreshCommentSpans()
     }
 
     /// Text has just changed in `range` (nil: anywhere). If that brought the page its first tags (pasted
