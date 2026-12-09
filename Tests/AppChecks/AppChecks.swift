@@ -6148,6 +6148,50 @@ import WebKit
                            "editing=\(String(describing: pageText(blankHost)?.page?.editing))")
                 }
             }
+
+            // A new file with nothing in it opens in Edit once: written, saved, closed and picked again, it is
+            // for reading (seen on the test Mac, 2026-12-09: it came back in Edit).
+            if let empty = try? Workspace.create("fresh", in: destDir), let other = try? Workspace.create("other", in: destDir) {
+                autoreleasepool {
+                    let host = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "")), fileURL: nil))
+                    let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 500),
+                                       styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                    win.isReleasedWhenClosed = false
+                    win.contentView = host
+                    defer { win.close(); win.contentView = nil; win.toolbar = nil }
+                    finishQueuedWork()
+                    @MainActor func show(_ words: String, _ url: URL) {
+                        SidebarOpen.picked.insert(url)
+                        host.rootView = DocumentView(document: .constant(HashbrownDocument(text: words)), fileURL: url)
+                        let end = Date().addingTimeInterval(3)
+                        while pageText(host)?.page?.fileURL != url && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                        finishQueuedWork()
+                    }
+                    SidebarOpen.markOpenInEdit(empty)
+                    show("", empty)
+                    let first = pageText(host)?.page?.editing
+                    show("Other words\n", other)
+                    show("Hello there\n", empty)
+                    expect(first == true && pageText(host)?.page?.editing == false,
+                           "a new empty file opens in Edit once: with words in it and picked again, it opens for reading",
+                           "first=\(String(describing: first)) again=\(String(describing: pageText(host)?.page?.editing))")
+                }
+                // The same for a new file that opened in a tab of its own.
+                autoreleasepool {
+                    SidebarOpen.markOpenInEdit(other)
+                    let host = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "")), fileURL: other))
+                    let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 500),
+                                       styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                    win.isReleasedWhenClosed = false
+                    win.contentView = host
+                    defer { win.close(); win.contentView = nil; win.toolbar = nil }
+                    let end = Date().addingTimeInterval(3)
+                    while pageText(host)?.page?.fileURL != other && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                    finishQueuedWork()
+                    expect(pageText(host)?.page?.editing == true && !SidebarOpen.consumeOpenInEdit(other),
+                           "and one that opened in a tab of its own has used its mark up")
+                }
+            }
             autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         }
 

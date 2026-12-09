@@ -769,7 +769,9 @@ private struct DocumentChrome: ViewModifier {
                 // and at its top: the page kept the place the file before was scrolled to. One with nothing in it
                 // yet (the sidebar's New File…) is for writing.
                 if let fileURL, SidebarOpen.picked.remove(fileURL) != nil {
-                    let wantsEdit = document.text.isEmpty || SidebarOpen.consumeOpenInEdit(fileURL)
+                    // The mark is read first, so it is used up for an empty file too: left there, the file came
+                    // back in Edit after it was written, saved, closed and picked again.
+                    let wantsEdit = SidebarOpen.consumeOpenInEdit(fileURL) || document.text.isEmpty
                     page.setEditing(wantsEdit)
                     page.textView?.scroll(.zero)
                     if wantsEdit { DispatchQueue.main.async { page.textView?.window?.makeFirstResponder(page.textView) } }
@@ -827,7 +829,8 @@ private struct DocumentChrome: ViewModifier {
         page.load(text: document.text, filename: fileURL?.lastPathComponent, url: fileURL)
         // An empty page or a file just made from a template is for writing. Other files, and the welcome page,
         // open for reading.
-        let wantsEdit = document.text.isEmpty || fileURL.map(SidebarOpen.consumeOpenInEdit) == true
+        // The mark first, so an empty file uses it up as well.
+        let wantsEdit = fileURL.map(SidebarOpen.consumeOpenInEdit) == true || document.text.isEmpty
         if wantsEdit {
             page.setEditing(true)
             // Once the page is in its window: with the sidebar open, the window gave the keyboard to its search
