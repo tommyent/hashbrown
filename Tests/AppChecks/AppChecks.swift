@@ -5678,19 +5678,25 @@ import WebKit
             win1.addTabbedWindow(win2, ordered: .above)
             settle([win1, win2]) { tabs2.read(); return tabs2.sidebar?.get().workspace == alpha }
 
-            // Workspace header popup sits above the search field; workspace name is not a section header row in the outline.
+            // Workspace header menu sits above the search field; workspace name is not a section header row in the outline.
             let searchField = views(NSTextField.self, in: host1).first { $0.placeholderString == "Search folders and files" }
-            let popups = views(NSPopUpButton.self, in: host1)
-            let wsPopup = searchField.flatMap { search in
+            let wsHeader = searchField.flatMap { search in
                 let top = search.convert(search.bounds, to: nil).maxY
-                return popups.first { $0.convert($0.bounds, to: nil).minY >= top - 2 }
+                return views(WorkspaceHeaderButton.self, in: host1).first { $0.convert($0.bounds, to: nil).minY >= top - 2 }
             }
+            let wsMenu = wsHeader?.buildMenu()
+            let wsMenuSummary = wsMenu?.items.map { item -> String in
+                if item.isSeparatorItem { return "---" }
+                return (item.state == .on ? "✓ " : "") + item.title + (item.isEnabled ? "" : " (disabled)")
+            } ?? []
             let outline = views(NSOutlineView.self, in: host1).first { $0.window != nil && $0.visibleRect.width > 0 }
             // `alpha` is collapsed (expanded is empty), so with no workspace section heading there is only its 1 row.
             let rows = outline?.numberOfRows ?? -1
-            expect(wsPopup != nil && rows == 1,
+            expect(wsHeader != nil && wsHeader?.accessibilityRole() == .menuButton && wsHeader?.accessibilityLabel() == "Workspace, Alpha"
+                   && wsMenuSummary == ["✓ Alpha", "Beta", "---", "New Workspace…", "Save Workspace…", "---", "Rename…", "Delete…"]
+                   && rows == 1,
                    "the workspace menu sits above the search field and the workspace name is no longer a section heading in the list",
-                   "wsPopup=\(wsPopup != nil), popups=\(popups.count), outlineRows=\(rows)")
+                   "wsHeader=\(wsHeader != nil), role=\(String(describing: wsHeader?.accessibilityRole())), label=\(String(describing: wsHeader?.accessibilityLabel())), menu=\(wsMenuSummary), outlineRows=\(rows)")
 
             // Switch in place to Beta: tabs stay, both tabs take Beta, page1.workspaceFolders updates.
             tabs1.switchWorkspace?(beta)
@@ -5713,6 +5719,75 @@ import WebKit
             expect(tabs1.sidebar?.get().workspace.name == nil && tabs1.sidebar?.get().workspace.folders == [folderB],
                    "deleting the open workspace removes it from the saved list while keeping this window’s folders",
                    "name=\(String(describing: tabs1.sidebar?.get().workspace.name)), folders=\(tabs1.sidebar?.get().workspace.folders.count ?? 0)")
+
+            // Item 9: workspace header name aligns with the search field's left edge, chevron after it, for short and long names.
+            @MainActor func headerMetrics(for name: String) -> (label: String?, nameRect: NSRect, chevronRect: NSRect, inkMinX: CGFloat, inkMaxX: CGFloat, sidebarWidth: CGFloat)? {
+                var ws = Workspace()
+                ws.name = name
+                ws.folders = [folderA]
+                tabs1.switchWorkspace?(ws)
+                settle([win1, win2]) { tabs1.sidebar?.get().workspace.name == name }
+                win1.layoutIfNeeded()
+                host1.layoutSubtreeIfNeeded()
+                guard let search = views(NSTextField.self, in: host1).first(where: { $0.placeholderString == "Search folders and files" }),
+                      let divider = views(PaneDividerView.self, in: host1).min(by: { $0.convert($0.bounds, to: host1).minX < $1.convert($1.bounds, to: host1).minX }) else { return nil }
+                let sidebarWidth = divider.convert(divider.bounds, to: host1).minX
+                let searchTopInWindow = search.convert(search.bounds, to: nil).maxY
+                guard let bitmap = host1.bitmapImageRepForCachingDisplay(in: host1.bounds) else { return nil }
+                host1.cacheDisplay(in: host1.bounds, to: bitmap)
+                let scale = CGFloat(bitmap.pixelsWide) / host1.bounds.width
+                let bg = bitmap.colorAt(x: Int(2 * scale), y: Int((TopBar.height + 2) * scale))?.usingColorSpace(.deviceRGB)
+                var inkMin = CGFloat.infinity, inkMax: CGFloat = -1
+                let y0 = Int((TopBar.height + 1) * scale)
+                let y1 = min(bitmap.pixelsHigh, Int((TopBar.height + 28) * scale))
+                let x1 = min(bitmap.pixelsWide, Int(sidebarWidth * scale))
+                if let bg {
+                    for px in 0..<x1 {
+                        for py in y0..<y1 {
+                            guard let c = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { continue }
+                            let diff = max(abs(c.redComponent - bg.redComponent), abs(c.greenComponent - bg.greenComponent), abs(c.blueComponent - bg.blueComponent))
+                            if diff > 0.08 {
+                                let pt = CGFloat(px) / scale
+                                if pt < inkMin { inkMin = pt }
+                                if pt > inkMax { inkMax = pt }
+                                break
+                            }
+                        }
+                    }
+                }
+                if let header = views(WorkspaceHeaderButton.self, in: host1).first(where: { $0.convert($0.bounds, to: nil).minY >= searchTopInWindow - 2 }) {
+                    let titleRect = header.titleLabel.convert(header.titleLabel.bounds, to: host1)
+                    let chevronRect = header.chevronView.convert(header.chevronView.bounds, to: host1)
+                    return (header.accessibilityLabel(), titleRect, chevronRect, inkMin, inkMax, sidebarWidth)
+                }
+                if let popup = views(NSPopUpButton.self, in: host1).first(where: { $0.convert($0.bounds, to: nil).minY >= searchTopInWindow - 2 }),
+                   let cell = popup.cell as? NSPopUpButtonCell {
+                    let titleRect = popup.convert(cell.titleRect(forBounds: popup.bounds), to: host1)
+                    let imageRect = popup.convert(cell.imageRect(forBounds: popup.bounds), to: host1)
+                    return (popup.accessibilityLabel(), titleRect, imageRect, inkMin, inkMax, sidebarWidth)
+                }
+                return nil
+            }
+            let searchLeft: CGFloat = 10
+            if let shortM = headerMetrics(for: "Beta") {
+                let nameAligned = abs(shortM.nameRect.minX - searchLeft) <= 4 && shortM.inkMinX >= searchLeft - 2 && shortM.inkMinX <= searchLeft + 6
+                let chevronAfter = shortM.chevronRect.width > 0 && shortM.chevronRect.minX >= shortM.nameRect.maxX - 1 && shortM.chevronRect.maxX <= shortM.sidebarWidth - searchLeft + 1
+                expect(nameAligned && chevronAfter && shortM.label == "Workspace, Beta",
+                       "a short workspace name starts at the search field's left edge with its chevron after it",
+                       "label=\(String(describing: shortM.label)), name=\(shortM.nameRect), chevron=\(shortM.chevronRect), ink=\(shortM.inkMinX)...\(shortM.inkMaxX), sidebar=\(shortM.sidebarWidth)")
+            } else {
+                expect(false, "a short workspace name starts at the search field's left edge with its chevron after it", "no header found")
+            }
+            let longName = "A workspace with quite a long name that truncates"
+            if let longM = headerMetrics(for: longName) {
+                let nameAligned = abs(longM.nameRect.minX - searchLeft) <= 4 && longM.inkMinX >= searchLeft - 2 && longM.inkMinX <= searchLeft + 6
+                let chevronAfter = longM.chevronRect.width > 0 && longM.chevronRect.minX >= longM.nameRect.maxX - 1 && longM.chevronRect.maxX <= longM.sidebarWidth - searchLeft + 1
+                expect(nameAligned && chevronAfter && longM.label == "Workspace, \(longName)",
+                       "a long workspace name starts at the search field's left edge and keeps its chevron after it",
+                       "label=\(String(describing: longM.label)), name=\(longM.nameRect), chevron=\(longM.chevronRect), ink=\(longM.inkMinX)...\(longM.inkMaxX), sidebar=\(longM.sidebarWidth)")
+            } else {
+                expect(false, "a long workspace name starts at the search field's left edge and keeps its chevron after it", "no header found")
+            }
         }
         autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 
@@ -5720,6 +5795,88 @@ import WebKit
         let startActions = StartPane.Action.allCases.map(\.rawValue)
         expect(startActions == ["New Document", "Open File…", "Open Folder…", "New Workspace…"],
                "the start window includes New Workspace… beside Open Folder…", "\(startActions)")
+    }
+
+    /// Saves cropped off-screen pictures of the sidebar's top with a short name ("Folders") and a long name
+    /// in both dark and light themes (`--workspace-header-pictures <folder>`).
+    static func workspaceHeaderPictures(to folder: String) -> Bool {
+        let fm = FileManager.default
+        try? fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let root = fm.temporaryDirectory.appendingPathComponent("hashbrown-ws-pic-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        let sample = root.appendingPathComponent("alpha", isDirectory: true)
+        try? fm.createDirectory(at: sample, withIntermediateDirectories: true)
+        let file = sample.appendingPathComponent("first.md")
+        try? Data("# First\n\nThe first page.\n".utf8).write(to: file)
+        let savedLight = AppState.shared.lightTheme
+        let savedDark = AppState.shared.darkTheme
+        let savedAppearance = AppState.shared.appearance
+        let savedWorkspaces = AppState.shared.workspaces
+        let longTitle = "A workspace with quite a long name that truncates"
+        var longSaved = Workspace()
+        longSaved.name = longTitle
+        longSaved.folders = [sample]
+        longSaved.expanded = [sample]
+        AppState.shared.saveWorkspace(longSaved)
+        defer {
+            AppState.shared.lightTheme = savedLight
+            AppState.shared.darkTheme = savedDark
+            AppState.shared.appearance = savedAppearance
+            for ws in AppState.shared.workspaces where !savedWorkspaces.contains(where: { $0.name == ws.name }) {
+                if let name = ws.name { AppState.shared.deleteWorkspace(named: name) }
+            }
+            for ws in savedWorkspaces { AppState.shared.saveWorkspace(ws) }
+            FolderTrees.shared.forget(sample)
+            try? fm.removeItem(at: SidebarRecord.file(for: sample))
+            try? fm.removeItem(at: root)
+        }
+        AppState.shared.lightTheme = "everforest"
+        AppState.shared.darkTheme = "synthwave-84"
+
+        let cases: [(slug: String, name: String?)] = [
+            ("short", nil),
+            ("long", longTitle)
+        ]
+        var written = true
+        for dark in [true, false] {
+            AppState.shared.appearance = dark ? .dark : .paper
+            for item in cases {
+                autoreleasepool {
+                    var ws = Workspace()
+                    ws.name = item.name
+                    ws.folders = [sample]
+                    ws.expanded = [sample]
+                    SidebarOpen.handoff[file] = WindowTabs.Sidebar(shown: true, workspace: ws, width: 240)
+                    let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# First\n\nThe first page.\n")), fileURL: file))
+                    let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                                          styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                    window.isReleasedWhenClosed = false
+                    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                    window.contentView = hosting
+                    defer { window.close(); window.contentView = nil; window.toolbar = nil }
+                    let end = Date().addingTimeInterval(5)
+                    while FolderTrees.shared.trees[sample]?.files.count != 1 && Date() < end {
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    }
+                    for _ in 0..<4 {
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                        window.layoutIfNeeded()
+                        hosting.layoutSubtreeIfNeeded()
+                    }
+                    // Crop the top of the sidebar (full 240pt sidebar + edge of page, 260pt tall).
+                    let crop = NSRect(x: 0, y: 0, width: 320, height: 260)
+                    guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: crop) else { written = false; return }
+                    hosting.cacheDisplay(in: crop, to: bitmap)
+                    let filename = "workspace-header-\(item.slug)-\(dark ? "dark" : "light").png"
+                    guard let png = bitmap.representation(using: .png, properties: [:]),
+                          (try? png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(filename))) != nil else {
+                        written = false
+                        return
+                    }
+                    print(filename)
+                }
+            }
+        }
+        return written
     }
 
     /// Pinned files: pin, unpin, preserved pin order, saved workspace keeping them, missing file omitted and
@@ -8957,6 +9114,9 @@ import WebKit
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--history-pictures"), CommandLine.arguments.count > flag + 1 {
             exit(historyPictures(to: CommandLine.arguments[flag + 1]) ? 0 : 2)
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--workspace-header-pictures"), CommandLine.arguments.count > flag + 1 {
+            exit(workspaceHeaderPictures(to: CommandLine.arguments[flag + 1]) ? 0 : 2)
         }
         if CommandLine.arguments.contains("--html-checks") {
             checkHTMLFile()

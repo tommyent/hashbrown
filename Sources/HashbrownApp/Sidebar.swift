@@ -1215,61 +1215,36 @@ private struct FolderList: View {
 
     private func workspaceHeader(_ title: String) -> some View {
         let rows = WorkspaceMenu.rows(for: workspace, saved: app.workspaces)
-        return Menu {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                switch row {
-                case .saved(let name, let ticked):
-                    Toggle(name, isOn: Binding(get: { ticked }, set: { _ in
-                        if let target = app.workspaces.first(where: { $0.name == name }) { switchInPlace(to: target) }
-                    }))
-                case .divider:
-                    Divider()
-                case .newWorkspace:
-                    Button("New Workspace…") {
-                        if let made = Workspace.promptNew() { switchInPlace(to: made, saveTarget: true) }
-                    }
-                case .saveWorkspace(let enabled):
-                    Button("Save Workspace…") { requestSave(thenSwitchTo: nil) }
-                        .disabled(!enabled)
-                case .rename(let name):
-                    Button("Rename…") {
-                        if let next = Workspace.askRename(from: name, existing: app.workspaces), next != name {
-                            app.renameWorkspace(from: name, to: next)
-                        }
-                    }
-                case .delete(let name):
-                    Button("Delete…") {
-                        guard Workspace.confirm("Delete the workspace “\(name)”?",
-                                                "Only the saved list goes. Its folders and files stay where they are, and open windows keep showing them.",
-                                                button: "Delete") else { return }
-                        app.deleteWorkspace(named: name)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 6)
-            .frame(height: 24)
-            .contentShape(Rectangle())
+        return HStack(spacing: 0) {
+            WorkspaceHeaderMenu(title: title, rows: rows, onPick: handleWorkspaceMenu)
+                .frame(height: WorkspaceHeaderButton.height)
+            Spacer(minLength: 0)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .tint(.primary)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 6)
         .padding(.top, 4)
         .frame(height: Self.workspaceHeaderHeight)
-        .accessibilityLabel("Workspace, \(title)")
-        .help("Switch workspace, create a new one, or rename or delete this one")
+    }
+
+    private func handleWorkspaceMenu(_ row: WorkspaceMenu.Row) {
+        switch row {
+        case .saved(let name, _):
+            if let target = app.workspaces.first(where: { $0.name == name }) { switchInPlace(to: target) }
+        case .divider:
+            break
+        case .newWorkspace:
+            if let made = Workspace.promptNew() { switchInPlace(to: made, saveTarget: true) }
+        case .saveWorkspace(let enabled):
+            if enabled { requestSave(thenSwitchTo: nil) }
+        case .rename(let name):
+            if let next = Workspace.askRename(from: name, existing: app.workspaces), next != name {
+                app.renameWorkspace(from: name, to: next)
+            }
+        case .delete(let name):
+            guard Workspace.confirm("Delete the workspace “\(name)”?",
+                                    "Only the saved list goes. Its folders and files stay where they are, and open windows keep showing them.",
+                                    button: "Delete") else { return }
+            app.deleteWorkspace(named: name)
+        }
     }
 
     private func requestSave(thenSwitchTo next: Workspace?) {
@@ -1581,6 +1556,193 @@ private struct FolderList: View {
 
     private func keepHighlightInView() {
         if selection.map(isVisibleRow) != true { selection = shownCurrent }
+    }
+}
+
+/// The sidebar's workspace switcher button: the workspace name starts aligned with the search field's left edge
+/// and its chevron sits directly after it, whatever the name's length. AppKit's own label, chevron and `NSMenu`
+/// so SwiftUI's borderless `Menu` (`NSPopUpButton`) doesn't centre short names or place the chevron before them.
+final class WorkspaceHeaderButton: NSView {
+    static let height: CGFloat = 24
+    static let inset: CGFloat = 4
+    private static let gap: CGFloat = 3
+
+    let titleLabel = NSTextField(labelWithString: "")
+    let chevronView = NSImageView()
+    var title = "" { didSet { syncTitle() } }
+    var rows: [WorkspaceMenu.Row] = []
+    var onPick: (WorkspaceMenu.Row) -> Void = { _ in }
+
+    private var hovered = false
+    private var menuOpen = false
+    private var tracking: NSTrackingArea?
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.textColor = .labelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.usesSingleLineMode = true
+        titleLabel.cell?.truncatesLastVisibleLine = true
+        titleLabel.setAccessibilityElement(false)
+
+        chevronView.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        chevronView.contentTintColor = .secondaryLabelColor
+        chevronView.imageScaling = .scaleNone
+        chevronView.setAccessibilityElement(false)
+
+        addSubview(titleLabel)
+        addSubview(chevronView)
+        toolTip = "Switch workspace, create a new one, or rename or delete this one"
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    private func syncTitle() {
+        titleLabel.stringValue = title
+        invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
+    var preferredWidth: CGFloat {
+        let chevronW = ceil(chevronView.image?.size.width ?? 11)
+        let titleW = ceil(titleLabel.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: Self.height)).width)
+        return Self.inset + titleW + Self.gap + chevronW + Self.inset
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: preferredWidth, height: Self.height)
+    }
+
+    override func layout() {
+        super.layout()
+        let chevronSize = chevronView.image?.size ?? NSSize(width: 11, height: 7)
+        let chevronW = ceil(chevronSize.width)
+        let chevronH = ceil(chevronSize.height)
+        let titleFit = titleLabel.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height))
+        let titleH = min(ceil(titleFit.height), bounds.height)
+        let available = max(0, bounds.width - Self.inset * 2 - chevronW - Self.gap)
+        let titleW = min(ceil(titleFit.width), available)
+        titleLabel.frame = NSRect(x: Self.inset, y: floor((bounds.height - titleH) / 2), width: titleW, height: titleH)
+        chevronView.frame = NSRect(x: titleLabel.frame.maxX + Self.gap, y: floor((bounds.height - chevronH) / 2) + 0.5, width: chevronW, height: chevronH)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovered || menuOpen else { return }
+        NSColor.labelColor.withAlphaComponent(menuOpen ? 0.10 : 0.06).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        showMenu()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.characters == " " || event.characters == "\r" || event.keyCode == 125 {
+            showMenu()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    func buildMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func item(_ title: String, row: WorkspaceMenu.Row) -> ActionMenuItem {
+            ActionMenuItem(title) { [weak self] in
+                DispatchQueue.main.async { self?.onPick(row) }
+            }
+        }
+        for row in rows {
+            switch row {
+            case .saved(let name, let ticked):
+                let entry = item(name, row: row)
+                entry.state = ticked ? .on : .off
+                menu.addItem(entry)
+            case .divider:
+                menu.addItem(.separator())
+            case .newWorkspace:
+                menu.addItem(item("New Workspace…", row: row))
+            case .saveWorkspace(let enabled):
+                let entry = item("Save Workspace…", row: row)
+                entry.isEnabled = enabled
+                menu.addItem(entry)
+            case .rename:
+                menu.addItem(item("Rename…", row: row))
+            case .delete:
+                menu.addItem(item("Delete…", row: row))
+            }
+        }
+        return menu
+    }
+
+    func showMenu() {
+        guard window != nil else { return }
+        let menu = buildMenu()
+        menuOpen = true
+        needsDisplay = true
+        menu.popUp(positioning: nil, at: NSPoint(x: Self.inset, y: bounds.height + 2), in: self)
+        menuOpen = false
+        if let window {
+            hovered = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        } else {
+            hovered = false
+        }
+        needsDisplay = true
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .menuButton }
+    override func accessibilityLabel() -> String? { "Workspace, \(title)" }
+    override func accessibilityHelp() -> String? { toolTip }
+    override func accessibilityPerformPress() -> Bool { showMenu(); return true }
+    override func accessibilityPerformShowMenu() -> Bool { showMenu(); return true }
+}
+
+private struct WorkspaceHeaderMenu: NSViewRepresentable {
+    let title: String
+    let rows: [WorkspaceMenu.Row]
+    let onPick: (WorkspaceMenu.Row) -> Void
+
+    func makeNSView(context: Context) -> WorkspaceHeaderButton {
+        WorkspaceHeaderButton()
+    }
+
+    func updateNSView(_ button: WorkspaceHeaderButton, context: Context) {
+        button.rows = rows
+        button.onPick = onPick
+        if button.title != title { button.title = title }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: WorkspaceHeaderButton, context: Context) -> CGSize? {
+        let ideal = nsView.preferredWidth
+        let width = proposal.width.map { min(ideal, $0) } ?? ideal
+        return CGSize(width: max(0, width), height: WorkspaceHeaderButton.height)
     }
 }
 
