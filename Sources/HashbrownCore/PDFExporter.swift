@@ -17,7 +17,7 @@ public enum PDFExporter {
     public static func document(prepared: PreparedFile, baseURL: URL?, theme: HBTheme = .paper, quickLook: Bool = false) -> PDFDocument {
         switch prepared.kind {
         case .markdown:
-            return renderMarkdown(MDDocument.parse(prepared.text), theme: theme, baseURL: baseURL, quickLook: quickLook)
+            return renderMarkdown(MDDocument.parse(MarkdownComments.strippingComments(from: prepared.text)), theme: theme, baseURL: baseURL, quickLook: quickLook)
         case .csv:
             let table = CSVTable.parse(prepared.text)
             return renderCSV(table, theme: theme)
@@ -40,8 +40,9 @@ public enum PDFExporter {
     public static func renderMarkdown(_ document: MDDocument, theme: HBTheme, baseURL: URL?, quickLook: Bool = false) -> PDFDocument {
         let writer = PDFWriter(theme: theme)
         writer.quickLook = quickLook
-        for (index, block) in document.blocks.enumerated() {
-            let next = index + 1 < document.blocks.count ? document.blocks[index + 1] : nil
+        let blocks = document.visibleBlocks
+        for (index, block) in blocks.enumerated() {
+            let next = index + 1 < blocks.count ? blocks[index + 1] : nil
             writer.draw(block, next: next, baseURL: baseURL)
             writer.gap(10)
         }
@@ -186,7 +187,7 @@ final class PDFWriter {
                 drawTable(align: align, header: header, rows: rows)
             }
         case .image(_, let alt, let url):
-            drawImage(url: url, alt: alt, baseURL: baseURL)
+            drawImage(url: url, alt: MarkdownComments.strippingComments(from: alt), baseURL: baseURL)
         case .math(_, let latex):
             let image = MathRenderer.image(latex: latex, fontSize: 16, color: theme.ink, display: true)
             drawImage(image, maxWidth: contentWidth * 0.9)
@@ -764,6 +765,7 @@ final class PDFWriter {
                     if let link { attrs[.link] = link }
                     result.append(NSAttributedString(string: text, attributes: attrs))
                 case .html(let raw):
+                    if MarkdownComments.isMarker(raw) { continue }
                     guard let tag = InlineTag(raw) else {
                         append([.text(raw)], bold: bold, italic: italic, strike: strike, link: link)
                         continue
@@ -787,7 +789,7 @@ final class PDFWriter {
                     // As the page shows it: the line as written, in the quiet colour.
                     result.append(NSAttributedString(string: raw, attributes: [.font: font(bold: false, italic: false, mono: false), .foregroundColor: theme.muted]))
                 case .image(let alt, _):
-                    append([.text(alt)], bold: bold, italic: italic, strike: strike, link: link)
+                    append([.text(MarkdownComments.strippingComments(from: alt))], bold: bold, italic: italic, strike: strike, link: link)
                 case .footnote(let label, _):
                     // Its label raised and small, as the page draws it.
                     result.append(NSAttributedString(string: label, attributes: [

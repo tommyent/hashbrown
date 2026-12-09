@@ -1,6 +1,7 @@
 import AppKit
 import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct FormatBarState: Equatable {
     var hasSelection = false
@@ -844,7 +845,8 @@ final class PageController: ObservableObject {
             let file = MarkdownSerializer.serializeDocument(document) as NSString
             let end = next.flatMap { ranges[$0.id]?.location } ?? file.length
             guard end >= start else { return nil }
-            let text = file.substring(with: NSRange(location: start, length: end - start))
+            let raw = file.substring(with: NSRange(location: start, length: end - start))
+            let text = MarkdownComments.strippingComments(from: raw)
             board.clearContents()
             board.setString(text, forType: .string)
             return text
@@ -852,7 +854,7 @@ final class PageController: ObservableObject {
         guard case .table = block else { return nil }
         let file = MarkdownSerializer.serializeDocument(document) as NSString
         guard let range = MarkdownSerializer.sourceRanges(document)[id] else { return nil }
-        let text = file.substring(with: range)
+        let text = MarkdownComments.strippingComments(from: file.substring(with: range))
         board.clearContents()
         board.setString(text, forType: .string)
         return text
@@ -882,13 +884,15 @@ final class PageController: ObservableObject {
             switch block {
             case .paragraph, .heading:
                 let inlines = MarkdownBridge.inlines(storage, range: NSIntersectionRange(only.range, selection))
-                return MarkdownSerializer.serialize([.paragraph(id: UUID(), inlines: inlines)]).trimmingCharacters(in: .newlines)
+                let raw = MarkdownSerializer.serialize([.paragraph(id: UUID(), inlines: inlines)]).trimmingCharacters(in: .newlines)
+                return MarkdownComments.strippingComments(from: raw)
             default: break
             }
         }
         let ranges = MarkdownSerializer.sourceRanges(document)
         guard let first = blocks.first.flatMap({ ranges[$0.id] }), let last = blocks.last.flatMap({ ranges[$0.id] }) else { return nil }
-        return (MarkdownSerializer.serializeDocument(document) as NSString).substring(with: NSRange(location: first.location, length: NSMaxRange(last) - first.location))
+        let raw = (MarkdownSerializer.serializeDocument(document) as NSString).substring(with: NSRange(location: first.location, length: NSMaxRange(last) - first.location))
+        return MarkdownComments.strippingComments(from: raw)
     }
 
     /// Edit → Copy Location: where the selection is, for a coding agent: `docs/notes.md:7-8 — Set up`. The path is
@@ -1736,6 +1740,42 @@ final class PageController: ObservableObject {
         return (stem.isEmpty ? "Hashbrown" : stem) + ".pdf"
     }
 
+    var exportMarkdownWithoutCommentsName: String {
+        let stem = (fileName as NSString?)?.deletingPathExtension ?? ""
+        let ext = (fileName as NSString?)?.pathExtension ?? ""
+        let suffix = ext.isEmpty ? "md" : ext
+        return (stem.isEmpty ? "Hashbrown" : stem) + " (without comments)." + suffix
+    }
+
+    @discardableResult
+    func exportMarkdownWithoutComments(to url: URL) -> Bool {
+        guard kind == .markdown else { return false }
+        let clean = MarkdownComments.strippingComments(from: rawText)
+        do {
+            try clean.write(to: url, atomically: true, encoding: .utf8)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func exportMarkdownWithoutComments() {
+        guard kind == .markdown else { return }
+        let panel = NSSavePanel()
+        let ext = (fileName as NSString?)?.pathExtension ?? ""
+        let type = UTType(filenameExtension: ext.isEmpty ? "md" : ext) ?? .plainText
+        panel.allowedContentTypes = [type]
+        panel.nameFieldStringValue = exportMarkdownWithoutCommentsName
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard !exportMarkdownWithoutComments(to: url) else { return }
+        let alert = NSAlert()
+        alert.messageText = "The Markdown file wasn’t saved"
+        alert.informativeText = "Hashbrown couldn’t write “\(url.lastPathComponent)” there. The folder may be read-only or full."
+        alert.addButton(withTitle: "Choose Another Place…")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { exportMarkdownWithoutComments() }
+    }
+
     func exportPDF() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
@@ -1879,6 +1919,36 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         let took = super.becomeFirstResponder()
         if took { page?.selectionChanged() }
         return took
+    }
+
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let sel = selectedRange()
+        guard hasTags, sel.length > 0, let storage = textStorage, NSMaxRange(sel) <= storage.length else {
+            return super.writeSelection(to: pboard, types: types)
+        }
+        var hiddenRanges: [NSRange] = []
+        storage.enumerateAttribute(HBKey.tag, in: sel) { value, span, _ in
+            if let mark = value as? InlineTagMark, mark.neverShow {
+                hiddenRanges.append(span)
+            }
+        }
+        guard !hiddenRanges.isEmpty else {
+            return super.writeSelection(to: pboard, types: types)
+        }
+        let cleaned = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: sel))
+        for span in hiddenRanges.reversed() {
+            cleaned.deleteCharacters(in: NSRange(location: span.location - sel.location, length: span.length))
+        }
+        pboard.clearContents()
+        var wrote = false
+        if types.contains(.string) {
+            wrote = pboard.setString(cleaned.string, forType: .string) || wrote
+        }
+        if types.contains(.rtf),
+           let rtf = try? cleaned.data(from: NSRange(location: 0, length: cleaned.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
+            wrote = pboard.setData(rtf, forType: .rtf) || wrote
+        }
+        return wrote
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

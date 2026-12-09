@@ -9533,6 +9533,81 @@ import WebKit
         _ = window
     }
 
+    /// Item 6: Copy as Markdown, Copy Section as Markdown, plain Copy, and Export as Markdown Without Comments…
+    /// never carry comment markers or the comments block.
+    static func checkCommentsStripped() {
+        let source = """
+        # Build Notes
+
+        Keep _underscore_ untouched.
+
+        The build takes <!--c:7f3a1b-->about **four** minutes<!--/c:7f3a1b--> on a laptop.
+
+        <!-- hashbrown:comments
+        7f3a1b · tester · 2026-12-09 07:31 · Is that with a cold cache?
+        -->
+
+        """
+        let clean = """
+        # Build Notes
+
+        Keep _underscore_ untouched.
+
+        The build takes about **four** minutes on a laptop.
+
+        """
+        let page = Page(source)
+        page.controller.setEditing(false)
+        let ns = page.view.string as NSString
+
+        // Copy as Markdown inside a paragraph strips comment markers while keeping Markdown formatting.
+        let innerStart = ns.range(of: "takes ").location
+        let innerEnd = NSMaxRange(ns.range(of: " on"))
+        let inner = NSRange(location: innerStart, length: innerEnd - innerStart)
+        page.view.setSelectedRange(inner)
+        let copiedInline = page.controller.selectionMarkdown()
+        expect(copiedInline == "takes about **four** minutes on",
+               "Copy as Markdown inside a commented paragraph strips comment markers and keeps **bold**",
+               copiedInline ?? "nil")
+
+        // Copy as Markdown across multiple blocks strips markers and never includes the comments block.
+        page.view.setSelectedRange(NSRange(location: 0, length: ns.length))
+        let copiedAll = page.controller.selectionMarkdown()
+        expect(copiedAll == clean.trimmingCharacters(in: .newlines),
+               "Copy as Markdown across blocks strips markers and omits the comments block",
+               copiedAll ?? "nil")
+
+        // Copy Section as Markdown strips markers and omits the trailing comments block.
+        let board = NSPasteboard.withUniqueName()
+        if let headingID = page.controller.headings.first?.id {
+            let copiedSection = page.controller.copyMarkdown(block: headingID, section: true, to: board)
+            expect(copiedSection == clean && board.string(forType: .string) == clean,
+                   "Copy Section as Markdown strips markers and omits the comments block",
+                   copiedSection ?? "nil")
+        } else {
+            expect(false, "heading found for Copy Section as Markdown")
+        }
+
+        // Plain Copy (⌘C) strips hidden comment markers from the pasteboard.
+        let plainBoard = NSPasteboard.withUniqueName()
+        page.view.setSelectedRange(inner)
+        _ = page.view.writeSelection(to: plainBoard, types: [.string])
+        expect(plainBoard.string(forType: .string) == "takes about four minutes on",
+               "plain Copy omits hidden comment markers",
+               plainBoard.string(forType: .string) ?? "nil")
+
+        // File → Export as Markdown Without Comments… writes exact clean bytes and preserves untouched blocks.
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("hb-export-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let outURL = tmpDir.appendingPathComponent("clean.md")
+        let exported = page.controller.exportMarkdownWithoutComments(to: outURL)
+        let written = try? String(contentsOf: outURL, encoding: .utf8)
+        expect(exported && written == clean,
+               "Export as Markdown Without Comments… saves exact clean Markdown",
+               "exported=\(exported) written=\(written ?? "nil")")
+    }
+
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
     /// its settings, `Application Support/Hashbrown/ql.json` and the sidebar's record in Caches, and a check
     /// run wrote all three into the home of whoever ran it: Quick Look then read the checks' settings, not
@@ -9623,6 +9698,7 @@ import WebKit
             checkCommentMarks()
             checkCommentAdd()
             checkCommentReplyAndResolve()
+            checkCommentsStripped()
             exit(failures == 0 ? 0 : 1)
         }
         // `--random-edits 200`: the random edits that many times over, stopping at the first disagreement
@@ -9981,6 +10057,7 @@ import WebKit
         checkCommentMarks()
         checkCommentAdd()
         checkCommentReplyAndResolve()
+        checkCommentsStripped()
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser

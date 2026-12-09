@@ -3104,4 +3104,49 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(nestedComments.map(\.id), ["outer1", "inner2"])
         XCTAssertEqual(nestedComments.map(\.words), ["takes about four", "four"])
     }
+
+    func testCommentsStrippedInPDFAndQuickLook() {
+        #if canImport(AppKit)
+        let withComments = """
+        # Build Notes
+
+        The build takes <!--c:7f3a1b-->about four minutes<!--/c:7f3a1b--> on a laptop.
+
+        ![<!--c:aa1122-->Build chart<!--/c:aa1122-->](missing.png)
+
+        <!-- hashbrown:comments
+        7f3a1b · tester · 2026-12-09 07:31 · Is that with a cold cache?
+        aa1122 · tester · 2026-12-09 07:32 · Update chart
+        -->
+
+        """
+        let clean = MarkdownComments.strippingComments(from: withComments)
+
+        // PDF export path
+        let pdf = PDFExporter.document(text: withComments, filename: "notes.md")
+        let pdfText = pdf.string ?? ""
+        XCTAssertTrue(pdfText.contains("about four minutes"), "PDF keeps visible commented words: \(pdfText)")
+        XCTAssertFalse(pdfText.contains("<!--"), "PDF must not carry comment markers: \(pdfText)")
+        XCTAssertFalse(pdfText.contains("7f3a1b"), "PDF must not carry comment IDs: \(pdfText)")
+        XCTAssertFalse(pdfText.contains("aa1122"), "PDF must not carry comment IDs inside alt text: \(pdfText)")
+        XCTAssertFalse(pdfText.contains("cold cache"), "PDF must not carry comment entries: \(pdfText)")
+        XCTAssertFalse(pdfText.contains("hashbrown:comments"), "PDF must not carry comments block: \(pdfText)")
+
+        // Quick Look path
+        let prepared = FilePrep.prepare(data: Data(withComments.utf8), filename: "notes.md")
+        let qlPDF = PDFExporter.document(prepared: prepared, baseURL: nil, theme: .paper, quickLook: true)
+        let qlText = qlPDF.string ?? ""
+        XCTAssertTrue(qlText.contains("about four minutes"), "Quick Look keeps visible commented words: \(qlText)")
+        XCTAssertFalse(qlText.contains("<!--"), "Quick Look must not carry comment markers: \(qlText)")
+        XCTAssertFalse(qlText.contains("aa1122"), "Quick Look must not carry comment IDs: \(qlText)")
+        XCTAssertFalse(qlText.contains("cold cache"), "Quick Look must not carry comment entries: \(qlText)")
+
+        // Direct renderMarkdown on parsed document must also match clean output (no trailing block).
+        let directPDF = PDFExporter.renderMarkdown(MDDocument.parse(withComments), theme: .paper, baseURL: nil)
+        let cleanPDF = PDFExporter.document(text: clean, filename: "notes.md")
+        XCTAssertEqual(directPDF.pageCount, cleanPDF.pageCount)
+        XCTAssertFalse((directPDF.string ?? "").contains("cold cache"))
+        XCTAssertFalse((directPDF.string ?? "").contains("<!--"))
+        #endif
+    }
 }
