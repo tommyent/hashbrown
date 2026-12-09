@@ -46,7 +46,7 @@ VoiceOver reads task boxes as checkboxes and table and callout links as links, a
 
 Select words inside a paragraph, heading, or list item and choose **Format → Comment…** (`⇧⌘M`), **Comment…** from the context menu, or **Comment…** in the command palette (`⇧⌘P`). This works in both reading mode and Edit. Type your note in the popover and press Return to post (`⇧↩` adds a line break; Escape cancels). Commenting is disabled inside tables, callouts, code blocks, raw HTML blocks, and selections that cross blocks or list items.
 
-Commented words get a soft wash of the theme's colour and a small comment icon in the margin beside their first line. Pointing at the icon strengthens the wash on its words. Click the icon or the washed words to open the thread popover, read entries, post a reply, or click **Resolve** to remove the comment. Adding, replying, and resolving are each one undo step and mark the window edited.
+Commented words get a soft wash of the theme's colour and a small comment icon in the margin beside their first line. Pointing at the icon strengthens the wash on its words. Click the icon (or, while reading, the washed words) to open the thread popover, read entries, post a reply, or click **Resolve** to remove the comment. Adding, replying, and resolving are each one undo step and mark the window edited.
 
 Hashbrown stores comments inside the Markdown file itself as hidden HTML comments—`<!--c:ID-->…<!--/c:ID-->` around the words and a trailing `<!-- hashbrown:comments … -->` block at the end of the file—so other Markdown viewers and GitHub draw the bare sentence. Hashbrown hides the markers and block on the page, in word counts, in Find, in spelling, and in heading anchors, and leaves untouched blocks byte-for-byte intact.
 

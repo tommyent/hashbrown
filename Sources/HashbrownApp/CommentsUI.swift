@@ -288,7 +288,8 @@ extension HBTextView {
     func commentIconAccessibilityElements() -> [CommentIconElement] {
         guard let page, !commentSpans.isEmpty else { return [] }
         return commentSpans.map { span in
-            let words = page.comment(id: span.id)?.words ?? readText(in: span.textRange).text
+            let live = readText(in: span.textRange).text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let words = live.isEmpty ? (page.comment(id: span.id)?.words ?? "") : live
             return CommentIconElement(textView: self, commentID: span.id, words: words)
         }
     }
@@ -296,7 +297,9 @@ extension HBTextView {
     /// Opens the comment thread popover for `id`, anchored beside its margin icon (or washed words).
     @discardableResult
     func openComment(id: String) -> Bool {
-        guard let page, let comment = page.comment(id: id), comment.hasEntries else { return false }
+        guard let page else { return false }
+        page.refreshComments()
+        guard let comment = page.comment(id: id), comment.hasEntries else { return false }
         page.closeCommentPopover()
         page.activeCommentID = id
 
@@ -650,21 +653,185 @@ extension PageController {
             shown: shown.runs[blockEntry.id]
         ) else { return nil }
 
-        var blocks = document.blocks
-        blocks[blockIndex] = rebuilt
-        let updatedDoc = MDDocument(blocks: blocks, sources: document.sources, layout: document.layout)
-        let withMarkers = MarkdownSerializer.serializeDocument(updatedDoc)
-        let updated = MarkdownComments.appendEntry(
-            to: withMarkers,
-            id: commentID,
-            text: body,
-            author: author,
-            date: date,
-            timeZone: timeZone
-        )
+        // Prefer byte-exact insertion into the original block source so untouched Markdown syntax inside the
+        // same block (_em_, __strong__, * lists, setext headings, hard wraps) stays byte-for-byte unchanged.
+        let updated: String
+        if let rawRange = Self.rawCommentRange(
+            for: rebuilt,
+            commentID: commentID,
+            blockID: blockUUID,
+            in: document,
+            rawText: rawText
+        ) {
+            updated = MarkdownComments.add(
+                in: rawText,
+                range: rawRange,
+                text: body,
+                author: author,
+                date: date,
+                timeZone: timeZone,
+                id: commentID
+            ).text
+        } else {
+            var blocks = document.blocks
+            blocks[blockIndex] = rebuilt
+            let updatedDoc = MDDocument(blocks: blocks, sources: document.sources, layout: document.layout)
+            let withMarkers = MarkdownSerializer.serializeDocument(updatedDoc)
+            updated = MarkdownComments.appendEntry(
+                to: withMarkers,
+                id: commentID,
+                text: body,
+                author: author,
+                date: date,
+                timeZone: timeZone
+            )
+        }
 
         applyCommentEdit(updated, name: "Add Comment")
         return commentID
+    }
+
+    /// Aligns the marker positions from `rebuilt` onto `blockID`'s untouched original source in `rawText`,
+    /// preserving `_em_`, `__strong__`, `* ` list bullets, setext underlines, escapes, and hard wraps byte-for-byte.
+    private static func rawCommentRange(for rebuilt: MDBlock, commentID: String, blockID: UUID,
+                                        in document: MDDocument, rawText: String) -> Range<String.Index>? {
+        let openTag = "<!--c:\(commentID)-->"
+        let closeTag = "<!--/c:\(commentID)-->"
+        let freshWithMarkers = MarkdownSerializer.serialize([rebuilt])
+        guard let openPos = freshWithMarkers.range(of: openTag),
+              let closePos = freshWithMarkers.range(of: closeTag, range: openPos.upperBound..<freshWithMarkers.endIndex) else {
+            return nil
+        }
+        let freshPrefix = String(freshWithMarkers[..<openPos.lowerBound])
+        let freshSelected = String(freshWithMarkers[openPos.upperBound..<closePos.lowerBound])
+        let freshSuffix = String(freshWithMarkers[closePos.upperBound...])
+        guard !freshSelected.isEmpty else { return nil }
+
+        let ranges = MarkdownSerializer.sourceRanges(document)
+        guard let blockNSRange = ranges[blockID],
+              let blockRange = Range(blockNSRange, in: rawText) else { return nil }
+
+        // Map LF-normalized characters of the block's raw source back to exact `String.Index` positions in `rawText`.
+        var rawChars: [Character] = []
+        var rawStarts: [String.Index] = []
+        var rawEnds: [String.Index] = []
+        var idx = blockRange.lowerBound
+        while idx < blockRange.upperBound {
+            let next = rawText.index(after: idx)
+            let ch = rawText[idx]
+            if ch == "\r\n" {
+                rawChars.append("\n")
+                rawStarts.append(idx)
+                rawEnds.append(next)
+            } else {
+                rawChars.append(ch)
+                rawStarts.append(idx)
+                rawEnds.append(next)
+            }
+            idx = next
+        }
+
+        var freshPlain = freshPrefix + freshSelected + freshSuffix
+        var openOffset = freshPrefix.count
+        var closeOffset = openOffset + freshSelected.count
+
+        // Handle setext headings (`Title\n===` or `Title\n---`): strip the underline from the alignment slice
+        // and strip `# ` from `freshPlain` so the heading's own words align 1-to-1.
+        var rawLimit = rawChars.count
+        if case .heading(_, let level, _) = rebuilt, level <= 2,
+           let lastNL = rawChars.lastIndex(of: "\n") {
+            let tail = String(rawChars[(lastNL + 1)...]).trimmingCharacters(in: .whitespaces)
+            let isSetext = !tail.isEmpty && (tail.allSatisfy { $0 == "=" } || tail.allSatisfy { $0 == "-" })
+            let hashes = String(repeating: "#", count: level) + " "
+            if isSetext, freshPlain.hasPrefix(hashes), openOffset >= hashes.count {
+                freshPlain.removeFirst(hashes.count)
+                openOffset -= hashes.count
+                closeOffset -= hashes.count
+                rawLimit = lastNL
+            }
+        }
+
+        let freshChars = Array(freshPlain)
+        let m = freshChars.count
+        let n = rawLimit
+        guard m > 0, n > 0, openOffset < closeOffset, closeOffset <= m else { return nil }
+        // Bound DP memory/time for huge blocks.
+        guard m * n <= 4_000_000 else { return nil }
+
+        func score(_ a: Character, _ b: Character) -> Int {
+            if a == b { return 4 }
+            if (a == "*" && b == "_") || (a == "_" && b == "*") { return 3 }
+            if (a == "-" && (b == "*" || b == "+")) || ((a == "*" || a == "+") && b == "-") { return 3 }
+            if (a == "." && b == ")") || (a == ")" && b == ".") { return 3 }
+            return -2
+        }
+
+        let strideLen = n + 1
+        var dp = [Int](repeating: 0, count: (m + 1) * strideLen)
+        var trace = [UInt8](repeating: 0, count: (m + 1) * strideLen) // 1=diag, 2=up(skip fresh), 3=left(skip raw)
+        for i in 1...m {
+            dp[i * strideLen] = -i
+            trace[i * strideLen] = 2
+        }
+        for j in 1...n {
+            dp[j] = -j
+            trace[j] = 3
+        }
+        for i in 1...m {
+            let fc = freshChars[i - 1]
+            let row = i * strideLen
+            let prevRow = (i - 1) * strideLen
+            for j in 1...n {
+                let diag = dp[prevRow + j - 1] + score(fc, rawChars[j - 1])
+                let up = dp[prevRow + j] - 1
+                let left = dp[row + j - 1] - 1
+                if diag >= up && diag >= left {
+                    dp[row + j] = diag
+                    trace[row + j] = 1
+                } else if up >= left {
+                    dp[row + j] = up
+                    trace[row + j] = 2
+                } else {
+                    dp[row + j] = left
+                    trace[row + j] = 3
+                }
+            }
+        }
+
+        // Backtrack to map each fresh character index to its aligned raw character index (if matched).
+        var freshToRaw = [Int?](repeating: nil, count: m)
+        var i = m, j = n
+        while i > 0 || j > 0 {
+            let dir = trace[i * strideLen + j]
+            if dir == 1 {
+                freshToRaw[i - 1] = j - 1
+                i -= 1
+                j -= 1
+            } else if dir == 2 {
+                i -= 1
+            } else {
+                j -= 1
+            }
+        }
+
+        guard let firstRawIdx = (openOffset..<closeOffset).compactMap({ freshToRaw[$0] }).first,
+              let lastRawIdx = (openOffset..<closeOffset).compactMap({ freshToRaw[$0] }).last,
+              firstRawIdx <= lastRawIdx else {
+            return nil
+        }
+
+        let startIndex = rawStarts[firstRawIdx]
+        let endIndex = rawEnds[lastRawIdx]
+        guard startIndex < endIndex else { return nil }
+
+        // Sanity check: rendered plain words of the mapped raw slice must match the selected plain words.
+        func norm(_ s: String) -> String {
+            s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        }
+        let expectedPlain = norm(InlineParser.parse(freshSelected).plain)
+        let mappedPlain = norm(InlineParser.parse(String(rawText[startIndex..<endIndex])).plain)
+        guard expectedPlain == mappedPlain else { return nil }
+        return startIndex..<endIndex
     }
 
     /// Opens the comment composer popover anchored at the current selection.
@@ -772,6 +939,10 @@ final class CommentInputTextView: NSTextView {
     var placeholderColor: NSColor = .secondaryLabelColor
 
     override func keyDown(with event: NSEvent) {
+        if hasMarkedText() {
+            super.keyDown(with: event)
+            return
+        }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if event.keyCode == 53 { // Escape
             onCancel?()
@@ -791,7 +962,7 @@ final class CommentInputTextView: NSTextView {
     }
 
     override func doCommand(by commandSelector: Selector) {
-        if commandSelector == #selector(cancelOperation(_:)) {
+        if !hasMarkedText(), commandSelector == #selector(cancelOperation(_:)) {
             onCancel?()
             return
         }

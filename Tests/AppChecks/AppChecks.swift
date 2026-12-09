@@ -9623,6 +9623,128 @@ import WebKit
                "exported=\(exported) written=\(written ?? "nil")")
     }
 
+    /// Review findings 1, 2, 5, 8, 9: arrow keys at hidden markers, byte-exact addComment inside
+    /// styled/setext/*-list/hard-wrapped blocks, fast typing in a 1,500-paragraph file with comments,
+    /// Edit-mode click on washed words not hijacking caret placement, and IME marked text in composer.
+    static func checkCommentReviewFixes() {
+        // Finding 1: arrow keys at hidden marker edges advance one visible character, never jumping to 0 or paragraph end.
+        let arrowSource = "The build takes <!--c:7f3a-->about four minutes<!--/c:7f3a--> on a laptop.\n\n<!-- hashbrown:comments\n7f3a · tester · 2026-12-09 07:31 · Cold?\n-->\n"
+        let arrowPage = Page(arrowSource)
+        let arrowWin = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 800, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        arrowWin.isReleasedWhenClosed = false
+        arrowWin.contentView = arrowPage.view
+        arrowWin.makeFirstResponder(arrowPage.view)
+        defer { arrowWin.contentView = nil; arrowWin.close() }
+        arrowPage.view.layoutManager?.ensureLayout(for: arrowPage.view.textContainer!)
+        let arrowNS = arrowPage.view.string as NSString
+        let open = arrowNS.range(of: "<!--c:7f3a-->")
+        let close = arrowNS.range(of: "<!--/c:7f3a-->")
+        arrowPage.view.setSelectedRange(NSRange(location: open.location, length: 0))
+        arrowPage.view.moveRight(nil)
+        let rightFromOpen = arrowPage.view.selectedRange().location
+        expect(rightFromOpen == NSMaxRange(open) + 1,
+               "→ from before an opening comment marker moves one visible character forward (never to 0)",
+               "got \(rightFromOpen), expected \(NSMaxRange(open) + 1)")
+        arrowPage.view.setSelectedRange(NSRange(location: close.location, length: 0))
+        arrowPage.view.moveRight(nil)
+        let rightFromClose = arrowPage.view.selectedRange().location
+        expect(rightFromClose == NSMaxRange(close) + 1,
+               "→ from before a closing comment marker moves one visible character forward (never to 0)",
+               "got \(rightFromClose), expected \(NSMaxRange(close) + 1)")
+        arrowPage.view.setSelectedRange(NSRange(location: close.location, length: 0))
+        arrowPage.view.moveLeft(nil)
+        let leftFromClose = arrowPage.view.selectedRange().location
+        expect(leftFromClose == close.location - 1,
+               "← from before a closing comment marker moves one visible character back (never to paragraph end)",
+               "got \(leftFromClose), expected \(close.location - 1)")
+        // After addComment in Edit, pressing → and typing puts the letter right after the first commented letter, not at index 0.
+        let addArrowPage = Page("The build takes about four minutes on a laptop.\n")
+        let addArrowWin = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 800, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        addArrowWin.isReleasedWhenClosed = false
+        addArrowWin.contentView = addArrowPage.view
+        addArrowWin.makeFirstResponder(addArrowPage.view)
+        defer { addArrowWin.contentView = nil; addArrowWin.close() }
+        addArrowPage.view.setSelectedRange((addArrowPage.view.string as NSString).range(of: "about four minutes"))
+        _ = addArrowPage.controller.addComment(text: "Note", author: "tester", id: "112233")
+        addArrowPage.view.layoutManager?.ensureLayout(for: addArrowPage.view.textContainer!)
+        addArrowPage.view.moveRight(nil)
+        addArrowPage.type("Z")
+        expect(!addArrowPage.saved.hasPrefix("Z") && addArrowPage.saved.contains("<!--c:112233-->aZbout four minutes<!--/c:112233-->"),
+               "after Add Comment in Edit, → then typing inserts after the first commented letter, never at start of file",
+               addArrowPage.saved)
+
+        // Finding 2: addComment preserves untouched Markdown syntax inside the same block byte-for-byte.
+        var cal = Calendar(identifier: .gregorian)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = utc
+        let stamp = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 7, minute: 31))!
+        let byteCases: [(name: String, md: String, needle: String)] = [
+            ("hard-wrapped paragraph with _em_ and \\$5",
+             "This paragraph is hard\nwrapped at _odd_ places and costs \\$5\nand ends with [a link](x.md).\n",
+             "places and costs"),
+            ("* list with __strong__ and continued line",
+             "* Item with __strong__ words  \n  continued line\n* Second item\n",
+             "Second"),
+            ("setext heading",
+             "Build Notes\n===========\n\nBody.\n",
+             "Notes"),
+        ]
+        for tc in byteCases {
+            let p = Page(tc.md)
+            p.controller.setEditing(false)
+            let range = (p.view.string as NSString).range(of: tc.needle)
+            p.view.setSelectedRange(range)
+            _ = p.controller.addComment(text: "Check", author: "tester", date: stamp, timeZone: utc, id: "abc123")
+            let expected = MarkdownComments.add(in: tc.md, range: tc.md.range(of: tc.needle)!, text: "Check", author: "tester", date: stamp, timeZone: utc, id: "abc123").text
+            expectSaved(p, expected, "addComment preserves byte-exact source in \(tc.name)")
+        }
+
+        // Finding 5: typing in a 1,500-paragraph file that has a comment stays fast (< 80 ms/keystroke).
+        var longParts: [String] = ["The build takes <!--c:7f3a1b-->about four minutes<!--/c:7f3a1b--> on a laptop."]
+        for i in 1..<1500 {
+            longParts.append("Paragraph \(i) with ordinary words to measure typing speed in a long file.")
+        }
+        longParts.append("<!-- hashbrown:comments\n7f3a1b · tester · 2026-12-09 07:31 · Cold cache?\n-->")
+        let longPage = Page(longParts.joined(separator: "\n\n") + "\n")
+        longPage.view.setFrameSize(NSSize(width: 800, height: 600))
+        longPage.view.layoutManager?.ensureLayout(for: longPage.view.textContainer!)
+        var times: [Double] = []
+        for round in 0..<3 {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            longPage.type("X", after: "Paragraph \(700 + round) with")
+            longPage.view.layoutManager?.ensureLayout(for: longPage.view.textContainer!)
+            times.append((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+        }
+        let quickest = times.min() ?? 999
+        expect(quickest < 80, "typing in a 1,500-paragraph file with a comment stays fast",
+               "keystrokes \(times.map { Int($0) }) ms")
+
+        // Finding 8: clicking washed words opens the thread in reading mode, not in Edit (where clicks place the caret).
+        arrowPage.controller.setEditing(false)
+        let readingOpens = arrowPage.view.shouldOpenCommentOnWashClick
+        arrowPage.controller.setEditing(true)
+        let editingOpens = arrowPage.view.shouldOpenCommentOnWashClick
+        expect(readingOpens && !editingOpens,
+               "clicking washed words opens the popover in reading mode only, not in Edit",
+               "reading=\(readingOpens) edit=\(editingOpens)")
+
+        // Finding 9: Return and Escape do not submit/cancel while IME marked text is active.
+        var submitted = 0, cancelled = 0
+        let input = CommentInputTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
+        input.onSubmit = { submitted += 1 }
+        input.onCancel = { cancelled += 1 }
+        input.setMarkedText("nihon", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        if let ret = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+            input.keyDown(with: ret)
+        }
+        if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53) {
+            input.keyDown(with: esc)
+        }
+        expect(submitted == 0 && cancelled == 0,
+               "Return and Escape defer to IME while marked text is active",
+               "submitted=\(submitted) cancelled=\(cancelled)")
+    }
+
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
     /// its settings, `Application Support/Hashbrown/ql.json` and the sidebar's record in Caches, and a check
     /// run wrote all three into the home of whoever ran it: Quick Look then read the checks' settings, not
@@ -9714,6 +9836,7 @@ import WebKit
             checkCommentAdd()
             checkCommentReplyAndResolve()
             checkCommentsStripped()
+            checkCommentReviewFixes()
             exit(failures == 0 ? 0 : 1)
         }
         // `--random-edits 200`: the random edits that many times over, stopping at the first disagreement
@@ -10073,6 +10196,7 @@ import WebKit
         checkCommentAdd()
         checkCommentReplyAndResolve()
         checkCommentsStripped()
+        checkCommentReviewFixes()
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser

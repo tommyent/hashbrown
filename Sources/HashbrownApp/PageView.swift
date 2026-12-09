@@ -486,7 +486,8 @@ final class PageController: ObservableObject {
         textView.typingAttributes = readableTypingAttributes()
         textView.measure = kind == .markdown || kind == .plain ? HBMetrics.measure(zoom) : nil
         let maxLoc = (textView.string as NSString).length
-        textView.setSelectedRange(NSRange(location: min(selected.location, maxLoc), length: 0))
+        let safeLoc = textView.skipHiddenCommentMarkersForward(from: min(selected.location, maxLoc))
+        textView.setSelectedRange(NSRange(location: safeLoc, length: 0))
         clearSelectionStats()
         let extra: CGFloat = AppState.shared.spaceBelow ? 360 : 48
         textView.enclosingScrollView?.contentInsets.bottom = extra
@@ -512,8 +513,11 @@ final class PageController: ObservableObject {
             if document.definitions != definitions { follow(document.definitions) }
             rawText = MarkdownSerializer.serializeDocument(document)
             let hadCommentSpans = !textView.commentSpans.isEmpty
-            refreshComments()
-            textView.refreshCommentSpans()
+            if !documentComments.isEmpty {
+                textView.refreshCommentSpans()
+            } else if hadCommentSpans {
+                textView.commentSpans = []
+            }
             if hadCommentSpans || !textView.commentSpans.isEmpty {
                 textView.needsDisplay = true
             }
@@ -2204,6 +2208,10 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         page?.zoom(by: 1 + event.magnification, anchor: anchor)
     }
 
+    var shouldOpenCommentOnWashClick: Bool {
+        page?.editing != true
+    }
+
     override func mouseDown(with event: NSEvent) {
         let clickPoint = convert(event.locationInWindow, from: nil)
         if let page, page.showSource, let id = page.matchingRenderedBlock,
@@ -2226,7 +2234,9 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         }
         if toggleTask(atIndex: characterIndexForInsertion(at: clickPoint)) { return }
         let wasOpenCommentID = page?.activeCommentID
-        let washedID = (event.clickCount == 1 && !commentSpans.isEmpty) ? commentSpanHit(at: clickPoint) : nil
+        let washedID = (shouldOpenCommentOnWashClick && event.clickCount == 1 && !commentSpans.isEmpty)
+            ? commentSpanHit(at: clickPoint)
+            : nil
         let clickedLink = washedID != nil && hasLink(at: clickPoint)
         super.mouseDown(with: event)
         if let washedID, !clickedLink, selectedRange().length == 0 {
@@ -2251,26 +2261,166 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
 
     // MARK: Typing, pasting and dropping
 
-    /// Full range of a hidden comment marker (`neverShow`) if `index` falls strictly inside it.
-    private func hiddenCommentMarkerRange(containing index: Int) -> NSRange? {
-        guard hasTags, let storage = textStorage, index > 0, index < storage.length else { return nil }
+    /// Full range of a hidden comment marker (`neverShow`) starting at or containing `index`.
+    private func hiddenCommentMarkerStarting(at index: Int) -> NSRange? {
+        guard hasTags, let storage = textStorage, index >= 0, index < storage.length else { return nil }
         guard let mark = storage.attribute(HBKey.tag, at: index, effectiveRange: nil) as? InlineTagMark,
-              mark.neverShow,
-              (storage.attribute(HBKey.tag, at: index - 1, effectiveRange: nil) as? InlineTagMark) === mark else { return nil }
+              mark.neverShow else { return nil }
         var start = index
+        while start > 0, (storage.attribute(HBKey.tag, at: start - 1, effectiveRange: nil) as? InlineTagMark) === mark { start -= 1 }
+        var end = index + 1
+        while end < storage.length, (storage.attribute(HBKey.tag, at: end, effectiveRange: nil) as? InlineTagMark) === mark { end += 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// Full range of a hidden comment marker (`neverShow`) ending immediately before `index`.
+    private func hiddenCommentMarkerEnding(at index: Int) -> NSRange? {
+        guard hasTags, let storage = textStorage, index > 0, index <= storage.length else { return nil }
+        guard let mark = storage.attribute(HBKey.tag, at: index - 1, effectiveRange: nil) as? InlineTagMark,
+              mark.neverShow else { return nil }
+        var start = index - 1
         while start > 0, (storage.attribute(HBKey.tag, at: start - 1, effectiveRange: nil) as? InlineTagMark) === mark { start -= 1 }
         var end = index
         while end < storage.length, (storage.attribute(HBKey.tag, at: end, effectiveRange: nil) as? InlineTagMark) === mark { end += 1 }
         return NSRange(location: start, length: end - start)
     }
 
+    /// Full range of a hidden comment marker (`neverShow`) if `index` falls strictly inside it.
+    private func hiddenCommentMarkerRange(containing index: Int) -> NSRange? {
+        guard let marker = hiddenCommentMarkerStarting(at: index), index > marker.location else { return nil }
+        return marker
+    }
+
+    /// Skips forward past any hidden comment markers so a collapsed caret never sits on a `.null` glyph.
+    func skipHiddenCommentMarkersForward(from index: Int) -> Int {
+        guard hasTags, let storage = textStorage else { return index }
+        var pos = min(max(index, 0), storage.length)
+        while pos < storage.length, let marker = hiddenCommentMarkerStarting(at: pos) {
+            pos = NSMaxRange(marker)
+        }
+        return pos
+    }
+
+    /// Skips backward past any contiguous hidden comment markers immediately preceding `index`.
+    private func skipHiddenCommentMarkersBackward(from index: Int) -> Int {
+        guard hasTags, let storage = textStorage else { return index }
+        var pos = min(max(index, 0), storage.length)
+        while pos > 0, let marker = hiddenCommentMarkerEnding(at: pos) {
+            pos = marker.location
+        }
+        return pos
+    }
+
+    private func stepVisibleRight(from index: Int) -> Int {
+        guard let storage = textStorage else { return index }
+        let ns = storage.string as NSString
+        var pos = skipHiddenCommentMarkersForward(from: index)
+        if pos < storage.length {
+            pos = NSMaxRange(ns.rangeOfComposedCharacterSequence(at: pos))
+        }
+        return skipHiddenCommentMarkersForward(from: pos)
+    }
+
+    private func stepVisibleLeft(from index: Int) -> Int {
+        guard let storage = textStorage else { return index }
+        let ns = storage.string as NSString
+        var pos = skipHiddenCommentMarkersBackward(from: index)
+        if pos > 0 {
+            pos = ns.rangeOfComposedCharacterSequence(at: pos - 1).location
+        }
+        return pos
+    }
+
+    override func moveRight(_ sender: Any?) {
+        guard hasTags, let storage = textStorage, storage.length > 0 else { return super.moveRight(sender) }
+        let sel = selectedRange()
+        if sel.length > 0 {
+            let end = NSMaxRange(sel)
+            if hiddenCommentMarkerStarting(at: end) != nil {
+                let target = NSRange(location: skipHiddenCommentMarkersForward(from: end), length: 0)
+                setSelectedRange(target)
+                scrollRangeToVisible(target)
+                return
+            }
+            return super.moveRight(sender)
+        }
+        let pos = sel.location
+        let ns = storage.string as NSString
+        let next = pos < storage.length ? NSMaxRange(ns.rangeOfComposedCharacterSequence(at: pos)) : pos
+        if hiddenCommentMarkerStarting(at: pos) != nil || hiddenCommentMarkerStarting(at: next) != nil {
+            let target = NSRange(location: stepVisibleRight(from: pos), length: 0)
+            setSelectedRange(target)
+            scrollRangeToVisible(target)
+            return
+        }
+        super.moveRight(sender)
+    }
+
+    override func moveForward(_ sender: Any?) {
+        moveRight(sender)
+    }
+
+    override func moveLeft(_ sender: Any?) {
+        guard hasTags, let storage = textStorage, storage.length > 0 else { return super.moveLeft(sender) }
+        let sel = selectedRange()
+        if sel.length > 0 {
+            if hiddenCommentMarkerStarting(at: sel.location) != nil {
+                let target = NSRange(location: skipHiddenCommentMarkersForward(from: sel.location), length: 0)
+                setSelectedRange(target)
+                scrollRangeToVisible(target)
+                return
+            }
+            return super.moveLeft(sender)
+        }
+        let pos = sel.location
+        if hiddenCommentMarkerStarting(at: pos) != nil || hiddenCommentMarkerEnding(at: pos) != nil {
+            let target = NSRange(location: stepVisibleLeft(from: pos), length: 0)
+            setSelectedRange(target)
+            scrollRangeToVisible(target)
+            return
+        }
+        super.moveLeft(sender)
+    }
+
+    override func moveBackward(_ sender: Any?) {
+        moveLeft(sender)
+    }
+
+    override func moveRightAndModifySelection(_ sender: Any?) {
+        guard hasTags, let storage = textStorage, storage.length > 0 else { return super.moveRightAndModifySelection(sender) }
+        let sel = selectedRange()
+        let end = NSMaxRange(sel)
+        let ns = storage.string as NSString
+        let next = end < storage.length ? NSMaxRange(ns.rangeOfComposedCharacterSequence(at: end)) : end
+        if hiddenCommentMarkerStarting(at: end) != nil || hiddenCommentMarkerStarting(at: next) != nil {
+            let newEnd = stepVisibleRight(from: end)
+            let target = NSRange(location: sel.location, length: max(0, newEnd - sel.location))
+            setSelectedRange(target)
+            scrollRangeToVisible(NSRange(location: newEnd, length: 0))
+            return
+        }
+        super.moveRightAndModifySelection(sender)
+    }
+
+    override func moveLeftAndModifySelection(_ sender: Any?) {
+        guard hasTags, let storage = textStorage, storage.length > 0 else { return super.moveLeftAndModifySelection(sender) }
+        let sel = selectedRange()
+        if hiddenCommentMarkerStarting(at: sel.location) != nil || hiddenCommentMarkerEnding(at: sel.location) != nil {
+            let newStart = stepVisibleLeft(from: sel.location)
+            let target = NSRange(location: newStart, length: max(0, NSMaxRange(sel) - newStart))
+            setSelectedRange(target)
+            scrollRangeToVisible(NSRange(location: newStart, length: 0))
+            return
+        }
+        super.moveLeftAndModifySelection(sender)
+    }
+
     override func selectionRange(forProposedRange proposedCharRange: NSRange, granularity: NSSelectionGranularity) -> NSRange {
         var range = super.selectionRange(forProposedRange: proposedCharRange, granularity: granularity)
         guard hasTags, let storage = textStorage, storage.length > 0 else { return range }
         if range.length == 0 {
-            if let marker = hiddenCommentMarkerRange(containing: range.location) {
-                let movingRight = range.location >= selectedRange().location
-                range.location = movingRight ? NSMaxRange(marker) : marker.location
+            if let marker = hiddenCommentMarkerStarting(at: range.location) {
+                range.location = NSMaxRange(marker)
             }
             return range
         }
