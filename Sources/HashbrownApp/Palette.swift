@@ -214,7 +214,12 @@ final class Palette: ObservableObject {
         // The menus' workspace commands, so "workspace" typed here finds more than Save: each saved one by its name.
         let workspace = workspace
         rows.append(Row(id: "addFolder", symbol: "folder.badge.plus", title: "Add Folder…", run: closing { workspace.wrappedValue.add(Workspace.chooseFolders()) }))
-        rows.append(Row(id: "newWorkspace", symbol: "square.stack.3d.up", title: "New Workspace…", run: closing { AppDelegate.open(Workspace.chooseFolders()) }))
+        rows.append(Row(id: "newWorkspace", symbol: "square.stack.3d.up", title: "New Workspace…", run: closing {
+            if let made = Workspace.createInteractive() {
+                SidebarOpen.openWorkspace(made)
+                StartWindow.close()
+            }
+        }))
         for saved in AppState.shared.workspaces {
             guard let name = saved.name else { continue }
             rows.append(Row(id: "workspace " + name, symbol: "square.stack.3d.up", title: "Open Workspace “\(name)”", run: closing { SidebarOpen.openWorkspace(saved) }))

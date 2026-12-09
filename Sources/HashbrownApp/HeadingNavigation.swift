@@ -51,6 +51,7 @@ struct DocumentSidebar: View {
     @Binding var outlineExpanded: Bool
     /// The window's tabs, when they're listed here and not in the top bar (View → Tabs in Sidebar).
     var tabs: WindowTabs?
+    var onSaveWorkspace: ((Workspace?) -> Void)? = nil
     @State private var listHeight = FileListHeight.defaultValue
 
     var body: some View {
@@ -58,7 +59,8 @@ struct DocumentSidebar: View {
             VStack(spacing: 0) {
                 if let tabs { OpenTabs(tabs: tabs, theme: page.theme) }
                 FolderSidebar(workspace: $workspace, query: $query, current: current, searchRequests: searchRequests,
-                              pageHasText: { !page.rawText.isEmpty || !(page.textView?.string.isEmpty ?? true) })
+                              pageHasText: { !page.rawText.isEmpty || !(page.textView?.string.isEmpty ?? true) },
+                              onSaveWorkspace: onSaveWorkspace)
                     .environment(\.rowTint, Color(nsColor: page.theme.primary))
                     .frame(maxHeight: .infinity)
                     .onPreferenceChange(FileListHeight.self) { listHeight = $0 }

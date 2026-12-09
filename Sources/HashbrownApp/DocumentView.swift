@@ -25,6 +25,8 @@ struct DocumentView: View {
     @State private var outlineExpanded = true
     @State private var searchRequests = 0
     @State private var savingWorkspace = false
+    /// When the user picks "Save…" while switching away from unsaved folders, the workspace to switch to once saved.
+    @State private var switchAfterSave: Workspace?
     /// The share of the row the Markdown or Compare has beside the page.
     @State private var besideShare: CGFloat = 0.5
     /// How wide the version history beside the page is, between 260 and 380 points.
@@ -68,7 +70,8 @@ struct DocumentView: View {
             if showsSidebar {
                 HStack(spacing: 0) {
                     DocumentSidebar(workspace: $workspace, query: $sidebarQuery, current: fileURL, searchRequests: searchRequests,
-                                    page: page, outlineHeight: $outlineHeight, outlineExpanded: $outlineExpanded, tabs: tabsListed ? tabs : nil)
+                                    page: page, outlineHeight: $outlineHeight, outlineExpanded: $outlineExpanded, tabs: tabsListed ? tabs : nil,
+                                    onSaveWorkspace: { next in switchAfterSave = next; savingWorkspace = true })
                         .scrollContentBackground(.hidden)
                         .frame(maxWidth: .infinity)
                         // Under the window's buttons and the sidebar's own.
@@ -151,13 +154,19 @@ struct DocumentView: View {
         .focusedSceneValue(\.sidebarShown, $showsSidebar)
         .focusedSceneObject(page)
         .focusedSceneValue(\.workspace, $workspace)
-        .focusedSceneValue(\.saveWorkspace, workspace.folders.isEmpty ? nil : { savingWorkspace = true })
-        .sheet(isPresented: $savingWorkspace) {
+        .focusedSceneValue(\.saveWorkspace, workspace.folders.isEmpty ? nil : { switchAfterSave = nil; savingWorkspace = true })
+        .sheet(isPresented: $savingWorkspace, onDismiss: { switchAfterSave = nil }) {
             SaveWorkspaceSheet(workspace: workspace, theme: page.theme, saved: app.workspaces) { name in
                 var current = workspace
                 current.name = name
                 app.saveWorkspace(current)
-                workspace = current
+                if let next = switchAfterSave {
+                    switchAfterSave = nil
+                    sidebarQuery = ""
+                    workspace = next
+                } else {
+                    workspace = current
+                }
             }
         }
         .focusedSceneValue(\.searchSidebar, {
@@ -173,6 +182,10 @@ struct DocumentView: View {
             tabs.sidebar = (get: { sidebar }, set: take)
             let page = self.page
             tabs.fileURL = { [weak page] in page?.fileURL }
+            tabs.switchWorkspace = { next in
+                sidebarQuery = ""
+                workspace = next
+            }
             workspace = linked(handed?.workspace ?? (try? JSONDecoder().decode(Workspace.self, from: savedWorkspace)) ?? Workspace())
             wire()
             if let fileURL { ReadRecord.mark(fileURL) }
@@ -223,6 +236,8 @@ struct DocumentView: View {
     private func linked(_ workspace: Workspace) -> Workspace {
         guard let name = workspace.name else { return workspace }
         if let saved = app.workspaces.first(where: { $0.name == name }) { return saved }
+        if let rename = app.lastWorkspaceRename, rename.from == name,
+           let saved = app.workspaces.first(where: { $0.name == rename.to }) { return saved }
         var unlinked = workspace
         unlinked.name = nil
         return unlinked

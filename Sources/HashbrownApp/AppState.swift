@@ -146,6 +146,7 @@ final class AppState: ObservableObject {
     /// Saves a named workspace, replacing a saved one of the same name.
     func saveWorkspace(_ workspace: Workspace) {
         guard let name = workspace.name else { return }
+        if lastWorkspaceRename?.from == name || lastWorkspaceRename?.to == name { lastWorkspaceRename = nil }
         workspaces.removeAll { $0.name == name }
         workspaces.append(workspace)
         workspaces.sort { ($0.name ?? "").localizedStandardCompare($1.name ?? "") == .orderedAscending }
@@ -158,7 +159,25 @@ final class AppState: ObservableObject {
         workspaces[index] = workspace
     }
 
+    /// Tracks the latest rename so open windows follow the workspace instead of unlinking it.
+    private(set) var lastWorkspaceRename: (from: String, to: String)?
+
+    /// Renames a saved workspace without replacing another saved one of that name.
+    @discardableResult
+    func renameWorkspace(from old: String, to new: String) -> Bool {
+        guard case .success(let trimmed) = Workspace.validateName(new, existing: workspaces, allowing: old),
+              trimmed != old,
+              let index = workspaces.firstIndex(where: { $0.name == old }) else { return false }
+        var updated = workspaces[index]
+        updated.name = trimmed
+        lastWorkspaceRename = (old, trimmed)
+        workspaces[index] = updated
+        workspaces.sort { ($0.name ?? "").localizedStandardCompare($1.name ?? "") == .orderedAscending }
+        return true
+    }
+
     func deleteWorkspace(named name: String) {
+        if lastWorkspaceRename?.from == name || lastWorkspaceRename?.to == name { lastWorkspaceRename = nil }
         workspaces.removeAll { $0.name == name }
     }
 

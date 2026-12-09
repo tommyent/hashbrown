@@ -243,8 +243,13 @@ struct HashbrownCommands: Commands {
             Button("Reopen Closed Tab") { closedTabs.reopen() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(!Self.canReopenClosedTab(closedTabs))
-            // A window of its own with the folders picked, as a folder dropped on the app opens.
-            Button("New Workspace…") { AppDelegate.open(Workspace.chooseFolders()) }
+            // Asks for a name, then the folders, saves it and opens a window of its own.
+            Button("New Workspace…") {
+                if let made = Workspace.createInteractive() {
+                    SidebarOpen.openWorkspace(made)
+                    StartWindow.close()
+                }
+            }
             Button("Add Folder to Sidebar…") {
                 let urls = Workspace.chooseFolders()
                 workspace?.add(urls)

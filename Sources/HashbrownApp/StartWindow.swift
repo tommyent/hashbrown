@@ -161,6 +161,39 @@ struct StartPane: View {
         counts = Dictionary(uniqueKeysWithValues: listedFolders.compactMap { folder in SidebarRecord.read(folder.url).map { (folder.url, $0.files.count) } })
     }
 
+    enum Action: String, CaseIterable, Identifiable {
+        case newDocument = "New Document"
+        case openFile = "Open File…"
+        case openFolder = "Open Folder…"
+        case newWorkspace = "New Workspace…"
+
+        var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .newDocument: "square.and.pencil"
+            case .openFile: "doc"
+            case .openFolder: "folder.badge.plus"
+            case .newWorkspace: "square.stack.3d.up"
+            }
+        }
+        var shortcut: String {
+            switch self {
+            case .newDocument: "⌘N"
+            case .openFile: "⌘O"
+            case .openFolder, .newWorkspace: ""
+            }
+        }
+    }
+
+    private func run(_ item: Action) {
+        switch item {
+        case .newDocument: NSDocumentController.shared.newDocument(nil)
+        case .openFile: NSDocumentController.shared.openDocument(nil)
+        case .openFolder: openFolders(Workspace.chooseFolders())
+        case .newWorkspace: newWorkspace()
+        }
+    }
+
     private var left: some View {
         VStack(alignment: .leading, spacing: 0) {
             Image(nsImage: NSApp.applicationIconImage ?? NSImage())
@@ -172,9 +205,9 @@ struct StartPane: View {
                 .accessibilityAddTraits(.isHeader)
             Text("Read and edit Markdown").font(.system(size: 13)).foregroundStyle(color(theme.muted))
             VStack(alignment: .leading, spacing: 2) {
-                action("square.and.pencil", "New Document", "⌘N") { NSDocumentController.shared.newDocument(nil) }
-                action("doc", "Open File…", "⌘O") { NSDocumentController.shared.openDocument(nil) }
-                action("folder.badge.plus", "Open Folder…", "") { openFolders(Workspace.chooseFolders()) }
+                ForEach(Action.allCases) { item in
+                    action(item.symbol, item.rawValue, item.shortcut) { run(item) }
+                }
             }
             .padding(.top, 22)
             Spacer(minLength: 12)
@@ -288,6 +321,12 @@ struct StartPane: View {
         guard !urls.isEmpty else { return }
         var workspace = Workspace()
         workspace.add(urls)
+        SidebarOpen.openWorkspace(workspace)
+        StartWindow.close()
+    }
+
+    private func newWorkspace() {
+        guard let workspace = Workspace.createInteractive() else { return }
         SidebarOpen.openWorkspace(workspace)
         StartWindow.close()
     }

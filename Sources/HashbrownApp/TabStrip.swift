@@ -26,6 +26,8 @@ final class WindowTabs: ObservableObject {
     fileprivate private(set) var closed = false
     /// This tab's file URL, for recording it when the tab closes.
     var fileURL: (() -> URL?)?
+    /// Replaces this window's workspace in place (told to the window's other tabs through `sidebar`).
+    var switchWorkspace: ((Workspace) -> Void)?
 
     func attach(_ window: NSWindow?) {
         self.window = window
@@ -71,6 +73,7 @@ final class WindowTabs: ObservableObject {
                     self.lastPeers = []
                     self.sidebar = nil
                     self.fileURL = nil
+                    self.switchWorkspace = nil
                 }
             }
         }

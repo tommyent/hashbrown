@@ -2012,18 +2012,19 @@ import WebKit
             return (rows, shown, clip.bounds.height, outline.contentView.bounds.height, outline.documentView?.bounds.height ?? 0)
         }
 
-        // The audit's report: three files and a long outline. The Outline takes what the list doesn't use.
+        // The audit's report: three files and a long outline. The Outline takes what the list doesn't use
+        // (14 rows below the workspace header, search field and four rows of files).
         let few = layout(files: 3, headings: 35, height: 640)
-        expect(few.rows == 4 && few.shown == 4 && few.outline >= 15 * OutlineSplit.row,
+        expect(few.rows == 4 && few.shown == 4 && few.outline >= 14 * OutlineSplit.row,
                "a short file list keeps every row and the Outline takes the rest of the sidebar",
                "\(few.shown) of \(few.rows) rows on screen, Outline \(few.outline) points of \(few.outlineFull)")
         // A long list and three headings: the Outline is as tall as its rows, and the list has the rest.
         let long = layout(files: 60, headings: 3, height: 640)
-        expect(long.outline >= long.outlineFull - 1 && long.outline < long.outlineFull + OutlineSplit.row && long.list > 640 - 38 - 8 - OutlineSplit.outline(3) - 30,
+        expect(long.outline >= long.outlineFull - 1 && long.outline < long.outlineFull + OutlineSplit.row && long.list > 640 - 28 - 38 - 8 - OutlineSplit.outline(3) - 30,
                "a short Outline is as tall as its headings and gives the file list the rest",
                "Outline \(long.outline) for \(long.outlineFull) of rows, list \(long.list)")
         // The audit's short window: every row of a short list stays on screen; the Outline gives up its room first.
-        let short = layout(files: 3, headings: 35, height: 250)
+        let short = layout(files: 3, headings: 35, height: 280)
         expect(short.rows == 4 && short.shown == 4, "in a short sidebar the file list keeps its rows and the Outline shrinks",
                "\(short.shown) of \(short.rows) rows on screen, list \(short.list), Outline \(short.outline)")
         // Both long: the height it was dragged to (240), in whole rows.
@@ -2251,9 +2252,10 @@ import WebKit
         }
         // Its items are SwiftUI's, filled only as the menu opens on screen: the test Mac picks them.
         let field = textFields(in: hosting).first { $0.placeholderString == "Search folders and files" }
-        let kinds = popups(in: hosting).first
-        expect(field != nil && kinds != nil && abs((kinds?.convert(kinds?.bounds ?? .zero, to: nil).midY ?? 0) - (field?.convert(field?.bounds ?? .zero, to: nil).midY ?? 99)) < 4,
-               "the sidebar has a File Kinds menu beside its search field", "field \(String(describing: field?.frame)), menu \(String(describing: kinds?.frame))")
+        let fieldY = field?.convert(field?.bounds ?? .zero, to: nil).midY ?? 99
+        let kinds = popups(in: hosting).first { abs($0.convert($0.bounds, to: nil).midY - fieldY) < 4 }
+        expect(field != nil && kinds != nil,
+               "the sidebar has a File Kinds menu beside its search field", "field \(String(describing: field?.frame)), popups \(popups(in: hosting).map(\.frame))")
     }
 
     /// B6.3: Search in Files lists the lines that hold the words, under their files, and a line opens the file there.
@@ -5304,6 +5306,155 @@ import WebKit
                "got \(firstBack?.lastPathComponent ?? "nil"), \(secondBack?.lastPathComponent ?? "nil")")
     }
 
+    /// Workspace name on top: title ("Folders" when unsaved, nil when empty, workspace name when saved),
+    /// menu rows (saved list with open ticked, New Workspace…, Save Workspace…, Rename…/Delete… for open),
+    /// name validation (rejects taken name), switch-in-place prompt and live two-tab switch, rename and delete,
+    /// no longer a list section heading, and Start window's New Workspace… button.
+    static func checkWorkspaceSwitcher() {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("hashbrown-ws-switch-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        let folderA = root.appendingPathComponent("alpha", isDirectory: true)
+        let folderB = root.appendingPathComponent("beta", isDirectory: true)
+        try? fm.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: folderB, withIntermediateDirectories: true)
+        let file1 = folderA.appendingPathComponent("one.md")
+        let file2 = folderA.appendingPathComponent("two.md")
+        try? Data("# One\n".utf8).write(to: file1)
+        try? Data("# Two\n".utf8).write(to: file2)
+        try? Data("# Beta\n".utf8).write(to: folderB.appendingPathComponent("beta.md"))
+        let savedBefore = AppState.shared.workspaces
+        defer {
+            for ws in AppState.shared.workspaces where !savedBefore.contains(where: { $0.name == ws.name }) {
+                if let name = ws.name { AppState.shared.deleteWorkspace(named: name) }
+            }
+            for ws in savedBefore { AppState.shared.saveWorkspace(ws) }
+            FolderTrees.shared.forget(folderA)
+            FolderTrees.shared.forget(folderB)
+            try? fm.removeItem(at: SidebarRecord.file(for: folderA))
+            try? fm.removeItem(at: SidebarRecord.file(for: folderB))
+            try? fm.removeItem(at: root)
+        }
+
+        let empty = Workspace()
+        var unsaved = Workspace(); unsaved.folders = [folderA]
+        var alpha = Workspace(); alpha.name = "Alpha"; alpha.folders = [folderA]
+        var beta = Workspace(); beta.name = "Beta"; beta.folders = [folderB]
+
+        expect(WorkspaceMenu.title(for: empty) == nil && WorkspaceMenu.title(for: unsaved) == "Folders" && WorkspaceMenu.title(for: alpha) == "Alpha",
+               "the sidebar workspace header shows the workspace name, Folders when unsaved, and nothing with no folders",
+               "empty=\(String(describing: WorkspaceMenu.title(for: empty))), unsaved=\(String(describing: WorkspaceMenu.title(for: unsaved))), alpha=\(String(describing: WorkspaceMenu.title(for: alpha)))")
+
+        let rowsUnsaved = WorkspaceMenu.rows(for: unsaved, saved: [alpha, beta])
+        expect(rowsUnsaved == [.saved(name: "Alpha", ticked: false), .saved(name: "Beta", ticked: false), .divider, .newWorkspace, .saveWorkspace(enabled: true)],
+               "for unsaved folders, the workspace menu lists saved workspaces unticked, New Workspace…, and Save Workspace… without Rename or Delete",
+               "\(rowsUnsaved)")
+
+        let rowsOpen = WorkspaceMenu.rows(for: alpha, saved: [alpha, beta])
+        expect(rowsOpen == [.saved(name: "Alpha", ticked: true), .saved(name: "Beta", ticked: false), .divider, .newWorkspace, .saveWorkspace(enabled: true), .divider, .rename("Alpha"), .delete("Alpha")],
+               "for an open saved workspace, the menu ticks it and includes Rename… and Delete…",
+               "\(rowsOpen)")
+
+        let rowsNoSaved = WorkspaceMenu.rows(for: unsaved, saved: [])
+        expect(rowsNoSaved == [.newWorkspace, .saveWorkspace(enabled: true)],
+               "with no saved workspaces, the menu has no leading divider", "\(rowsNoSaved)")
+
+        // Name dialog validation: rejects blank and taken names, allows own name on rename.
+        expect(Workspace.validateName("  ", existing: [alpha, beta]) == .failure(.empty)
+               && Workspace.validateName("Alpha", existing: [alpha, beta]) == .failure(.taken("Alpha"))
+               && Workspace.validateName("  Gamma ", existing: [alpha, beta]) == .success("Gamma")
+               && Workspace.validateName("Beta", existing: [alpha, beta], allowing: "Alpha") == .failure(.taken("Beta"))
+               && Workspace.validateName("Alpha", existing: [alpha, beta], allowing: "Alpha") == .success("Alpha"),
+               "the workspace name dialog rejects blank and taken names and never replaces a saved workspace",
+               "Alpha=\(Workspace.validateName("Alpha", existing: [alpha, beta]))")
+
+        // Unsaved-folder prompt on switch in place.
+        expect(WorkspaceSwitch.needsPrompt(from: unsaved, to: alpha)
+               && !WorkspaceSwitch.needsPrompt(from: alpha, to: beta)
+               && !WorkspaceSwitch.needsPrompt(from: empty, to: alpha)
+               && WorkspaceSwitch.buttonTitles == ["Save…", "Don’t Save", "Cancel"],
+               "switching away from unsaved folders asks Save…, Don’t Save, Cancel; switching from a saved or empty workspace does not",
+               "unsaved=\(WorkspaceSwitch.needsPrompt(from: unsaved, to: alpha)), saved=\(WorkspaceSwitch.needsPrompt(from: alpha, to: beta))")
+
+        // Live two-tab window: header above search field (not a list section), switch in place keeps tabs and updates both,
+        // rename keeps linked, delete unlinks to "Folders".
+        AppState.shared.saveWorkspace(alpha)
+        AppState.shared.saveWorkspace(beta)
+        SidebarOpen.handoff[file1] = WindowTabs.Sidebar(shown: true, workspace: alpha)
+        let host1 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# One\n")), fileURL: file1))
+        let win1 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        win1.isReleasedWhenClosed = false
+        win1.contentView = host1
+        let host2 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Two\n")), fileURL: file2))
+        let win2 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        win2.isReleasedWhenClosed = false
+        win2.contentView = host2
+        defer {
+            win2.tabGroup?.removeWindow(win2)
+            win1.contentView = nil; win1.toolbar = nil; win1.close()
+            win2.contentView = nil; win2.toolbar = nil; win2.close()
+        }
+        func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
+            guard let view else { return [] }
+            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        func settle(until done: () -> Bool) {
+            let end = Date().addingTimeInterval(5)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); win1.layoutIfNeeded(); win2.layoutIfNeeded() } while !done() && Date() < end
+            finishQueuedWork()
+        }
+        settle { views(TabsHook.self, in: host1).first?.tabs.sidebar != nil && views(TabsHook.self, in: host2).first?.tabs.sidebar != nil }
+        guard let tabs1 = views(TabsHook.self, in: host1).first?.tabs,
+              let tabs2 = views(TabsHook.self, in: host2).first?.tabs,
+              let page1 = views(HBTextView.self, in: host1).first?.page else {
+            return expect(false, "two-tab workspace window initialized")
+        }
+        win1.addTabbedWindow(win2, ordered: .above)
+        settle { tabs2.read(); return tabs2.sidebar?.get().workspace == alpha }
+
+        // Workspace header popup sits above the search field; workspace name is not a section header row in the outline.
+        let searchField = views(NSTextField.self, in: host1).first { $0.placeholderString == "Search folders and files" }
+        let popups = views(NSPopUpButton.self, in: host1)
+        let wsPopup = searchField.flatMap { search in
+            let top = search.convert(search.bounds, to: nil).maxY
+            return popups.first { $0.convert($0.bounds, to: nil).minY >= top - 2 }
+        }
+        let outline = views(NSOutlineView.self, in: host1).first { $0.window != nil && $0.visibleRect.width > 0 }
+        // `alpha` is collapsed (expanded is empty), so with no workspace section heading there is only its 1 row.
+        let rows = outline?.numberOfRows ?? -1
+        expect(wsPopup != nil && rows == 1,
+               "the workspace menu sits above the search field and the workspace name is no longer a section heading in the list",
+               "wsPopup=\(wsPopup != nil), popups=\(popups.count), outlineRows=\(rows)")
+
+        // Switch in place to Beta: tabs stay, both tabs take Beta, page1.workspaceFolders updates.
+        tabs1.switchWorkspace?(beta)
+        settle { tabs1.sidebar?.get().workspace == beta && tabs2.sidebar?.get().workspace == beta && page1.workspaceFolders == [folderB] }
+        expect(win1.tabGroup?.windows.count == 2 && tabs1.sidebar?.get().workspace == beta && tabs2.sidebar?.get().workspace == beta && page1.workspaceFolders == [folderB],
+               "switching workspace in place updates the sidebar in every tab of the window while keeping the tabs open",
+               "tabs=\(win1.tabGroup?.windows.count ?? 0), t1=\(String(describing: tabs1.sidebar?.get().workspace.name)), t2=\(String(describing: tabs2.sidebar?.get().workspace.name))")
+
+        // Rename Beta -> Beta 2: stays linked (does not become unnamed), and refuses renaming onto Alpha.
+        expect(!AppState.shared.renameWorkspace(from: "Beta", to: "Alpha"), "renaming onto an existing workspace name is refused")
+        let renamed = AppState.shared.renameWorkspace(from: "Beta", to: "Beta 2")
+        settle { tabs1.sidebar?.get().workspace.name == "Beta 2" }
+        expect(renamed && tabs1.sidebar?.get().workspace.name == "Beta 2" && AppState.shared.workspaces.contains { $0.name == "Beta 2" },
+               "renaming the open workspace updates the saved list and keeps the window linked under the new name",
+               "renamed=\(renamed), open=\(String(describing: tabs1.sidebar?.get().workspace.name))")
+
+        // Delete Beta 2: window keeps folders, becomes unnamed ("Folders").
+        AppState.shared.deleteWorkspace(named: "Beta 2")
+        settle { tabs1.sidebar?.get().workspace.name == nil }
+        expect(tabs1.sidebar?.get().workspace.name == nil && tabs1.sidebar?.get().workspace.folders == [folderB],
+               "deleting the open workspace removes it from the saved list while keeping this window’s folders",
+               "name=\(String(describing: tabs1.sidebar?.get().workspace.name)), folders=\(tabs1.sidebar?.get().workspace.folders.count ?? 0)")
+
+        // Start window offers New Workspace… beside Open Folder…
+        let startActions = StartPane.Action.allCases.map(\.rawValue)
+        expect(startActions == ["New Document", "Open File…", "Open Folder…", "New Workspace…"],
+               "the start window includes New Workspace… beside Open Folder…", "\(startActions)")
+    }
+
     /// A document that reads its file as the app's does (`HashbrownDocument.init(configuration:)`).
     final class ReadingDocument: NSDocument {
         var read = Data()
@@ -8307,6 +8458,7 @@ import WebKit
             checkNewFile()
             checkNewFileOpensInOwnTab()
             checkReopenClosedTab()
+            checkWorkspaceSwitcher()
             checkTheTabsScroll()
             exit(failures == 0 ? 0 : 1)
         }
@@ -8611,6 +8763,7 @@ import WebKit
         checkNewFile()
         checkNewFileOpensInOwnTab()
         checkReopenClosedTab()
+        checkWorkspaceSwitcher()
         checkTableCells()
         checkFactSheetTableSource()
         checkCopyMarkdown()

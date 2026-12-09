@@ -105,8 +105,10 @@ extension Workspace {
     /// the dialog, with the name still there to change: an alert of its own closed the dialog, and the next try
     /// started from the menu again.
     @MainActor
-    private static func askName(_ title: String, hint: String, placeholder: String, label: String, make: (String) throws -> URL) -> URL? {
-        var typed = "", problem: String?
+    static func askName<T>(_ title: String, hint: String, placeholder: String, label: String,
+                           initial: String = "", button: String = "Create",
+                           make: (String) throws -> T) -> T? {
+        var typed = initial, problem: String?
         while true {
             let alert = NSAlert()
             alert.messageText = title
@@ -116,7 +118,7 @@ extension Workspace {
             field.stringValue = typed
             field.setAccessibilityLabel(label)
             alert.accessoryView = field
-            alert.addButton(withTitle: "Create")
+            alert.addButton(withTitle: button)
             alert.addButton(withTitle: "Cancel")
             alert.window.initialFirstResponder = field
             guard alert.runModal() == .alertFirstButtonReturn else { return nil }
@@ -162,6 +164,117 @@ extension Workspace {
         alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    enum NameError: LocalizedError, Equatable {
+        case empty
+        case taken(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .empty: "Type a name for the workspace."
+            case .taken(let name): "A workspace named “\(name)” already exists. Choose another name."
+            }
+        }
+    }
+
+    /// Checks a workspace name for New Workspace… or Rename…. Never allows replacing another saved workspace.
+    static func validateName(_ typed: String, existing: [Workspace], allowing current: String? = nil) -> Result<String, NameError> {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return .failure(.empty) }
+        if name != current, existing.contains(where: { $0.name == name }) {
+            return .failure(.taken(name))
+        }
+        return .success(name)
+    }
+
+    @MainActor
+    static func askNewName(existing: [Workspace]) -> String? {
+        askName("New Workspace", hint: "Choose a name, then pick the folders for this workspace.",
+                placeholder: "Workspace name", label: "Workspace name", button: "Choose Folders…") {
+            try validateName($0, existing: existing).get()
+        }
+    }
+
+    @MainActor
+    static func askRename(from current: String, existing: [Workspace]) -> String? {
+        askName("Rename Workspace", hint: "Rename “\(current)”.",
+                placeholder: "Workspace name", label: "Workspace name", initial: current, button: "Rename") {
+            try validateName($0, existing: existing, allowing: current).get()
+        }
+    }
+
+    /// Asks for a name, then folders, saves the workspace under that name and returns it. Nil if cancelled.
+    @MainActor
+    static func createInteractive() -> Workspace? {
+        guard let name = askNewName(existing: AppState.shared.workspaces) else { return nil }
+        let folders = chooseFolders()
+        guard !folders.isEmpty else { return nil }
+        var made = Workspace()
+        made.name = name
+        made.add(folders)
+        AppState.shared.saveWorkspace(made)
+        return made
+    }
+}
+
+/// The sidebar's workspace menu (above the search field): title, rows, and unsaved-folder prompt.
+enum WorkspaceMenu {
+    enum Row: Equatable {
+        case saved(name: String, ticked: Bool)
+        case divider
+        case newWorkspace
+        case saveWorkspace(enabled: Bool)
+        case rename(String)
+        case delete(String)
+    }
+
+    /// The workspace's name, "Folders" for unsaved folders, or nil when the window has no folders.
+    static func title(for workspace: Workspace) -> String? {
+        if let name = workspace.name { return name }
+        return workspace.folders.isEmpty ? nil : "Folders"
+    }
+
+    /// Every row of the sidebar workspace menu, in order.
+    static func rows(for workspace: Workspace, saved: [Workspace]) -> [Row] {
+        var items: [Row] = []
+        for entry in saved {
+            guard let name = entry.name else { continue }
+            items.append(.saved(name: name, ticked: workspace.name == name))
+        }
+        if !items.isEmpty { items.append(.divider) }
+        items.append(.newWorkspace)
+        items.append(.saveWorkspace(enabled: !workspace.folders.isEmpty))
+        if let name = workspace.name, saved.contains(where: { $0.name == name }) {
+            items.append(.divider)
+            items.append(.rename(name))
+            items.append(.delete(name))
+        }
+        return items
+    }
+}
+
+enum WorkspaceSwitch {
+    enum Choice { case save, dontSave, cancel }
+    static let buttonTitles = ["Save…", "Don’t Save", "Cancel"]
+
+    /// Whether switching away from `current` in place needs to ask about unsaved folders first.
+    static func needsPrompt(from current: Workspace, to target: Workspace) -> Bool {
+        current.name == nil && !current.folders.isEmpty && current != target
+    }
+
+    /// Asks whether to save this window's unsaved folders before replacing them in the sidebar.
+    @MainActor
+    static func askUnsaved(switchingTo targetName: String) -> Choice {
+        let alert = NSAlert()
+        alert.messageText = "Save this window’s folders before switching?"
+        alert.informativeText = "These folders aren’t saved as a workspace yet. Switching to “\(targetName)” replaces what the sidebar lists; your open tabs stay."
+        for title in buttonTitles { alert.addButton(withTitle: title) }
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .save
+        case .alertSecondButtonReturn: return .dontSave
+        default: return .cancel
+        }
     }
 }
 
@@ -750,11 +863,13 @@ struct FolderSidebar: View {
     var searchRequests: Int
     /// Whether this tab's page has any text in it (for New File… deciding whether to take a blank Untitled tab).
     var pageHasText: () -> Bool = { false }
+    /// Opens the window's Save Workspace sheet, optionally switching to another workspace once saved.
+    var onSaveWorkspace: ((Workspace?) -> Void)? = nil
 
     var body: some View {
         // This workspace's folders as it lists them: with their JSON files or without, less what it hides.
         FolderList(workspace: $workspace, query: $query, current: current, searchRequests: searchRequests,
-                   pageHasText: pageHasText,
+                   pageHasText: pageHasText, onSaveWorkspace: onSaveWorkspace,
                    trees: FolderTrees.listing(json: workspace.includeJSON, html: workspace.includeHTML, hidden: workspace.hidden))
     }
 }
@@ -765,7 +880,9 @@ private struct FolderList: View {
     var current: URL?
     var searchRequests: Int
     var pageHasText: () -> Bool
+    var onSaveWorkspace: ((Workspace?) -> Void)?
     @ObservedObject var trees: FolderTrees
+    @ObservedObject private var app = AppState.shared
     @State private var held = SidebarHold()
     /// The highlighted row. It follows the click, then goes back to this window's file, since a click that opens
     /// another tab would otherwise leave that row highlighted here, and clicking it again would do nothing.
@@ -786,6 +903,7 @@ private struct FolderList: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let title = WorkspaceMenu.title(for: workspace) { workspaceHeader(title) }
             if !workspace.folders.isEmpty { searchField }
             ScrollViewReader { proxy in
                 // Every row is selectable, folders too: SwiftUI tags each one with its URL.
@@ -801,9 +919,6 @@ private struct FolderList: View {
                 })) {
                     if inFiles, searching {
                         results
-                    } else if let name = workspace.name {
-                        // Not one that folds: a click on the name took every folder away, with no arrow to say so.
-                        Section(name) { roots }.collapsible(false)
                     } else {
                         roots
                     }
@@ -902,6 +1017,92 @@ private struct FolderList: View {
         .onDisappear { held.take([], from: nil) }
     }
 
+    private static let workspaceHeaderHeight: CGFloat = 28
+
+    private func workspaceHeader(_ title: String) -> some View {
+        let rows = WorkspaceMenu.rows(for: workspace, saved: app.workspaces)
+        return Menu {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                switch row {
+                case .saved(let name, let ticked):
+                    Toggle(name, isOn: Binding(get: { ticked }, set: { _ in
+                        if let target = app.workspaces.first(where: { $0.name == name }) { switchInPlace(to: target) }
+                    }))
+                case .divider:
+                    Divider()
+                case .newWorkspace:
+                    Button("New Workspace…") {
+                        if let made = Workspace.createInteractive() { switchInPlace(to: made) }
+                    }
+                case .saveWorkspace(let enabled):
+                    Button("Save Workspace…") { requestSave(thenSwitchTo: nil) }
+                        .disabled(!enabled)
+                case .rename(let name):
+                    Button("Rename…") {
+                        if let next = Workspace.askRename(from: name, existing: app.workspaces), next != name {
+                            app.renameWorkspace(from: name, to: next)
+                        }
+                    }
+                case .delete(let name):
+                    Button("Delete…") {
+                        guard Workspace.confirm("Delete the workspace “\(name)”?",
+                                                "Only the saved list goes. Its folders and files stay where they are, and open windows keep showing them.",
+                                                button: "Delete") else { return }
+                        app.deleteWorkspace(named: name)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .tint(.primary)
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .frame(height: Self.workspaceHeaderHeight)
+        .accessibilityLabel("Workspace, \(title)")
+        .help("Switch workspace, create a new one, or rename or delete this one")
+    }
+
+    private func requestSave(thenSwitchTo next: Workspace?) {
+        if let onSaveWorkspace {
+            onSaveWorkspace(next)
+        } else {
+            saveWorkspace?()
+        }
+    }
+
+    private func switchInPlace(to target: Workspace) {
+        guard workspace != target else { return }
+        if WorkspaceSwitch.needsPrompt(from: workspace, to: target) {
+            switch WorkspaceSwitch.askUnsaved(switchingTo: target.name ?? "that workspace") {
+            case .save:
+                requestSave(thenSwitchTo: target)
+                return
+            case .dontSave:
+                break
+            case .cancel:
+                return
+            }
+        }
+        query = ""
+        workspace = target
+    }
+
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
@@ -959,8 +1160,8 @@ private struct FolderList: View {
                 Button("New Folder…") { newFileFolder.map(newFolder(in:)) }
                 Divider()
                 Button("Add Folder…") { workspace.add(Workspace.chooseFolders()) }
-                Button("Save Workspace…") { saveWorkspace?() }
-                    .disabled(saveWorkspace == nil)
+                Button("Save Workspace…") { requestSave(thenSwitchTo: nil) }
+                    .disabled(workspace.folders.isEmpty)
             } label: {
                 Label("Add", systemImage: "plus")
             }
@@ -1040,8 +1241,9 @@ private struct FolderList: View {
             guard let children = node.children, isOpen(node.url) else { return 1 }
             return 1 + children.reduce(0) { $0 + rows($1) }
         }
-        let count = shown.reduce(workspace.name == nil ? 0 : 1) { $0 + rows($1) }
-        return 38 + 20 + CGFloat(count) * (rowSize == .small ? 24 : rowSize == .large ? 40 : 32)
+        let count = shown.reduce(0) { $0 + rows($1) }
+        let header: CGFloat = WorkspaceMenu.title(for: workspace) == nil ? 0 : Self.workspaceHeaderHeight
+        return header + 38 + 20 + CGFloat(count) * (rowSize == .small ? 24 : rowSize == .large ? 40 : 32)
     }
 
     /// The added folders, cut down to what the search matches.
