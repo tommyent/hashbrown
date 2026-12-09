@@ -128,7 +128,7 @@ extension HBTextView {
     func commentWashRects(for span: CommentSpan) -> [NSRect] {
         guard let layoutManager, let textContainer, let storage = textStorage,
               span.textRange.length > 0, NSMaxRange(span.textRange) <= storage.length else { return [] }
-        let glyphRange = layoutManager.glyphRange(forCharacterRange: span.textRange, actualCharacterRange: nil)
+        let glyphRange = visibleGlyphRange(for: span.textRange)
         guard glyphRange.length > 0 else { return [] }
         let origin = textContainerOrigin
         let fallbackFont = NSFont.systemFont(ofSize: HBMetrics.body(page?.zoom ?? 1))
@@ -372,13 +372,51 @@ extension PageController {
         var start = rawSel.location
         var end = NSMaxRange(rawSel)
 
-        // Trim any leading list marker or trailing newline from the selection edge.
-        while start < end, (storage.attribute(HBKey.marker, at: start, effectiveRange: nil) as? Int ?? 0) > 0 {
-            start += 1
+        // Trim leading list markers and leading/trailing whitespace (including newlines) so markers never wrap
+        // edge whitespace and closing markers never start a line.
+        func isTrimmableWhitespace(at index: Int) -> Bool {
+            if storage.attribute(HBKey.tag, at: index, effectiveRange: nil) != nil { return false }
+            if storage.attribute(.attachment, at: index, effectiveRange: nil) != nil { return false }
+            guard let scalar = UnicodeScalar(ns.character(at: index)) else { return false }
+            return CharacterSet.whitespacesAndNewlines.contains(scalar)
         }
-        while end > start, ns.character(at: end - 1) == 10 {
-            end -= 1
+        func trimEdges() {
+            while start < end {
+                if (storage.attribute(HBKey.marker, at: start, effectiveRange: nil) as? Int ?? 0) > 0
+                    || isTrimmableWhitespace(at: start) {
+                    start += 1
+                } else if let mark = storage.attribute(HBKey.tag, at: start, effectiveRange: nil) as? InlineTagMark,
+                          mark.neverShow {
+                    var run = NSRange()
+                    _ = storage.attribute(HBKey.tag, at: start, effectiveRange: &run)
+                    let after = NSMaxRange(run)
+                    if after < end, isTrimmableWhitespace(at: after) {
+                        start = after
+                    } else {
+                        break
+                    }
+                } else {
+                    break
+                }
+            }
+            while end > start {
+                if isTrimmableWhitespace(at: end - 1) {
+                    end -= 1
+                } else if let mark = storage.attribute(HBKey.tag, at: end - 1, effectiveRange: nil) as? InlineTagMark,
+                          mark.neverShow {
+                    var run = NSRange()
+                    _ = storage.attribute(HBKey.tag, at: end - 1, effectiveRange: &run)
+                    if run.location > start, isTrimmableWhitespace(at: run.location - 1) {
+                        end = run.location
+                    } else {
+                        break
+                    }
+                } else {
+                    break
+                }
+            }
         }
+        trimEdges()
         guard end > start else { return nil }
 
         // Keep boundaries outside atomic inline spans (`code`, `math`, `image`, `footnote`, `verbatim`, `shownForTag`)
@@ -434,6 +472,7 @@ extension PageController {
         }
 
         snapOutsideAtomic()
+        trimEdges()
         guard end > start else { return nil }
         let range = NSRange(location: start, length: end - start)
 
@@ -676,7 +715,13 @@ extension PageController {
             var blocks = document.blocks
             blocks[blockIndex] = rebuilt
             let updatedDoc = MDDocument(blocks: blocks, sources: document.sources, layout: document.layout)
-            let withMarkers = MarkdownSerializer.serializeDocument(updatedDoc)
+            var withMarkers = MarkdownSerializer.serializeDocument(updatedDoc)
+            let bareOpen = "<!--c:\(commentID)-->"
+            if !withMarkers.contains(MarkdownComments.lineStartShield + bareOpen),
+               let openPos = withMarkers.range(of: bareOpen),
+               MarkdownComments.needsLineStartShield(at: openPos.lowerBound, in: withMarkers) {
+                withMarkers.insert(contentsOf: MarkdownComments.lineStartShield, at: openPos.lowerBound)
+            }
             updated = MarkdownComments.appendEntry(
                 to: withMarkers,
                 id: commentID,
@@ -696,9 +741,10 @@ extension PageController {
     private static func rawCommentRange(for rebuilt: MDBlock, commentID: String, blockID: UUID,
                                         in document: MDDocument, rawText: String) -> Range<String.Index>? {
         let openTag = "<!--c:\(commentID)-->"
+        let shieldedOpen = MarkdownComments.lineStartShield + openTag
         let closeTag = "<!--/c:\(commentID)-->"
         let freshWithMarkers = MarkdownSerializer.serialize([rebuilt])
-        guard let openPos = freshWithMarkers.range(of: openTag),
+        guard let openPos = freshWithMarkers.range(of: shieldedOpen) ?? freshWithMarkers.range(of: openTag),
               let closePos = freshWithMarkers.range(of: closeTag, range: openPos.upperBound..<freshWithMarkers.endIndex) else {
             return nil
         }

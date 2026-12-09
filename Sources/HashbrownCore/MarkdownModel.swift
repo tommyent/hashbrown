@@ -1542,6 +1542,17 @@ enum InlineParser {
     /// GitHub filters out (script, style and the rest) stay text too.
     static func htmlTag(_ s: Substring) -> (String, Substring)? {
         guard s.first == "<" else { return nil }
+        if s.hasPrefix(MarkdownComments.lineStartShield) {
+            let afterShield = s.dropFirst(MarkdownComments.lineStartShield.count)
+            if afterShield.hasPrefix("<!--c:"),
+               let end = afterShield.range(of: "-->") {
+                let candidate = String(s[..<end.upperBound])
+                if !candidate.contains("\n") && !candidate.contains("\r"),
+                   MarkdownComments.parseMarker(candidate) != nil {
+                    return (candidate, s[end.upperBound...])
+                }
+            }
+        }
         if s.hasPrefix("<!--") {
             guard let end = s.range(of: "-->") else { return nil }
             return (String(s[..<end.upperBound]), s[end.upperBound...])

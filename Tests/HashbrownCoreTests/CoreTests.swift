@@ -3344,4 +3344,195 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(linkAttrsAfterResolve[.type] as? FileAttributeType, .typeSymbolicLink, "symlink must remain a symlink after --resolve")
         XCTAssertEqual(try String(contentsOf: realFile, encoding: .utf8), "Hello world.\n")
     }
+
+    /// Item 9: line-start opening markers get a `<span></span>` shield so GitHub renders the paragraph/list/quote
+    /// cleanly; the pair is treated as one marker for reading, stats, PDF/Quick Look, CLI, strip, and resolve,
+    /// while bare hand-written markers and unrelated user `<span></span>` tags stay supported/untouched.
+    func testCommentsLineStartShield() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        calendar.timeZone = utc
+        let stamp = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 9, minute: 30))!
+
+        // 1. Four core line-start places: paragraph start, wrapped line start, list item, quote.
+        let paraSrc = "**The build** takes about *four* minutes\non a laptop.\n"
+        let paraAdded = MarkdownComments.add(in: paraSrc, range: paraSrc.range(of: "**The build** takes")!, text: "Cold cache?", author: "tester", date: stamp, timeZone: utc, id: "7f3a1b")
+        XCTAssertEqual(paraAdded.text, """
+        <span></span><!--c:7f3a1b-->**The build** takes<!--/c:7f3a1b--> about *four* minutes
+        on a laptop.
+
+        <!-- hashbrown:comments
+        7f3a1b · tester · 2026-12-09 09:30 · Cold cache?
+        -->
+
+        """)
+
+        let wrapSrc = "A wrapped paragraph that goes on\nand **here** the comment starts a line.\n"
+        let wrapAdded = MarkdownComments.add(in: wrapSrc, range: wrapSrc.range(of: "and **here** the comment")!, text: "Wrapped line", author: "tester", date: stamp, timeZone: utc, id: "bb2233")
+        XCTAssertEqual(wrapAdded.text, """
+        A wrapped paragraph that goes on
+        <span></span><!--c:bb2233-->and **here** the comment<!--/c:bb2233--> starts a line.
+
+        <!-- hashbrown:comments
+        bb2233 · tester · 2026-12-09 09:30 · Wrapped line
+        -->
+
+        """)
+
+        let listSrc = "- **Item** one of a list\n- Item two\n"
+        let listAdded = MarkdownComments.add(in: listSrc, range: listSrc.range(of: "**Item** one")!, text: "First item", author: "tester", date: stamp, timeZone: utc, id: "cc3344")
+        XCTAssertEqual(listAdded.text, """
+        - <span></span><!--c:cc3344-->**Item** one<!--/c:cc3344--> of a list
+        - Item two
+
+        <!-- hashbrown:comments
+        cc3344 · tester · 2026-12-09 09:30 · First item
+        -->
+
+        """)
+
+        let quoteSrc = "> **Quoted** words in a quote\n"
+        let quoteAdded = MarkdownComments.add(in: quoteSrc, range: quoteSrc.range(of: "**Quoted** words")!, text: "Check quote", author: "tester", date: stamp, timeZone: utc, id: "dd4455")
+        XCTAssertEqual(quoteAdded.text, """
+        > <span></span><!--c:dd4455-->**Quoted** words<!--/c:dd4455--> in a quote
+
+        <!-- hashbrown:comments
+        dd4455 · tester · 2026-12-09 09:30 · Check quote
+        -->
+
+        """)
+
+        // Additional line-start containers that GitHub treats as HTML blocks without a shield:
+        // ordered list, nested quote, quoted list, indented continuation, setext heading.
+        let orderedSrc = "1. **First** ordered item\n"
+        let orderedAdded = MarkdownComments.add(in: orderedSrc, range: orderedSrc.range(of: "**First**")!, text: "Ordered", author: "tester", date: stamp, timeZone: utc, id: "110011")
+        XCTAssertTrue(orderedAdded.text.hasPrefix("1. <span></span><!--c:110011-->**First**<!--/c:110011--> ordered item\n"), orderedAdded.text)
+
+        let deepQuoteSrc = "> > **Deep** quote\n"
+        let deepQuoteAdded = MarkdownComments.add(in: deepQuoteSrc, range: deepQuoteSrc.range(of: "**Deep**")!, text: "Deep", author: "tester", date: stamp, timeZone: utc, id: "110022")
+        XCTAssertTrue(deepQuoteAdded.text.hasPrefix("> > <span></span><!--c:110022-->**Deep**<!--/c:110022--> quote\n"), deepQuoteAdded.text)
+
+        let quotedListSrc = "> - **Quoted** list\n"
+        let quotedListAdded = MarkdownComments.add(in: quotedListSrc, range: quotedListSrc.range(of: "**Quoted**")!, text: "QL", author: "tester", date: stamp, timeZone: utc, id: "110033")
+        XCTAssertTrue(quotedListAdded.text.hasPrefix("> - <span></span><!--c:110033-->**Quoted**<!--/c:110033--> list\n"), quotedListAdded.text)
+
+        let setextSrc = "**Setext** Title\n================\n"
+        let setextAdded = MarkdownComments.add(in: setextSrc, range: setextSrc.range(of: "**Setext**")!, text: "Setext", author: "tester", date: stamp, timeZone: utc, id: "110044")
+        XCTAssertTrue(setextAdded.text.hasPrefix("<span></span><!--c:110044-->**Setext**<!--/c:110044--> Title\n================\n"), setextAdded.text)
+
+        // Places that do NOT need a shield: ATX heading, mid-line, task list item.
+        let headingSrc = "# **Heading** words here\n"
+        let headingAdded = MarkdownComments.add(in: headingSrc, range: headingSrc.range(of: "**Heading**")!, text: "Heading", author: "tester", date: stamp, timeZone: utc, id: "ee5566")
+        XCTAssertTrue(headingAdded.text.hasPrefix("# <!--c:ee5566-->**Heading**<!--/c:ee5566--> words here\n"), headingAdded.text)
+
+        let taskSrc = "- [ ] **Open** task\n"
+        let taskAdded = MarkdownComments.add(in: taskSrc, range: taskSrc.range(of: "**Open**")!, text: "Task", author: "tester", date: stamp, timeZone: utc, id: "ee5577")
+        XCTAssertTrue(taskAdded.text.hasPrefix("- [ ] <!--c:ee5577-->**Open**<!--/c:ee5577--> task\n"), taskAdded.text)
+
+        // 2. Leading and trailing whitespace (including newlines) trimmed from the commented range so a closing
+        //    marker never starts a line and a trimmed leading newline still triggers the line-start shield.
+        let trimWrap = MarkdownComments.add(in: wrapSrc, range: wrapSrc.range(of: "\nand **here** ")!, text: "Trimmed", author: "tester", date: stamp, timeZone: utc, id: "ff6677")
+        XCTAssertTrue(trimWrap.text.contains("goes on\n<span></span><!--c:ff6677-->and **here**<!--/c:ff6677--> the"), trimWrap.text)
+        let trimTrailingNL = MarkdownComments.add(in: wrapSrc, range: wrapSrc.range(of: "goes on\n")!, text: "No close at line start", author: "tester", date: stamp, timeZone: utc, id: "ff6688")
+        XCTAssertTrue(trimTrailingNL.text.contains("that <!--c:ff6688-->goes on<!--/c:ff6688-->\nand **here**"), trimTrailingNL.text)
+
+        // 3. Round trip: parsing keeps paragraph/list/quote (never MDBlock.html), serializer round-trips byte-for-byte,
+        //    comments(in:) reads exact words & lines, word count ignores markers, Resolve & Strip remove `<span></span>` too.
+        let cases: [(name: String, original: String, added: String, id: String, words: String, line: Int, kind: String)] = [
+            ("paragraph", paraSrc, paraAdded.text, "7f3a1b", "The build takes", 1, "paragraph"),
+            ("wrapped", wrapSrc, wrapAdded.text, "bb2233", "and here the comment", 2, "paragraph"),
+            ("list", listSrc, listAdded.text, "cc3344", "Item one", 1, "list"),
+            ("quote", quoteSrc, quoteAdded.text, "dd4455", "Quoted words", 1, "quote"),
+        ]
+        for tc in cases {
+            let doc = MDDocument.parse(tc.added)
+            XCTAssertEqual(doc.visibleBlocks.map(\.kindName), [tc.kind], "\(tc.name) must parse as \(tc.kind), not html")
+            XCTAssertEqual(MarkdownSerializer.serializeDocument(doc), tc.added, "\(tc.name) must round-trip byte for byte")
+            let read = MarkdownComments.comments(in: tc.added)
+            XCTAssertEqual(read.count, 1, tc.name)
+            XCTAssertEqual(read.first?.id, tc.id, tc.name)
+            XCTAssertEqual(read.first?.words, tc.words, tc.name)
+            XCTAssertEqual(read.first?.line, tc.line, tc.name)
+            XCTAssertEqual(DocumentStats.count(document: doc), DocumentStats.count(document: MDDocument.parse(tc.original)), "\(tc.name) stats must ignore shielded marker")
+            XCTAssertEqual(MarkdownComments.resolve(in: tc.added, id: tc.id), tc.original, "\(tc.name) resolve must remove <span></span> with markers")
+            XCTAssertEqual(MarkdownComments.strippingComments(from: tc.added), tc.original, "\(tc.name) strip must remove <span></span> with markers")
+            #if canImport(AppKit)
+            let pdfText = PDFExporter.document(text: tc.added, filename: "notes.md").string ?? ""
+            XCTAssertFalse(pdfText.contains("span") || pdfText.contains("<!--") || pdfText.contains(tc.id), "\(tc.name) PDF must omit shielded marker: \(pdfText)")
+            let qlPrepared = FilePrep.prepare(data: Data(tc.added.utf8), filename: "notes.md")
+            let qlText = PDFExporter.document(prepared: qlPrepared, baseURL: nil, theme: .paper, quickLook: true).string ?? ""
+            XCTAssertFalse(qlText.contains("span") || qlText.contains("<!--") || qlText.contains(tc.id), "\(tc.name) Quick Look must omit shielded marker: \(qlText)")
+            #endif
+        }
+
+        // 4. Bare marker at a line's start WITHOUT `<span></span>` (hand-written or morning's build) is still read & resolved.
+        let bareAtStart = """
+        <!--c:old001-->**The build** takes<!--/c:old001--> about four minutes.
+
+        - <!--c:old002-->**Item** one<!--/c:old002--> of a list
+
+        > <!--c:old003-->**Quoted** words<!--/c:old003--> in a quote
+
+        <!-- hashbrown:comments
+        old001 · tester · 2026-12-09 · Bare para
+        old002 · tester · 2026-12-09 · Bare list
+        old003 · tester · 2026-12-09 · Bare quote
+        -->
+
+        """
+        let bareDoc = MDDocument.parse(bareAtStart)
+        XCTAssertEqual(bareDoc.visibleBlocks.map(\.kindName), ["paragraph", "list", "quote"])
+        let bareComments = MarkdownComments.comments(in: bareAtStart)
+        XCTAssertEqual(bareComments.map(\.id), ["old001", "old002", "old003"])
+        XCTAssertEqual(bareComments.map(\.words), ["The build takes", "Item one", "Quoted words"])
+        XCTAssertEqual(MarkdownComments.resolve(in: bareAtStart, id: "old001")?.contains("<!--c:old001-->"), false)
+
+        // 5. User's own `<span></span>` elsewhere in the file is left completely untouched.
+        let userSpan = "Keep <span></span> here and <span></span><!-- ordinary comment --> too.\n\n**First** line.\n"
+        let withUserSpan = MarkdownComments.add(in: userSpan, range: userSpan.range(of: "**First**")!, text: "Note", author: "tester", date: stamp, timeZone: utc, id: "aa9900").text
+        XCTAssertTrue(withUserSpan.contains("Keep <span></span> here and <span></span><!-- ordinary comment --> too.\n\n<span></span><!--c:aa9900-->**First**<!--/c:aa9900--> line.\n"), withUserSpan)
+        XCTAssertEqual(MarkdownComments.resolve(in: withUserSpan, id: "aa9900"), userSpan)
+        XCTAssertEqual(MarkdownComments.strippingComments(from: withUserSpan), userSpan)
+
+        // 6. Nested comments at line start: resolving the outer one keeps `<span></span>` shielding the inner one;
+        //    resolving the inner one then removes `<span></span>` cleanly.
+        let nestedStart = """
+        <span></span><!--c:aaaa11--><!--c:bbbb22-->**Double**<!--/c:bbbb22--><!--/c:aaaa11--> start.
+
+        <!-- hashbrown:comments
+        aaaa11 · tester · 2026-12-09 · Outer
+        bbbb22 · tester · 2026-12-09 · Inner
+        -->
+
+        """
+        let afterOuter = MarkdownComments.resolve(in: nestedStart, id: "aaaa11")
+        XCTAssertEqual(afterOuter, """
+        <span></span><!--c:bbbb22-->**Double**<!--/c:bbbb22--> start.
+
+        <!-- hashbrown:comments
+        bbbb22 · tester · 2026-12-09 · Inner
+        -->
+
+        """)
+        XCTAssertEqual(MarkdownComments.resolve(in: afterOuter ?? "", id: "bbbb22"), "**Double** start.\n")
+
+        // 7. CLI `hashbrown comments --resolve` removes `<span></span>` together with the markers.
+        let cliURL = Bundle(for: CoreTests.self).bundleURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("hashbrown")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hb-cli-shield-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("shield.md")
+        try paraAdded.text.write(to: file, atomically: true, encoding: .utf8)
+        let proc = Process()
+        proc.executableURL = cliURL
+        proc.arguments = ["comments", file.path, "--resolve", "7f3a1b"]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        try proc.run()
+        proc.waitUntilExit()
+        XCTAssertEqual(proc.terminationStatus, 0)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), paraSrc)
+    }
 }

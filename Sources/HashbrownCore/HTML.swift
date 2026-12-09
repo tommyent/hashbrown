@@ -32,10 +32,10 @@ struct HTMLBlockStart {
     init?(line: String) {
         let indent = line.prefix { $0 == " " }.count
         guard indent < 4 else { return nil }
+        if MarkdownComments.isCommentMarkerStart(line) { return nil }
         let text = line.dropFirst(indent).lowercased()
         guard text.hasPrefix("<") else { return nil }
         for (open, close) in [("<!--", "-->"), ("<?", "?>"), ("<![cdata[", "]]>")] where text.hasPrefix(open) {
-            if open == "<!--", MarkdownComments.isCommentMarkerStart(line) { return nil }
             self.init(opening: open, closing: close, interruptsParagraph: true, markdownInside: false)
             return
         }
@@ -373,6 +373,13 @@ public struct InlineTag: Equatable, Sendable {
     /// Nil unless `raw` is exactly one tag the parser reads inside text.
     public init?(_ raw: String) {
         guard let (tag, rest) = InlineParser.htmlTag(raw[...]), rest.isEmpty else { return nil }
+        if MarkdownComments.parseMarker(tag) != nil {
+            closing = false
+            selfClosed = false
+            name = ""
+            attributes = [:]
+            return
+        }
         closing = tag.hasPrefix("</")
         selfClosed = tag.hasSuffix("/>")
         guard !tag.hasPrefix("<!--") else {

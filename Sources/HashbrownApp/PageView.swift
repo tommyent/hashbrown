@@ -2324,11 +2324,11 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     private func stepVisibleLeft(from index: Int) -> Int {
         guard let storage = textStorage else { return index }
         let ns = storage.string as NSString
-        var pos = skipHiddenCommentMarkersBackward(from: index)
+        let pos = skipHiddenCommentMarkersBackward(from: index)
         if pos > 0 {
-            pos = ns.rangeOfComposedCharacterSequence(at: pos - 1).location
+            return ns.rangeOfComposedCharacterSequence(at: pos - 1).location
         }
-        return pos
+        return skipHiddenCommentMarkersForward(from: 0)
     }
 
     override func moveRight(_ sender: Any?) {
@@ -2576,12 +2576,35 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         }
     }
 
+    /// Glyph range for `charRange` with any leading left-out inline HTML tags skipped so CoreText does not
+    /// snap the range backward across `.null` glyphs onto the preceding line (e.g. a quote or change bar).
+    func visibleGlyphRange(for charRange: NSRange) -> NSRange {
+        guard let layoutManager, let storage = textStorage, charRange.length > 0 else {
+            return NSRange(location: 0, length: 0)
+        }
+        var start = charRange.location
+        let end = min(NSMaxRange(charRange), storage.length)
+        if hasTags {
+            while start < end, let mark = storage.attribute(HBKey.tag, at: start, effectiveRange: nil) as? InlineTagMark {
+                var run = NSRange()
+                _ = storage.attribute(HBKey.tag, at: start, effectiveRange: &run)
+                if leftOut(mark, run) {
+                    start = NSMaxRange(run)
+                } else {
+                    break
+                }
+            }
+        }
+        guard start < end else { return NSRange(location: 0, length: 0) }
+        return layoutManager.glyphRange(forCharacterRange: NSRange(location: start, length: end - start), actualCharacterRange: nil)
+    }
+
     /// Where a block's change bar goes: in the margin beside it, as tall as the block. A table wider than the
     /// column starts left of the column, so its bar moves out with it and doesn't run down through its cells.
     func changeBar(for range: NSRange) -> NSRect {
         guard let layoutManager, let textContainer else { return .zero }
         let origin = textContainerOrigin
-        let box = layoutManager.boundingRect(forGlyphRange: layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: textContainer)
+        let box = layoutManager.boundingRect(forGlyphRange: visibleGlyphRange(for: range), in: textContainer)
             .offsetBy(dx: origin.x, dy: origin.y)
         let left = leftEdge(of: range)
         // Sixteen points clear of the block. A table at the page's edge leaves less room than that.
@@ -2604,7 +2627,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         var bars: [NSRect] = []
         storage.enumerateAttribute(HBKey.part, in: range) { value, piece, _ in
             guard let path = value as? [Int] else { return }
-            let box = layoutManager.boundingRect(forGlyphRange: layoutManager.glyphRange(forCharacterRange: piece, actualCharacterRange: nil), in: textContainer)
+            let box = layoutManager.boundingRect(forGlyphRange: visibleGlyphRange(for: piece), in: textContainer)
             let left = leftEdge(of: piece)
             for level in 0..<path.count {
                 bars.append(NSRect(x: left + CGFloat(level) * 6, y: origin.y + box.minY, width: 3, height: box.height))

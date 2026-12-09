@@ -9381,8 +9381,8 @@ import WebKit
         editPage.view.setSelectedRange(itemNS.range(of: "First list"))
         expect(editPage.controller.canCommentSelection, "Comment… is on inside one list item")
         _ = editPage.controller.addComment(text: "List note", author: "tester", date: stamp, timeZone: utc, id: "bb2233")
-        expect(editPage.saved.contains("- <!--c:bb2233-->First list<!--/c:bb2233--> item"),
-               "commenting on a list item keeps the list marker outside the comment marker", editPage.saved)
+        expect(editPage.saved.contains("- <span></span><!--c:bb2233-->First list<!--/c:bb2233--> item"),
+               "commenting on a list item keeps the list marker outside the shielded comment marker", editPage.saved)
 
         // Second comment in the same file appends to the existing comments block; one Undo removes only the second.
         let secondNS = editPage.view.string as NSString
@@ -9745,6 +9745,214 @@ import WebKit
                "submitted=\(submitted) cancelled=\(cancelled)")
     }
 
+    /// Item 9: commenting at a paragraph's start, wrapped line's start, list item, or quote writes `<span></span>`
+    /// straight before `<!--c:ID-->` (matching Core byte-for-byte), trims edge whitespace, hides the span+marker pair
+    /// everywhere (layout, caret in Edit, arrows/backspace, Copy, Copy as Markdown, Export, Find, word count, spelling),
+    /// removes the pair on Resolve, keeps bare line-start markers readable, and leaves unrelated user `<span></span>` alone.
+    static func checkCommentLineStartShield() {
+        var cal = Calendar(identifier: .gregorian)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = utc
+        let stamp = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 9, minute: 30))!
+
+        func markerDisplacement(_ page: Page, comparedTo clean: Page, marker: String, visible: String) -> (dx: CGFloat, allNull: Bool) {
+            guard let layout = page.view.layoutManager, let container = page.view.textContainer,
+                  let cleanLayout = clean.view.layoutManager, let cleanContainer = clean.view.textContainer else { return (-1, false) }
+            let markerRange = (page.view.string as NSString).range(of: marker)
+            let cleanVis = (clean.view.string as NSString).range(of: visible)
+            guard markerRange.location != NSNotFound, cleanVis.location != NSNotFound else { return (-1, false) }
+            layout.ensureLayout(for: container)
+            cleanLayout.ensureLayout(for: cleanContainer)
+            let glyphs = layout.glyphRange(forCharacterRange: markerRange, actualCharacterRange: nil)
+            var checked = 0
+            var allNull = true
+            for g in glyphs.location..<NSMaxRange(glyphs) where NSLocationInRange(layout.characterIndexForGlyph(at: g), markerRange) {
+                checked += 1
+                if !layout.propertyForGlyph(at: g).contains(.null) { allNull = false; break }
+            }
+            allNull = allNull && checked > 0
+            let nextGlyph = layout.glyphIndexForCharacter(at: NSMaxRange(markerRange))
+            let cleanGlyph = cleanLayout.glyphIndexForCharacter(at: cleanVis.location)
+            let x = layout.lineFragmentRect(forGlyphAt: nextGlyph, effectiveRange: nil).minX + layout.location(forGlyphAt: nextGlyph).x
+            let cleanX = cleanLayout.lineFragmentRect(forGlyphAt: cleanGlyph, effectiveRange: nil).minX + cleanLayout.location(forGlyphAt: cleanGlyph).x
+            return (abs(x - cleanX), allNull)
+        }
+
+        let cases: [(name: String, md: String, visibleNeedle: String, rawNeedle: String, id: String)] = [
+            ("paragraph start",
+             "**The build** takes about *four* minutes\non a laptop.\n",
+             "The build takes",
+             "**The build** takes",
+             "7f3a1b"),
+            ("wrapped line start",
+             "A wrapped paragraph that goes on\nand **here** the comment starts a line.\n",
+             "and here the comment",
+             "and **here** the comment",
+             "bb2233"),
+            ("list item",
+             "- **Item** one of a list\n- Item two\n",
+             "Item one",
+             "**Item** one",
+             "cc3344"),
+            ("quote",
+             "> **Quoted** words in a quote\n",
+             "Quoted words",
+             "**Quoted** words",
+             "dd4455"),
+        ]
+
+        for tc in cases {
+            let expected = MarkdownComments.add(in: tc.md, range: tc.md.range(of: tc.rawNeedle)!, text: "Note", author: "tester", date: stamp, timeZone: utc, id: tc.id).text
+            let shieldMarker = "<span></span><!--c:\(tc.id)-->"
+            expect(expected.contains(shieldMarker),
+                   "Core add writes <span></span> before opening marker at \(tc.name)", expected)
+
+            let page = Page(tc.md)
+            page.controller.setEditing(false)
+            let win = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.contentView = page.view
+            win.makeFirstResponder(page.view)
+            defer { win.contentView = nil; win.close() }
+
+            let sel = (page.view.string as NSString).range(of: tc.visibleNeedle)
+            page.view.setSelectedRange(sel)
+            _ = page.controller.addComment(text: "Note", author: "tester", date: stamp, timeZone: utc, id: tc.id)
+            expectSaved(page, expected, "page addComment matches Core byte-for-byte at \(tc.name)")
+
+            // Reload from written bytes: never drawn as HTML widget, zero width with caret at it in Edit, wash/icon present.
+            let reloaded = Page(expected)
+            reloaded.view.setFrameSize(NSSize(width: 900, height: 400))
+            reloaded.view.layoutManager?.ensureLayout(for: reloaded.view.textContainer!)
+            let cleanPage = Page(tc.md)
+            cleanPage.view.setFrameSize(NSSize(width: 900, height: 400))
+            cleanPage.view.layoutManager?.ensureLayout(for: cleanPage.view.textContainer!)
+            expect(reloaded.controller.widgets.liveViews.compactMap { $0 as? HTMLBlockView }.isEmpty,
+                   "shielded marker at \(tc.name) is never drawn as an HTML widget")
+            let markerRange = (reloaded.view.string as NSString).range(of: shieldMarker)
+            expect(markerRange.location != NSNotFound, "shielded marker stays intact in storage at \(tc.name)")
+            if markerRange.location != NSNotFound {
+                reloaded.view.setSelectedRange(NSRange(location: markerRange.location, length: 0))
+                let disp = markerDisplacement(reloaded, comparedTo: cleanPage, marker: shieldMarker, visible: tc.visibleNeedle)
+                expect(disp.allNull && disp.dx >= 0 && disp.dx < 1,
+                       "shielded marker at \(tc.name) stays hidden with caret at it in Edit", "dx=\(disp.dx) allNull=\(disp.allNull)")
+                expect(reloaded.view.shouldSkipSpelling(in: markerRange),
+                       "spelling skips shielded marker at \(tc.name)")
+            }
+            expect(reloaded.view.commentSpans.map(\.id) == [tc.id],
+                   "shielded marker produces an active comment span at \(tc.name)", "\(reloaded.view.commentSpans)")
+
+            // Find, word count, plain Copy, Copy as Markdown, and Export all omit `<span></span>` and the markers.
+            reloaded.controller.refreshStatsNow()
+            cleanPage.controller.refreshStatsNow()
+            expect(reloaded.controller.stats == cleanPage.controller.stats,
+                   "word count ignores shielded marker at \(tc.name)",
+                   "got \(reloaded.controller.stats) vs \(cleanPage.controller.stats)")
+            reloaded.controller.query = "span"
+            reloaded.controller.refreshFind()
+            let spanHits = reloaded.controller.findCount
+            reloaded.controller.query = tc.visibleNeedle
+            reloaded.controller.refreshFind()
+            let wordHits = reloaded.controller.findCount
+            expect(spanHits == 0 && wordHits == 1,
+                   "Find ignores <span></span> and matches visible words at \(tc.name)",
+                   "spanHits=\(spanHits) wordHits=\(wordHits)")
+
+            let allRange = NSRange(location: 0, length: (reloaded.view.string as NSString).length)
+            reloaded.view.setSelectedRange(allRange)
+            let copiedMD = reloaded.controller.selectionMarkdown() ?? ""
+            expect(!copiedMD.contains("<span>") && !copiedMD.contains("<!--c:"),
+                   "Copy as Markdown omits shielded marker at \(tc.name)", copiedMD)
+            let pboard = NSPasteboard.withUniqueName()
+            _ = reloaded.view.writeSelection(to: pboard, types: [.string])
+            let copiedPlain = pboard.string(forType: .string) ?? ""
+            expect(!copiedPlain.contains("<span>") && !copiedPlain.contains("<!--c:"),
+                   "plain Copy omits shielded marker at \(tc.name)", copiedPlain)
+            let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("hb-shield-exp-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
+            let outURL = tmpDir.appendingPathComponent("clean.md")
+            _ = reloaded.controller.exportMarkdownWithoutComments(to: outURL)
+            expect((try? String(contentsOf: outURL, encoding: .utf8)) == tc.md,
+                   "Export as Markdown Without Comments omits shielded marker at \(tc.name)")
+
+            // Resolve takes the span with the markers, restoring exact original bytes.
+            let resolved = page.controller.resolveComment(id: tc.id)
+            expect(resolved, "resolveComment succeeds for shielded comment at \(tc.name)")
+            expectSaved(page, tc.md, "Resolve removes <span></span> together with the markers at \(tc.name)")
+        }
+
+        // Selecting with leading/trailing whitespace or a trailing newline trims edges so closing markers never start a line.
+        let trimSrc = "A wrapped paragraph that goes on\nand **here** the comment starts a line.\n"
+        let trimPage = Page(trimSrc)
+        trimPage.controller.setEditing(false)
+        let trimNS = trimPage.view.string as NSString
+        let withNewline = trimNS.range(of: "goes on\n")
+        trimPage.view.setSelectedRange(withNewline)
+        _ = trimPage.controller.addComment(text: "Trimmed", author: "tester", date: stamp, timeZone: utc, id: "aa1234")
+        expect(trimPage.saved.contains("that <!--c:aa1234-->goes on<!--/c:aa1234-->\nand **here**"),
+               "addComment trims trailing newline so closing marker never starts a line", trimPage.saved)
+
+        let trimLeadPage = Page(trimSrc)
+        trimLeadPage.controller.setEditing(false)
+        trimLeadPage.view.setSelectedRange((trimLeadPage.view.string as NSString).range(of: "\nand here "))
+        _ = trimLeadPage.controller.addComment(text: "Trim lead", author: "tester", date: stamp, timeZone: utc, id: "bb5678")
+        expect(trimLeadPage.saved.contains("goes on\n<span></span><!--c:bb5678-->and **here**<!--/c:bb5678--> the"),
+               "addComment trims leading newline and trailing space and shields the resulting line-start marker", trimLeadPage.saved)
+
+        // Unrelated user `<span></span>` in the same file stays untouched on Add, Resolve, and Export.
+        let userSpanMD = "Keep <span></span> here.\n\n**First** words.\n"
+        let userSpanPage = Page(userSpanMD)
+        userSpanPage.controller.setEditing(false)
+        userSpanPage.view.setSelectedRange((userSpanPage.view.string as NSString).range(of: "First"))
+        _ = userSpanPage.controller.addComment(text: "Keep user span", author: "tester", date: stamp, timeZone: utc, id: "cc9900")
+        expect(userSpanPage.saved.contains("Keep <span></span> here.\n\n<span></span><!--c:cc9900-->**First**<!--/c:cc9900--> words.\n"),
+               "unrelated user <span></span> stays intact when a shielded comment is added", userSpanPage.saved)
+        _ = userSpanPage.controller.resolveComment(id: "cc9900")
+        expectSaved(userSpanPage, userSpanMD, "Resolve removes only the comment's own <span></span> and leaves user <span></span> intact")
+
+        // Bare marker at a line's start WITHOUT `<span></span>` (hand-written or morning's build) is still read,
+        // hidden on the page, and resolved cleanly.
+        let bare = "<!--c:old123-->**The build** takes<!--/c:old123--> about four minutes.\n\n<!-- hashbrown:comments\nold123 · tester · 2026-12-09 · Legacy\n-->\n"
+        let barePage = Page(bare)
+        expect(barePage.controller.widgets.liveViews.compactMap { $0 as? HTMLBlockView }.isEmpty
+               && barePage.view.commentSpans.map(\.id) == ["old123"],
+               "bare line-start marker without <span></span> is still read and washed on the page")
+        expect(barePage.controller.resolveComment(id: "old123"), "bare line-start marker still resolves")
+        expectSaved(barePage, "**The build** takes about four minutes.\n", "resolving a bare line-start marker restores clean Markdown")
+
+        // Arrow keys and Backspace around a shielded marker at paragraph start stay on visible characters.
+        let arrowShield = Page(MarkdownComments.add(in: "**The build** takes four minutes.\n", range: "**The build** takes four minutes.\n".range(of: "**The build**")!, text: "Start", author: "tester", date: stamp, timeZone: utc, id: "ee1122").text)
+        let arrowWin = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 800, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        arrowWin.isReleasedWhenClosed = false
+        arrowWin.contentView = arrowShield.view
+        arrowWin.makeFirstResponder(arrowShield.view)
+        defer { arrowWin.contentView = nil; arrowWin.close() }
+        arrowShield.view.layoutManager?.ensureLayout(for: arrowShield.view.textContainer!)
+        let shieldStr = "<span></span><!--c:ee1122-->"
+        let openRange = (arrowShield.view.string as NSString).range(of: shieldStr)
+        arrowShield.view.setSelectedRange(NSRange(location: NSMaxRange(openRange), length: 0))
+        arrowShield.view.moveLeft(nil)
+        expect(arrowShield.view.selectedRange().location == NSMaxRange(openRange),
+               "← at the first visible letter after a document-start shielded marker does not step behind the hidden marker",
+               "got \(arrowShield.view.selectedRange().location), expected \(NSMaxRange(openRange))")
+        arrowShield.view.deleteBackward(nil)
+        expect(arrowShield.view.string.hasPrefix(shieldStr + "The build"),
+               "Backspace at the first visible letter after a document-start shielded marker leaves the marker intact",
+               arrowShield.view.string)
+
+        // Quote bar beside a quote that opens with a shielded marker stays on the quote line (never bleeds into the previous block).
+        let listThenQuote = "- Item two\n\n> <span></span><!--c:dd4455-->**Quoted** words<!--/c:dd4455--> in a quote\n\n<!-- hashbrown:comments\ndd4455 · tester · 2026-12-09 09:30 · Check quote\n-->\n"
+        let lqPage = Page(listThenQuote)
+        lqPage.view.setFrameSize(NSSize(width: 900, height: 400))
+        lqPage.view.layoutManager?.ensureLayout(for: lqPage.view.textContainer!)
+        let bars = lqPage.view.quoteBars(in: NSRange(location: 0, length: (lqPage.view.string as NSString).length))
+        let wash = lqPage.view.commentWashRects(for: "dd4455")
+        expect(bars.count == 1 && !wash.isEmpty && abs(bars[0].minY - wash[0].minY) < 4 && bars[0].height < wash[0].height + 10,
+               "quote bar beside a line-start shielded comment stays on the quote line and never bleeds into the block above",
+               "bars=\(bars) wash=\(wash)")
+    }
+
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
     /// its settings, `Application Support/Hashbrown/ql.json` and the sidebar's record in Caches, and a check
     /// run wrote all three into the home of whoever ran it: Quick Look then read the checks' settings, not
@@ -9837,6 +10045,7 @@ import WebKit
             checkCommentReplyAndResolve()
             checkCommentsStripped()
             checkCommentReviewFixes()
+            checkCommentLineStartShield()
             exit(failures == 0 ? 0 : 1)
         }
         // `--random-edits 200`: the random edits that many times over, stopping at the first disagreement
@@ -10197,6 +10406,7 @@ import WebKit
         checkCommentReplyAndResolve()
         checkCommentsStripped()
         checkCommentReviewFixes()
+        checkCommentLineStartShield()
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser

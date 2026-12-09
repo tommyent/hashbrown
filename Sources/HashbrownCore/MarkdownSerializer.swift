@@ -60,10 +60,10 @@ public enum MarkdownSerializer {
             // at levels 1 and 2; deeper ones have the break made a space.
             let text = serializeInlines(inlines)
             guard text.contains("\n") else { return String(repeating: "#", count: level) + " " + text }
-            if level <= 2 { return text + "\n" + String(repeating: level == 1 ? "=" : "-", count: 3) }
+            if level <= 2 { return MarkdownComments.shieldLineStartMarkers(in: text) + "\n" + String(repeating: level == 1 ? "=" : "-", count: 3) }
             return String(repeating: "#", count: level) + " " + text.replacingOccurrences(of: "\n", with: " ")
         case .paragraph(_, let inlines):
-            return serializeInlines(inlines)
+            return MarkdownComments.shieldLineStartMarkers(in: serializeInlines(inlines))
         case .list(_, let ordered, let start, let items):
             return serializeList(items, ordered: ordered, start: start, indent: indent)
         case .quote(_, let blocks):
@@ -104,7 +104,10 @@ public enum MarkdownSerializer {
             } else {
                 marker = "-"
             }
-            let text = serializeInlines(item.inlines).replacingOccurrences(of: "\n", with: "\n\(indent)  ")
+            let text = MarkdownComments.shieldLineStartMarkers(
+                in: serializeInlines(item.inlines),
+                shieldFirstLine: item.checked == nil
+            ).replacingOccurrences(of: "\n", with: "\n\(indent)  ")
             var chunk = "\(indent)\(marker) \(text)"
             if !item.children.isEmpty {
                 let nested = item.children.map { child -> String in

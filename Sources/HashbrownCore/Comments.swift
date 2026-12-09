@@ -41,6 +41,9 @@ public enum MarkdownComments {
     public static let blockHeader = "<!-- hashbrown:comments"
     public static let blockFooter = "-->"
     public static let fieldSeparator = " \u{00B7} "
+    /// Written straight before an opening comment marker whenever that marker would start a line
+    /// (after indentation and list/quote markers), so GitHub parses the line as prose instead of an HTML block.
+    public static let lineStartShield = "<span></span>"
 
     // MARK: - IDs, markers, dates, escaping
 
@@ -49,9 +52,13 @@ public enum MarkdownComments {
         !id.isEmpty && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
     }
 
-    /// Parses an exact inline comment marker (`<!--c:ID-->` or `<!--/c:ID-->`).
+    /// Parses an exact inline comment marker (`<!--c:ID-->`, `<span></span><!--c:ID-->`, or `<!--/c:ID-->`).
     public static func parseMarker(_ raw: String) -> (id: String, closing: Bool)? {
         guard raw.hasSuffix("-->") else { return nil }
+        if raw.hasPrefix(lineStartShield + "<!--c:") {
+            let id = String(raw.dropFirst(lineStartShield.count + 6).dropLast(3))
+            return isValidID(id) ? (id, false) : nil
+        }
         if raw.hasPrefix("<!--c:") {
             let id = String(raw.dropFirst(6).dropLast(3))
             return isValidID(id) ? (id, false) : nil
@@ -67,15 +74,162 @@ public enum MarkdownComments {
         parseMarker(raw) != nil
     }
 
-    /// True when `line` (after up to 3 leading spaces) begins with an inline comment marker, so `HTMLBlockStart`
-    /// keeps the line in a paragraph rather than turning it into a raw HTML block.
+    /// True when `line` (after up to 3 leading spaces) begins with an inline comment marker (with or without
+    /// `<span></span>`), so `HTMLBlockStart` keeps the line in a paragraph rather than turning it into a raw HTML block.
     public static func isCommentMarkerStart(_ line: String) -> Bool {
         let indent = line.prefix { $0 == " " }.count
         guard indent < 4 else { return false }
         let rest = line.dropFirst(indent)
+        if rest.hasPrefix(lineStartShield) {
+            let afterShield = rest.dropFirst(lineStartShield.count)
+            guard afterShield.hasPrefix("<!--c:"),
+                  let end = afterShield.range(of: "-->") else { return false }
+            return parseMarker(String(rest[..<end.upperBound])) != nil
+        }
         guard rest.hasPrefix("<!--c:") || rest.hasPrefix("<!--/c:"),
               let end = rest.range(of: "-->") else { return false }
         return parseMarker(String(rest[..<end.upperBound])) != nil
+    }
+
+    /// True when inserting `<!--c:ID-->` at `index` in `text` would place the marker as the first content on its line
+    /// (after indentation and any enclosing quote or list markers), where GitHub would read `<!--` as an HTML block.
+    public static func needsLineStartShield(at index: String.Index, in text: String) -> Bool {
+        var lineStart = index
+        while lineStart > text.startIndex {
+            let prev = text.index(before: lineStart)
+            let ch = text[prev]
+            if ch == "\n" || ch == "\r" || ch == "\r\n" { break }
+            lineStart = prev
+        }
+        if lineStart == text.startIndex, lineStart < index, text[lineStart] == "\u{feff}" {
+            lineStart = text.index(after: lineStart)
+        }
+        return isLineStartPrefix(text[lineStart..<index])
+    }
+
+    /// True when `prefix` consists solely of indentation and enclosing quote (`>`) / list (`- `, `* `, `+ `, `1. `, `1) `) markers.
+    private static func isLineStartPrefix(_ prefix: Substring) -> Bool {
+        var rest = prefix
+        while true {
+            rest = rest.drop { $0 == " " || $0 == "\t" }
+            if rest.isEmpty { return true }
+            if rest.first == ">" {
+                rest = rest.dropFirst()
+                if rest.first == " " || rest.first == "\t" { rest = rest.dropFirst() }
+                continue
+            }
+            if let ch = rest.first, ch == "-" || ch == "+" || ch == "*" {
+                let after = rest.dropFirst()
+                if after.first == " " || after.first == "\t" {
+                    rest = after.dropFirst()
+                    continue
+                }
+                return false
+            }
+            var cursor = rest.startIndex
+            var digits = 0
+            while cursor < rest.endIndex, rest[cursor].isASCII, rest[cursor].isNumber, digits < 10 {
+                digits += 1
+                cursor = rest.index(after: cursor)
+            }
+            if digits >= 1, digits <= 9, cursor < rest.endIndex,
+               rest[cursor] == "." || rest[cursor] == ")" {
+                let afterMark = rest.index(after: cursor)
+                if afterMark < rest.endIndex, rest[afterMark] == " " || rest[afterMark] == "\t" {
+                    rest = rest[rest.index(after: afterMark)...]
+                    continue
+                }
+            }
+            return false
+        }
+    }
+
+    /// Ensures no bare `<!--c:ID-->` opening marker (outside inline code spans) starts a line in serialized
+    /// inline Markdown (`paragraph`, `list` item body, or setext `heading`).
+    public static func shieldLineStartMarkers(in text: String, shieldFirstLine: Bool = true) -> String {
+        guard text.contains("<!--c:") else { return text }
+        var insertPoints: [String.Index] = []
+        var lineNumber = 0
+        var i = text.startIndex
+        while i < text.endIndex {
+            let ch = text[i]
+            if ch == "\r\n" || ch == "\n" || ch == "\r" {
+                lineNumber += 1
+                i = text.index(after: i)
+                continue
+            }
+            if ch == "\\" {
+                let next = text.index(after: i)
+                if next < text.endIndex {
+                    let escaped = text[next]
+                    if escaped == "\r\n" || escaped == "\n" || escaped == "\r" { lineNumber += 1 }
+                    i = text.index(after: next)
+                } else {
+                    i = text.endIndex
+                }
+                continue
+            }
+            if ch == "`" {
+                var runEnd = i
+                var count = 0
+                while runEnd < text.endIndex, text[runEnd] == "`" {
+                    count += 1
+                    runEnd = text.index(after: runEnd)
+                }
+                var j = runEnd
+                var scanLines = lineNumber
+                var closed: (index: String.Index, line: Int)?
+                while j < text.endIndex {
+                    let c = text[j]
+                    if c == "\r\n" || c == "\n" || c == "\r" {
+                        scanLines += 1
+                        j = text.index(after: j)
+                    } else if c == "`" {
+                        var closeEnd = j
+                        var closeCount = 0
+                        while closeEnd < text.endIndex, text[closeEnd] == "`" {
+                            closeCount += 1
+                            closeEnd = text.index(after: closeEnd)
+                        }
+                        if closeCount == count {
+                            closed = (closeEnd, scanLines)
+                            break
+                        }
+                        j = closeEnd
+                    } else {
+                        j = text.index(after: j)
+                    }
+                }
+                if let closed {
+                    lineNumber = closed.line
+                    i = closed.index
+                } else {
+                    i = runEnd
+                }
+                continue
+            }
+            if ch == "<" {
+                let slice = text[i...]
+                if slice.hasPrefix("<!--c:"), let end = slice.range(of: "-->") {
+                    let raw = String(slice[..<end.upperBound])
+                    if !raw.contains("\n") && !raw.contains("\r"),
+                       parseMarker(raw)?.closing == false,
+                       (lineNumber > 0 || shieldFirstLine),
+                       needsLineStartShield(at: i, in: text) {
+                        insertPoints.append(i)
+                    }
+                    i = end.upperBound
+                    continue
+                }
+            }
+            i = text.index(after: i)
+        }
+        guard !insertPoints.isEmpty else { return text }
+        var out = text
+        for point in insertPoints.reversed() {
+            out.insert(contentsOf: lineStartShield, at: point)
+        }
+        return out
     }
 
     /// True when `source` is a `<!-- hashbrown:comments … -->` raw HTML block.
@@ -274,8 +428,10 @@ public enum MarkdownComments {
 
     // MARK: - Editing comments (byte-preserving)
 
-    /// Wraps `range` in `<!--c:ID-->` and `<!--/c:ID-->` and adds the entry to the trailing comments block,
-    /// leaving every other byte in `text` untouched.
+    /// Wraps `range` (trimmed of leading and trailing whitespace so markers never wrap edge whitespace and
+    /// closing markers never start a line) in `<!--c:ID-->` (preceded by `<span></span>` when the opening marker
+    /// would be first on its line) and `<!--/c:ID-->`, and adds the entry to the comments block, leaving every
+    /// other byte in `text` untouched.
     public static func add(in text: String, range: Range<String.Index>, text commentText: String,
                            author: String = NSUserName(), date: Date = Date(), timeZone: TimeZone = .current,
                            id: String? = nil) -> (text: String, id: String) {
@@ -285,14 +441,29 @@ public enum MarkdownComments {
         } else {
             chosenID = generateID(avoiding: existingIDs(in: text))
         }
-        let openTag = "<!--c:\(chosenID)-->"
+        var lower = range.lowerBound
+        var upper = range.upperBound
+        while lower < upper, text[lower].isWhitespace {
+            lower = text.index(after: lower)
+        }
+        while upper > lower {
+            let prev = text.index(before: upper)
+            if text[prev].isWhitespace {
+                upper = prev
+            } else {
+                break
+            }
+        }
+        let targetRange = lower < upper ? lower..<upper : range
+        let shield = needsLineStartShield(at: targetRange.lowerBound, in: text) ? lineStartShield : ""
+        let openTag = shield + "<!--c:\(chosenID)-->"
         let closeTag = "<!--/c:\(chosenID)-->"
         let lineText = formatEntryLine(id: chosenID, author: author, date: formatDate(date, timeZone: timeZone), text: commentText)
 
         // Apply edits from back to front so earlier indices stay valid.
         var out = appendingEntry(to: text, id: chosenID, formattedLine: lineText)
-        let upperOffset = text.distance(from: text.startIndex, to: range.upperBound)
-        let lowerOffset = text.distance(from: text.startIndex, to: range.lowerBound)
+        let upperOffset = text.distance(from: text.startIndex, to: targetRange.upperBound)
+        let lowerOffset = text.distance(from: text.startIndex, to: targetRange.lowerBound)
         let outUpper = out.index(out.startIndex, offsetBy: upperOffset)
         out.insert(contentsOf: closeTag, at: outUpper)
         let outLower = out.index(out.startIndex, offsetBy: lowerOffset)
@@ -325,12 +496,22 @@ public enum MarkdownComments {
         let document = MDDocument.parse(text)
         let lines = lineRanges(in: text)
         let block = commentsBlock(in: text, document: document, lines: lines)
-        let markers = scanMarkers(in: text, document: document, lines: lines, commentsBlockID: block?.blockID)
-            .filter { $0.id == id }
+        let allMarkers = scanMarkers(in: text, document: document, lines: lines, commentsBlockID: block?.blockID)
+        let markers = allMarkers.filter { $0.id == id }
         let matchingBlockLines = block?.lines.filter { $0.parsed?.id == id } ?? []
         guard !markers.isEmpty || !matchingBlockLines.isEmpty else { return nil }
 
-        var removals: [Range<String.Index>] = markers.map(\.range)
+        var removals: [Range<String.Index>] = markers.map { hit in
+            // If this opening marker carries `<span></span>` at a line start and another comment's opening marker
+            // immediately follows it, leave `<span></span>` behind so the surviving marker still doesn't start a line.
+            if !hit.closing,
+               text[hit.range].hasPrefix(lineStartShield),
+               needsLineStartShield(at: hit.range.lowerBound, in: text),
+               allMarkers.contains(where: { !$0.closing && $0.id != id && $0.range.lowerBound == hit.range.upperBound }) {
+                return text.index(hit.range.lowerBound, offsetBy: lineStartShield.count)..<hit.range.upperBound
+            }
+            return hit.range
+        }
         if let block, !matchingBlockLines.isEmpty {
             let remaining = block.lines.filter { $0.parsed?.id != id }
             if remaining.allSatisfy({ text[$0.line.content].trimmingCharacters(in: .whitespaces).isEmpty }) {
@@ -655,6 +836,18 @@ public enum MarkdownComments {
             }
             if ch == "<" {
                 let slice = text[i..<range.upperBound]
+                if slice.hasPrefix(lineStartShield) {
+                    let afterShield = slice.dropFirst(lineStartShield.count)
+                    if afterShield.hasPrefix("<!--c:"),
+                       let end = afterShield.range(of: "-->") {
+                        let raw = String(slice[..<end.upperBound])
+                        if !raw.contains("\n") && !raw.contains("\r"), let parsed = parseMarker(raw) {
+                            hits.append(MarkerHit(id: parsed.id, closing: false, range: i..<end.upperBound, line: lineNumber))
+                            i = end.upperBound
+                            continue
+                        }
+                    }
+                }
                 if (slice.hasPrefix("<!--c:") || slice.hasPrefix("<!--/c:")),
                    let end = slice.range(of: "-->") {
                     let raw = String(slice[..<end.upperBound])
