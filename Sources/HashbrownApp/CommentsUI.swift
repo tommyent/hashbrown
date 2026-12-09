@@ -214,6 +214,16 @@ extension HBTextView {
         return nil
     }
 
+    /// Hit-tests washed comment spans at a point in view coordinates, preferring the innermost span when nested.
+    func commentSpanHit(at point: NSPoint) -> String? {
+        for span in commentSpans.sorted(by: { $0.textRange.length < $1.textRange.length }) {
+            if commentWashRects(for: span).contains(where: { $0.contains(point) }) {
+                return span.id
+            }
+        }
+        return nil
+    }
+
     /// Draws the soft theme wash behind commented words and small comment icons in the right margin.
     func drawComments(in dirtyRect: NSRect, visible: NSRange) {
         guard let page, !commentSpans.isEmpty else { return }
@@ -278,10 +288,50 @@ extension HBTextView {
         }
     }
 
-    /// Opens the comment thread popover for `id` (implemented in Item 5).
+    /// Opens the comment thread popover for `id`, anchored beside its margin icon (or washed words).
     @discardableResult
     func openComment(id: String) -> Bool {
-        false
+        guard let page, let comment = page.comment(id: id), comment.hasEntries else { return false }
+        page.closeCommentPopover()
+        page.activeCommentID = id
+
+        let anchorRect = commentIconRect(for: id)
+            ?? commentWashRects(for: id).first
+            ?? NSRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.appearance = NSAppearance(named: page.theme.isDark ? .darkAqua : .aqua)
+        let delegate = CommentPopoverDelegate { [weak page, weak popover] in
+            guard let page else { return }
+            if page.activeCommentPopover === popover {
+                page.activeCommentPopover = nil
+                page.activeCommentID = nil
+            }
+        }
+        popover.delegate = delegate
+
+        let controller = CommentThreadViewController(
+            comment: comment,
+            theme: page.theme,
+            onReply: { [weak page] text, refresh in
+                guard let page, page.replyToComment(id: id, text: text) else { return }
+                if let updated = page.comment(id: id) {
+                    refresh(updated)
+                }
+            },
+            onResolve: { [weak page] in
+                _ = page?.resolveComment(id: id)
+            },
+            onCancel: { [weak popover] in
+                popover?.close()
+            }
+        )
+        controller.popoverDelegateHolder = delegate
+        popover.contentViewController = controller
+        page.activeCommentPopover = popover
+        popover.show(relativeTo: anchorRect, of: self, preferredEdge: .maxX)
+        return true
     }
 }
 
@@ -660,6 +710,46 @@ extension PageController {
         popover.show(relativeTo: anchorRect, of: textView, preferredEdge: .maxY)
         controller.focusInput()
     }
+
+    func closeCommentPopover() {
+        activeCommentPopover?.close()
+        activeCommentPopover = nil
+        activeCommentID = nil
+    }
+
+    /// Author label shown in the app: `"You"` for the signed-in account's short name, otherwise verbatim.
+    static func displayAuthor(_ author: String) -> String {
+        author == NSUserName() ? "You" : author
+    }
+
+    /// Appends a reply to comment `id`, marking the window edited and registering one Undo step.
+    @discardableResult
+    func replyToComment(id: String, text: String, author: String = NSUserName(),
+                        date: Date = Date(), timeZone: TimeZone = .current) -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, kind == .markdown, !lossy else { return false }
+        guard let updated = MarkdownComments.reply(
+            in: rawText,
+            id: id,
+            text: body,
+            author: author,
+            date: date,
+            timeZone: timeZone
+        ) else { return false }
+        applyCommentEdit(updated, name: "Reply to Comment")
+        return true
+    }
+
+    /// Resolves comment `id` (removes its markers, its entries, and the comments block when empty),
+    /// marking the window edited and registering one Undo step.
+    @discardableResult
+    func resolveComment(id: String) -> Bool {
+        guard kind == .markdown, !lossy else { return false }
+        guard let updated = MarkdownComments.resolve(in: rawText, id: id) else { return false }
+        if activeCommentID == id { closeCommentPopover() }
+        applyCommentEdit(updated, name: "Resolve Comment")
+        return true
+    }
 }
 
 /// Keeps the popover delegate alive while the popover is shown and notifies the controller on close.
@@ -850,5 +940,257 @@ final class CommentComposerViewController: NSViewController, NSTextViewDelegate 
         let trimmed = inputView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         onSubmit(trimmed)
+    }
+}
+
+/// Flipped container so scrollable comment threads lay out from top to bottom.
+private final class FlippedStackHost: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// Popover content view controller showing a comment thread (author, date, text), a reply field, and Resolve.
+final class CommentThreadViewController: NSViewController, NSTextViewDelegate {
+    private var comment: DocumentComment
+    private let theme: HBTheme
+    private let onReply: (String, @escaping (DocumentComment) -> Void) -> Void
+    private let onResolve: () -> Void
+    private let onCancel: () -> Void
+    var popoverDelegateHolder: CommentPopoverDelegate?
+
+    private let entriesScroll = NSScrollView()
+    private let entriesHost = FlippedStackHost()
+    private let entriesStack = NSStackView()
+    private var entriesHeightConstraint: NSLayoutConstraint?
+    private let replyView = CommentInputTextView()
+    private let replyButton = NSButton()
+
+    init(comment: DocumentComment, theme: HBTheme,
+         onReply: @escaping (String, @escaping (DocumentComment) -> Void) -> Void,
+         onResolve: @escaping () -> Void,
+         onCancel: @escaping () -> Void) {
+        self.comment = comment
+        self.theme = theme
+        self.onReply = onReply
+        self.onResolve = onResolve
+        self.onCancel = onCancel
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let width: CGFloat = 340
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 260))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = theme.paper.cgColor
+
+        let quoted = comment.words ?? ""
+        let quoteLabel = NSTextField(wrappingLabelWithString: quoted.isEmpty ? "Comment" : "“\(quoted)”")
+        quoteLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        quoteLabel.textColor = theme.muted
+        quoteLabel.maximumNumberOfLines = 2
+        quoteLabel.lineBreakMode = .byTruncatingTail
+        quoteLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let topRule = NSBox()
+        topRule.boxType = .custom
+        topRule.borderWidth = 0
+        topRule.fillColor = theme.tableLine
+        topRule.translatesAutoresizingMaskIntoConstraints = false
+
+        entriesScroll.hasVerticalScroller = true
+        entriesScroll.autohidesScrollers = true
+        entriesScroll.borderType = .noBorder
+        entriesScroll.drawsBackground = false
+        entriesScroll.translatesAutoresizingMaskIntoConstraints = false
+
+        entriesStack.orientation = .vertical
+        entriesStack.alignment = .leading
+        entriesStack.spacing = 10
+        entriesStack.translatesAutoresizingMaskIntoConstraints = false
+
+        entriesHost.translatesAutoresizingMaskIntoConstraints = false
+        entriesHost.addSubview(entriesStack)
+        entriesScroll.documentView = entriesHost
+
+        let replyScroll = NSScrollView()
+        replyScroll.hasVerticalScroller = true
+        replyScroll.borderType = .noBorder
+        replyScroll.drawsBackground = true
+        replyScroll.backgroundColor = theme.codeBackground
+        replyScroll.wantsLayer = true
+        replyScroll.layer?.cornerRadius = 6
+        replyScroll.layer?.borderWidth = 1
+        replyScroll.layer?.borderColor = theme.tableLine.cgColor
+        replyScroll.translatesAutoresizingMaskIntoConstraints = false
+
+        replyView.isRichText = false
+        replyView.isEditable = true
+        replyView.isSelectable = true
+        replyView.allowsUndo = true
+        replyView.drawsBackground = false
+        replyView.font = NSFont.systemFont(ofSize: 13)
+        replyView.textColor = theme.ink
+        replyView.insertionPointColor = theme.accent
+        replyView.placeholderText = "Reply…"
+        replyView.placeholderColor = theme.muted.withAlphaComponent(0.75)
+        replyView.textContainerInset = NSSize(width: 6, height: 6)
+        replyView.isVerticallyResizable = true
+        replyView.isHorizontallyResizable = false
+        replyView.autoresizingMask = [.width]
+        replyView.textContainer?.widthTracksTextView = true
+        replyView.delegate = self
+        replyView.onSubmit = { [weak self] in self?.submitReply() }
+        replyView.onCancel = { [weak self] in self?.onCancel() }
+        replyView.setAccessibilityLabel("Reply text")
+        replyScroll.documentView = replyView
+
+        let resolveButton = NSButton(title: "Resolve", target: self, action: #selector(resolvePressed))
+        resolveButton.bezelStyle = .rounded
+        resolveButton.translatesAutoresizingMaskIntoConstraints = false
+
+        replyButton.title = "Reply"
+        replyButton.bezelStyle = .rounded
+        replyButton.keyEquivalent = ""
+        replyButton.target = self
+        replyButton.action = #selector(replyPressed)
+        replyButton.isEnabled = false
+        replyButton.translatesAutoresizingMaskIntoConstraints = false
+
+        root.addSubview(quoteLabel)
+        root.addSubview(topRule)
+        root.addSubview(entriesScroll)
+        root.addSubview(replyScroll)
+        root.addSubview(resolveButton)
+        root.addSubview(replyButton)
+
+        let heightConstraint = entriesScroll.heightAnchor.constraint(equalToConstant: 80)
+        entriesHeightConstraint = heightConstraint
+
+        NSLayoutConstraint.activate([
+            root.widthAnchor.constraint(equalToConstant: width),
+
+            quoteLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            quoteLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            quoteLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+
+            topRule.topAnchor.constraint(equalTo: quoteLabel.bottomAnchor, constant: 8),
+            topRule.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            topRule.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            topRule.heightAnchor.constraint(equalToConstant: 1),
+
+            entriesScroll.topAnchor.constraint(equalTo: topRule.bottomAnchor, constant: 10),
+            entriesScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            entriesScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            heightConstraint,
+
+            entriesHost.widthAnchor.constraint(equalTo: entriesScroll.contentView.widthAnchor),
+            entriesStack.topAnchor.constraint(equalTo: entriesHost.topAnchor),
+            entriesStack.leadingAnchor.constraint(equalTo: entriesHost.leadingAnchor),
+            entriesStack.trailingAnchor.constraint(equalTo: entriesHost.trailingAnchor),
+            entriesStack.bottomAnchor.constraint(equalTo: entriesHost.bottomAnchor),
+
+            replyScroll.topAnchor.constraint(equalTo: entriesScroll.bottomAnchor, constant: 10),
+            replyScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            replyScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            replyScroll.heightAnchor.constraint(equalToConstant: 56),
+
+            resolveButton.topAnchor.constraint(equalTo: replyScroll.bottomAnchor, constant: 10),
+            resolveButton.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            resolveButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+
+            replyButton.centerYAnchor.constraint(equalTo: resolveButton.centerYAnchor),
+            replyButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+        ])
+
+        view = root
+        rebuildEntries()
+    }
+
+    func reload(comment updated: DocumentComment) {
+        comment = updated
+        rebuildEntries()
+        // Scroll to the newest reply.
+        entriesHost.layoutSubtreeIfNeeded()
+        entriesScroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, entriesHost.bounds.height - entriesScroll.contentView.bounds.height)))
+        entriesScroll.reflectScrolledClipView(entriesScroll.contentView)
+    }
+
+    private func rebuildEntries() {
+        for sub in entriesStack.arrangedSubviews {
+            entriesStack.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
+        let contentWidth: CGFloat = 316
+        for (idx, entry) in comment.entries.enumerated() {
+            if idx > 0 {
+                let divider = NSBox()
+                divider.boxType = .custom
+                divider.borderWidth = 0
+                divider.fillColor = theme.tableLine.withAlphaComponent(0.6)
+                divider.translatesAutoresizingMaskIntoConstraints = false
+                entriesStack.addArrangedSubview(divider)
+                NSLayoutConstraint.activate([
+                    divider.widthAnchor.constraint(equalToConstant: contentWidth),
+                    divider.heightAnchor.constraint(equalToConstant: 1),
+                ])
+            }
+            let item = NSStackView()
+            item.orientation = .vertical
+            item.alignment = .leading
+            item.spacing = 3
+            item.translatesAutoresizingMaskIntoConstraints = false
+
+            let meta = NSMutableAttributedString()
+            meta.append(NSAttributedString(string: PageController.displayAuthor(entry.author), attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                .foregroundColor: theme.ink
+            ]))
+            meta.append(NSAttributedString(string: " · \(entry.date)", attributes: [
+                .font: NSFont.systemFont(ofSize: 11),
+                .foregroundColor: theme.muted
+            ]))
+            let metaLabel = NSTextField(labelWithAttributedString: meta)
+            metaLabel.lineBreakMode = .byTruncatingTail
+
+            let bodyLabel = NSTextField(wrappingLabelWithString: entry.text)
+            bodyLabel.font = NSFont.systemFont(ofSize: 13)
+            bodyLabel.textColor = theme.ink
+            bodyLabel.isSelectable = true
+            bodyLabel.preferredMaxLayoutWidth = contentWidth
+
+            item.addArrangedSubview(metaLabel)
+            item.addArrangedSubview(bodyLabel)
+            entriesStack.addArrangedSubview(item)
+            item.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+        }
+        entriesHost.layoutSubtreeIfNeeded()
+        let natural = entriesStack.fittingSize.height
+        entriesHeightConstraint?.constant = min(max(natural, 44), 240)
+    }
+
+    func textDidChange(_ notification: Notification) {
+        replyButton.isEnabled = !replyView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        replyView.needsDisplay = true
+    }
+
+    @objc private func replyPressed() {
+        submitReply()
+    }
+
+    @objc private func resolvePressed() {
+        onResolve()
+    }
+
+    private func submitReply() {
+        let trimmed = replyView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onReply(trimmed) { [weak self] updated in
+            guard let self else { return }
+            self.replyView.string = ""
+            self.replyButton.isEnabled = false
+            self.replyView.needsDisplay = true
+            self.reload(comment: updated)
+        }
     }
 }

@@ -9439,6 +9439,100 @@ import WebKit
         _ = (window, editWindow, fmtWindow, widWindow)
     }
 
+    /// Item 5: reading, answering, and resolving comments through the same calls the popover makes,
+    /// with author display ("You" for NSUserName()), hit-testing on washed words, and single-step Undo/Redo.
+    static func checkCommentReplyAndResolve() {
+        let original = """
+        Keep _underscore_ untouched.
+
+        The build takes <!--c:7f3a1b-->about four minutes<!--/c:7f3a1b--> on a laptop.
+
+        <!-- hashbrown:comments
+        7f3a1b · \(NSUserName()) · 2026-12-09 07:31 · Is that with a cold cache?
+        -->
+
+        """
+        let page = Page(original)
+        page.controller.setEditing(false)
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = page.view
+        let doc = NSDocument()
+        doc.addWindowController(NSWindowController(window: window))
+        NSDocumentController.shared.addDocument(doc)
+        defer { NSDocumentController.shared.removeDocument(doc) }
+        window.makeFirstResponder(page.view)
+        page.view.setFrameSize(NSSize(width: 900, height: 600))
+        page.view.layoutManager?.ensureLayout(for: page.view.textContainer!)
+
+        // Author display: current user shows as "You"; other authors show verbatim.
+        expect(PageController.displayAuthor(NSUserName()) == "You", "current account author displays as You",
+               PageController.displayAuthor(NSUserName()))
+        expect(PageController.displayAuthor("claude") == "claude", "other authors display verbatim",
+               PageController.displayAuthor("claude"))
+
+        // Clicking on washed words hit-tests to the comment ID.
+        let wash = page.view.commentWashRects(for: "7f3a1b")
+        let midPoint = wash.first.map { NSPoint(x: $0.midX, y: $0.midY) } ?? .zero
+        expect(page.view.commentSpanHit(at: midPoint) == "7f3a1b",
+               "a point inside commented words hit-tests to the comment ID",
+               "\(String(describing: page.view.commentSpanHit(at: midPoint)))")
+
+        var cal = Calendar(identifier: .gregorian)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = utc
+        let replyTime = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 7, minute: 45))!
+
+        // Answering appends a reply line, marks window edited, preserves untouched blocks, and is 1 Undo step.
+        let replied = page.controller.replyToComment(id: "7f3a1b", text: "Yes, cold cache.\nWarm is 40s.", author: "claude", date: replyTime, timeZone: utc)
+        let afterReply = """
+        Keep _underscore_ untouched.
+
+        The build takes <!--c:7f3a1b-->about four minutes<!--/c:7f3a1b--> on a laptop.
+
+        <!-- hashbrown:comments
+        7f3a1b · \(NSUserName()) · 2026-12-09 07:31 · Is that with a cold cache?
+        7f3a1b · claude · 2026-12-09 07:45 · Yes, cold cache.\\nWarm is 40s.
+        -->
+
+        """
+        expect(replied, "replyToComment succeeds for an existing ID")
+        expectSaved(page, afterReply, "replying appends the escaped entry and leaves every other block untouched")
+        expect(doc.isDocumentEdited, "replying marks the window edited")
+        expect(page.controller.comment(id: "7f3a1b")?.entries.count == 2, "comment entries update after reply",
+               "\(page.controller.comment(id: "7f3a1b")?.entries.count ?? 0)")
+
+        // Unknown ID fails cleanly without changing bytes.
+        expect(!page.controller.replyToComment(id: "nope00", text: "ignored", author: "claude", date: replyTime, timeZone: utc),
+               "replyToComment returns false for an unknown ID")
+        expectSaved(page, afterReply, "failed reply leaves bytes untouched")
+
+        // Resolving removes markers, entries, and empty comments block; leaves every other block untouched.
+        let resolved = page.controller.resolveComment(id: "7f3a1b")
+        let afterResolve = """
+        Keep _underscore_ untouched.
+
+        The build takes about four minutes on a laptop.
+
+        """
+        expect(resolved, "resolveComment succeeds for an existing ID")
+        expectSaved(page, afterResolve, "resolving removes markers, entries, and empty block while keeping other blocks untouched")
+        expect(page.view.commentSpans.isEmpty, "resolving removes the wash and margin icon")
+
+        // Undo once restores the thread with both entries; Undo again restores the original single entry; Redo walks back.
+        _ = window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil)
+        expectSaved(page, afterReply, "one Undo after Resolve restores markers and full thread")
+        expect(page.view.commentSpans.map(\.id) == ["7f3a1b"], "and restores the wash and margin icon")
+
+        _ = window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil)
+        expectSaved(page, original, "second Undo restores the exact original bytes before the reply")
+
+        _ = window.firstResponder?.tryToPerform(Selector(("redo:")), with: nil)
+        expectSaved(page, afterReply, "Redo restores the reply")
+        _ = window.firstResponder?.tryToPerform(Selector(("redo:")), with: nil)
+        expectSaved(page, afterResolve, "second Redo resolves the comment again")
+        _ = window
+    }
+
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
     /// its settings, `Application Support/Hashbrown/ql.json` and the sidebar's record in Caches, and a check
     /// run wrote all three into the home of whoever ran it: Quick Look then read the checks' settings, not
@@ -9528,6 +9622,7 @@ import WebKit
             checkCommentsHidden()
             checkCommentMarks()
             checkCommentAdd()
+            checkCommentReplyAndResolve()
             exit(failures == 0 ? 0 : 1)
         }
         // `--random-edits 200`: the random edits that many times over, stopping at the first disagreement
@@ -9885,6 +9980,7 @@ import WebKit
         checkCommentsHidden()
         checkCommentMarks()
         checkCommentAdd()
+        checkCommentReplyAndResolve()
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser

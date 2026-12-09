@@ -2129,18 +2129,48 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let clickPoint = convert(event.locationInWindow, from: nil)
         if let page, page.showSource, let id = page.matchingRenderedBlock,
            let block = page.shown.order.first(where: { $0.id == id.uuidString }),
-           sourceMarkerRect(for: block.range).insetBy(dx: -4, dy: -2).contains(convert(event.locationInWindow, from: nil)) {
+           sourceMarkerRect(for: block.range).insetBy(dx: -4, dy: -2).contains(clickPoint) {
             page.jumpToRenderedMatch()
             return
         }
-        if let line = foldLine(at: convert(event.locationInWindow, from: nil)) {
+        if let line = foldLine(at: clickPoint) {
             page?.toggleFold(line: line)
             return
         }
-        if toggleTask(atIndex: characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))) { return }
+        if let commentID = commentIconHit(at: clickPoint) {
+            if page?.activeCommentID == commentID {
+                page?.closeCommentPopover()
+            } else {
+                openComment(id: commentID)
+            }
+            return
+        }
+        if toggleTask(atIndex: characterIndexForInsertion(at: clickPoint)) { return }
+        let wasOpenCommentID = page?.activeCommentID
+        let washedID = (event.clickCount == 1 && !commentSpans.isEmpty) ? commentSpanHit(at: clickPoint) : nil
+        let clickedLink = washedID != nil && hasLink(at: clickPoint)
         super.mouseDown(with: event)
+        if let washedID, !clickedLink, selectedRange().length == 0 {
+            if wasOpenCommentID == washedID {
+                page?.closeCommentPopover()
+            } else {
+                openComment(id: washedID)
+            }
+        }
+    }
+
+    private func hasLink(at point: NSPoint) -> Bool {
+        guard let storage = textStorage, storage.length > 0, let layoutManager, let textContainer else { return false }
+        let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        var fraction: CGFloat = 0
+        let glyphIdx = layoutManager.glyphIndex(for: containerPoint, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
+        guard glyphIdx < layoutManager.numberOfGlyphs else { return false }
+        let charIdx = layoutManager.characterIndexForGlyph(at: glyphIdx)
+        guard charIdx < storage.length else { return false }
+        return storage.attribute(.link, at: charIdx, effectiveRange: nil) != nil
     }
 
     // MARK: Typing, pasting and dropping
