@@ -5329,6 +5329,115 @@ import WebKit
         expect(reusedForBlank && doc3.fileURL == third && handedSidebars[third] == nil && WindowTabs.sidebar(of: win3) == expectedSidebar,
                "New File… from a blank Untitled tab takes that tab in place and keeps the sidebar",
                "reused \(reusedForBlank), doc3 \(doc3.fileURL?.lastPathComponent ?? "nil")")
+
+        // Case 4: live blank Untitled DocumentView (in Edit, nothing typed, as the tab row's + creates it):
+        // an empty Markdown page carries one synthetic block separator ("\n", HBKey.sep) in its text view,
+        // so page.hasText must be false and New File… must take that tab in place instead of opening another.
+        let liveBlank = folder.appendingPathComponent("live-blank.md")
+        let liveTyped = folder.appendingPathComponent("live-typed.md")
+        let liveSpace = folder.appendingPathComponent("live-space.md")
+        for file in [liveBlank, liveTyped, liveSpace] { try? Data().write(to: file) }
+        let welcomedBefore = UserDefaults.hashbrown.object(forKey: "HBWelcomed")
+        UserDefaults.hashbrown.set(true, forKey: "HBWelcomed")
+        defer {
+            if let welcomedBefore { UserDefaults.hashbrown.set(welcomedBefore, forKey: "HBWelcomed") }
+            else { UserDefaults.hashbrown.removeObject(forKey: "HBWelcomed") }
+            FolderTrees.shared.forget(folder)
+            try? fm.removeItem(at: SidebarRecord.file(for: folder))
+        }
+        func findViews<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
+            guard let view else { return [] }
+            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { findViews(type, in: $0) }
+        }
+        func settleWindows(_ windows: [NSWindow], until done: () -> Bool) {
+            let end = Date().addingTimeInterval(5)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); windows.forEach { $0.layoutIfNeeded() } } while !done() && Date() < end
+            finishQueuedWork()
+        }
+        autoreleasepool {
+            let (baseWin, _, baseTabs) = makeWindow(file: existing)
+            baseWin.setContentSize(NSSize(width: 820, height: 640))
+            _ = baseTabs
+            SidebarOpen.handoff[nil] = expectedSidebar
+            let blankHost = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "")), fileURL: nil))
+            let blankWin = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                                    styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            blankWin.isReleasedWhenClosed = false
+            blankWin.contentView = blankHost
+            let blankDoc = ReadingDocument()
+            blankDoc.fileURL = nil
+            blankDoc.addWindowController(NSWindowController(window: blankWin))
+            NSDocumentController.shared.addDocument(blankDoc)
+            defer {
+                blankWin.tabGroup?.removeWindow(blankWin)
+                NSDocumentController.shared.removeDocument(blankDoc)
+                blankWin.close(); blankWin.contentView = nil; blankWin.toolbar = nil
+            }
+            baseWin.addTabbedWindow(blankWin, ordered: .above)
+            baseWin.tabGroup?.selectedWindow = blankWin
+            settleWindows([baseWin, blankWin]) {
+                findViews(HBTextView.self, in: blankHost).first?.page?.editing == true
+                    && findViews(TabsHook.self, in: blankHost).first?.tabs.sidebar != nil
+            }
+            guard let textView = findViews(HBTextView.self, in: blankHost).first, let page = textView.page else {
+                return expect(false, "live blank Untitled tab initialized in Edit")
+            }
+            let hasTextOnBlank = page.hasText
+            let reusedLiveBlank = SidebarOpen.openNewFile(liveBlank, from: blankWin, current: page.fileURL, hasText: hasTextOnBlank)
+            let tabsAfterBlank = baseWin.tabGroup?.windows.count ?? 0
+            expect(!hasTextOnBlank && reusedLiveBlank && blankDoc.fileURL == liveBlank && tabsAfterBlank == 2 && handedSidebars[liveBlank] == nil,
+                   "New File… from a live blank Untitled tab in Edit takes that tab instead of leaving it behind",
+                   "hasText=\(hasTextOnBlank), textLen=\(textView.string.count), reused=\(reusedLiveBlank), tabs=\(tabsAfterBlank), doc=\(blankDoc.fileURL?.lastPathComponent ?? "nil")")
+
+            // Typing a space or text into a live Untitled tab makes hasText true and opens New File… in a new tab.
+            let (baseWin2, _, baseTabs2) = makeWindow(file: existing)
+            baseWin2.setContentSize(NSSize(width: 820, height: 640))
+            _ = baseTabs2
+            SidebarOpen.handoff[nil] = expectedSidebar
+            let typedHost = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "")), fileURL: nil))
+            let typedWin = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                                    styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            typedWin.isReleasedWhenClosed = false
+            typedWin.contentView = typedHost
+            let typedDoc = ReadingDocument()
+            typedDoc.fileURL = nil
+            typedDoc.addWindowController(NSWindowController(window: typedWin))
+            NSDocumentController.shared.addDocument(typedDoc)
+            defer {
+                typedWin.tabGroup?.removeWindow(typedWin)
+                NSDocumentController.shared.removeDocument(typedDoc)
+                typedWin.close(); typedWin.contentView = nil; typedWin.toolbar = nil
+            }
+            baseWin2.addTabbedWindow(typedWin, ordered: .above)
+            baseWin2.tabGroup?.selectedWindow = typedWin
+            settleWindows([baseWin2, typedWin]) {
+                findViews(HBTextView.self, in: typedHost).first?.page?.editing == true
+                    && findViews(TabsHook.self, in: typedHost).first?.tabs.sidebar != nil
+            }
+            guard let tv2 = findViews(HBTextView.self, in: typedHost).first, let page2 = tv2.page else {
+                return expect(false, "live typed Untitled tab initialized in Edit")
+            }
+            // Insert a single space through real keyboard input (unserialized whitespace in text storage;
+            // doc kept unedited to isolate page.hasText).
+            tv2.setSelectedRange(NSRange(location: 0, length: 0))
+            tv2.insertText(" ", replacementRange: tv2.selectedRange())
+            typedDoc.updateChangeCount(.changeCleared)
+            let hasSpace = page2.hasText
+            let reusedAfterSpace = SidebarOpen.openNewFile(liveSpace, from: typedWin, current: page2.fileURL, hasText: hasSpace)
+            expect(hasSpace && !reusedAfterSpace && typedDoc.fileURL == nil && (baseWin2.tabGroup?.windows.count ?? 0) == 3,
+                   "New File… from a live Untitled tab with whitespace typed opens in a new tab",
+                   "hasSpace=\(hasSpace), reused=\(reusedAfterSpace), tabs=\(baseWin2.tabGroup?.windows.count ?? 0)")
+
+            // Now type real text through real keyboard input: opens in a new tab (keeping the draft).
+            tv2.insertText("Draft", replacementRange: NSRange(location: 0, length: 1))
+            typedDoc.updateChangeCount(.changeCleared)
+            let hasTyped = page2.hasText
+            let reusedAfterTyped = SidebarOpen.openNewFile(liveTyped, from: typedWin, current: page2.fileURL, hasText: hasTyped)
+            expect(hasTyped && !reusedAfterTyped && typedDoc.fileURL == nil && (baseWin2.tabGroup?.windows.count ?? 0) == 4,
+                   "New File… from a live Untitled tab with text typed opens in a new tab",
+                   "hasTyped=\(hasTyped), reused=\(reusedAfterTyped), tabs=\(baseWin2.tabGroup?.windows.count ?? 0)")
+        }
+        autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
 
     /// Reopen Closed Tab (⇧⌘T): LIFO order, 20-tab limit, only tabs holding a file, never a close cancelled

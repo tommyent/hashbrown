@@ -204,6 +204,21 @@ final class PageController: ObservableObject {
     /// Reads the whole page after every edit instead of just around it. For the checks, to compare the two.
     var readsWholePage = false
     private(set) var rawText = ""
+    /// Whether this page has any text or blocks in it. An empty Markdown page holds one synthetic
+    /// block break (`HBKey.sep`) in its text storage so the caret has a line to sit on; that isn't text.
+    var hasText: Bool {
+        if !rawText.isEmpty { return true }
+        guard let storage = textView?.textStorage, storage.length > 0 else { return false }
+        if kind != .markdown { return true }
+        var found = false
+        storage.enumerateAttribute(HBKey.sep, in: NSRange(location: 0, length: storage.length)) { value, _, stop in
+            if (value as? Bool) != true {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
     private var suppress = false
     fileprivate var userEditing = false
     var userMayEdit: Bool { editing && !suppress }
