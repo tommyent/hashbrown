@@ -5482,12 +5482,6 @@ import WebKit
         // rename keeps linked, delete unlinks to "Folders".
         AppState.shared.saveWorkspace(alpha)
         AppState.shared.saveWorkspace(beta)
-        SidebarOpen.handoff[file1] = WindowTabs.Sidebar(shown: true, workspace: alpha)
-        let host1 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# One\n")), fileURL: file1))
-        let win1 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
-                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        win1.isReleasedWhenClosed = false
-        win1.contentView = host1
         func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
             guard let view else { return [] }
             return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
@@ -5497,61 +5491,70 @@ import WebKit
             repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); windows.forEach { $0.layoutIfNeeded() } } while !done() && Date() < end
             finishQueuedWork()
         }
-        settle([win1]) { views(TabsHook.self, in: host1).first?.tabs.sidebar != nil }
-        let host2 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Two\n")), fileURL: file2))
-        let win2 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
-                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        win2.isReleasedWhenClosed = false
-        win2.contentView = host2
-        defer {
-            win2.tabGroup?.removeWindow(win2)
-            win1.contentView = nil; win1.toolbar = nil; win1.close()
-            win2.contentView = nil; win2.toolbar = nil; win2.close()
+        autoreleasepool {
+            SidebarOpen.handoff[file1] = WindowTabs.Sidebar(shown: true, workspace: alpha)
+            let host1 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# One\n")), fileURL: file1))
+            let win1 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                                styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            win1.isReleasedWhenClosed = false
+            win1.contentView = host1
+            settle([win1]) { views(TabsHook.self, in: host1).first?.tabs.sidebar != nil }
+            let host2 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Two\n")), fileURL: file2))
+            let win2 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                                styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            win2.isReleasedWhenClosed = false
+            win2.contentView = host2
+            defer {
+                win2.tabGroup?.removeWindow(win2)
+                win1.close(); win1.contentView = nil; win1.toolbar = nil
+                win2.close(); win2.contentView = nil; win2.toolbar = nil
+            }
+            settle([win1, win2]) { views(TabsHook.self, in: host2).first?.tabs.sidebar != nil }
+            guard let tabs1 = views(TabsHook.self, in: host1).first?.tabs,
+                  let tabs2 = views(TabsHook.self, in: host2).first?.tabs,
+                  let page1 = views(HBTextView.self, in: host1).first?.page else {
+                return expect(false, "two-tab workspace window initialized")
+            }
+            win1.addTabbedWindow(win2, ordered: .above)
+            settle([win1, win2]) { tabs2.read(); return tabs2.sidebar?.get().workspace == alpha }
+
+            // Workspace header popup sits above the search field; workspace name is not a section header row in the outline.
+            let searchField = views(NSTextField.self, in: host1).first { $0.placeholderString == "Search folders and files" }
+            let popups = views(NSPopUpButton.self, in: host1)
+            let wsPopup = searchField.flatMap { search in
+                let top = search.convert(search.bounds, to: nil).maxY
+                return popups.first { $0.convert($0.bounds, to: nil).minY >= top - 2 }
+            }
+            let outline = views(NSOutlineView.self, in: host1).first { $0.window != nil && $0.visibleRect.width > 0 }
+            // `alpha` is collapsed (expanded is empty), so with no workspace section heading there is only its 1 row.
+            let rows = outline?.numberOfRows ?? -1
+            expect(wsPopup != nil && rows == 1,
+                   "the workspace menu sits above the search field and the workspace name is no longer a section heading in the list",
+                   "wsPopup=\(wsPopup != nil), popups=\(popups.count), outlineRows=\(rows)")
+
+            // Switch in place to Beta: tabs stay, both tabs take Beta, page1.workspaceFolders updates.
+            tabs1.switchWorkspace?(beta)
+            settle([win1, win2]) { tabs1.sidebar?.get().workspace == beta && tabs2.sidebar?.get().workspace == beta && page1.workspaceFolders == [folderB] }
+            expect(win1.tabGroup?.windows.count == 2 && tabs1.sidebar?.get().workspace == beta && tabs2.sidebar?.get().workspace == beta && page1.workspaceFolders == [folderB],
+                   "switching workspace in place updates the sidebar in every tab of the window while keeping the tabs open",
+                   "tabs=\(win1.tabGroup?.windows.count ?? 0), t1=\(String(describing: tabs1.sidebar?.get().workspace.name)), t2=\(String(describing: tabs2.sidebar?.get().workspace.name))")
+
+            // Rename Beta -> Beta 2: stays linked (does not become unnamed), and refuses renaming onto Alpha.
+            expect(!AppState.shared.renameWorkspace(from: "Beta", to: "Alpha"), "renaming onto an existing workspace name is refused")
+            let renamed = AppState.shared.renameWorkspace(from: "Beta", to: "Beta 2")
+            settle([win1, win2]) { tabs1.sidebar?.get().workspace.name == "Beta 2" }
+            expect(renamed && tabs1.sidebar?.get().workspace.name == "Beta 2" && AppState.shared.workspaces.contains { $0.name == "Beta 2" },
+                   "renaming the open workspace updates the saved list and keeps the window linked under the new name",
+                   "renamed=\(renamed), open=\(String(describing: tabs1.sidebar?.get().workspace.name))")
+
+            // Delete Beta 2: window keeps folders, becomes unnamed ("Folders").
+            AppState.shared.deleteWorkspace(named: "Beta 2")
+            settle([win1, win2]) { tabs1.sidebar?.get().workspace.name == nil }
+            expect(tabs1.sidebar?.get().workspace.name == nil && tabs1.sidebar?.get().workspace.folders == [folderB],
+                   "deleting the open workspace removes it from the saved list while keeping this window’s folders",
+                   "name=\(String(describing: tabs1.sidebar?.get().workspace.name)), folders=\(tabs1.sidebar?.get().workspace.folders.count ?? 0)")
         }
-        settle([win1, win2]) { views(TabsHook.self, in: host2).first?.tabs.sidebar != nil }
-        guard let tabs1 = views(TabsHook.self, in: host1).first?.tabs,
-              let tabs2 = views(TabsHook.self, in: host2).first?.tabs,
-              let page1 = views(HBTextView.self, in: host1).first?.page else {
-            return expect(false, "two-tab workspace window initialized")
-        }
-        win1.addTabbedWindow(win2, ordered: .above)
-        settle([win1, win2]) { tabs2.read(); return tabs2.sidebar?.get().workspace == alpha }
-
-        // Workspace header popup sits above the search field; workspace name is not a section header row in the outline.
-        let searchField = views(NSTextField.self, in: host1).first { $0.placeholderString == "Search folders and files" }
-        let popups = views(NSPopUpButton.self, in: host1)
-        let wsPopup = searchField.flatMap { search in
-            let top = search.convert(search.bounds, to: nil).maxY
-            return popups.first { $0.convert($0.bounds, to: nil).minY >= top - 2 }
-        }
-        let outline = views(NSOutlineView.self, in: host1).first { $0.window != nil && $0.visibleRect.width > 0 }
-        // `alpha` is collapsed (expanded is empty), so with no workspace section heading there is only its 1 row.
-        let rows = outline?.numberOfRows ?? -1
-        expect(wsPopup != nil && rows == 1,
-               "the workspace menu sits above the search field and the workspace name is no longer a section heading in the list",
-               "wsPopup=\(wsPopup != nil), popups=\(popups.count), outlineRows=\(rows)")
-
-        // Switch in place to Beta: tabs stay, both tabs take Beta, page1.workspaceFolders updates.
-        tabs1.switchWorkspace?(beta)
-        settle([win1, win2]) { tabs1.sidebar?.get().workspace == beta && tabs2.sidebar?.get().workspace == beta && page1.workspaceFolders == [folderB] }
-        expect(win1.tabGroup?.windows.count == 2 && tabs1.sidebar?.get().workspace == beta && tabs2.sidebar?.get().workspace == beta && page1.workspaceFolders == [folderB],
-               "switching workspace in place updates the sidebar in every tab of the window while keeping the tabs open",
-               "tabs=\(win1.tabGroup?.windows.count ?? 0), t1=\(String(describing: tabs1.sidebar?.get().workspace.name)), t2=\(String(describing: tabs2.sidebar?.get().workspace.name))")
-
-        // Rename Beta -> Beta 2: stays linked (does not become unnamed), and refuses renaming onto Alpha.
-        expect(!AppState.shared.renameWorkspace(from: "Beta", to: "Alpha"), "renaming onto an existing workspace name is refused")
-        let renamed = AppState.shared.renameWorkspace(from: "Beta", to: "Beta 2")
-        settle([win1, win2]) { tabs1.sidebar?.get().workspace.name == "Beta 2" }
-        expect(renamed && tabs1.sidebar?.get().workspace.name == "Beta 2" && AppState.shared.workspaces.contains { $0.name == "Beta 2" },
-               "renaming the open workspace updates the saved list and keeps the window linked under the new name",
-               "renamed=\(renamed), open=\(String(describing: tabs1.sidebar?.get().workspace.name))")
-
-        // Delete Beta 2: window keeps folders, becomes unnamed ("Folders").
-        AppState.shared.deleteWorkspace(named: "Beta 2")
-        settle([win1, win2]) { tabs1.sidebar?.get().workspace.name == nil }
-        expect(tabs1.sidebar?.get().workspace.name == nil && tabs1.sidebar?.get().workspace.folders == [folderB],
-               "deleting the open workspace removes it from the saved list while keeping this window’s folders",
-               "name=\(String(describing: tabs1.sidebar?.get().workspace.name)), folders=\(tabs1.sidebar?.get().workspace.folders.count ?? 0)")
+        autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 
         // Start window offers New Workspace… beside Open Folder…
         let startActions = StartPane.Action.allCases.map(\.rawValue)
@@ -5644,12 +5647,6 @@ import WebKit
                "opened=\(openedHere), url=\(doc.fileURL?.lastPathComponent ?? "nil")")
 
         // Live sidebar renders Pinned section above the folders and syncs pins across tabs of the window.
-        SidebarOpen.handoff[f1] = WindowTabs.Sidebar(shown: true, workspace: ws)
-        let host1 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Readme\n")), fileURL: f1))
-        let win1 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
-                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        win1.isReleasedWhenClosed = false
-        win1.contentView = host1
         func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
             guard let view else { return [] }
             return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
@@ -5659,29 +5656,38 @@ import WebKit
             repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); windows.forEach { $0.layoutIfNeeded() } } while !done() && Date() < end
             finishQueuedWork()
         }
-        settle([win1]) { views(TabsHook.self, in: host1).first?.tabs.sidebar != nil }
-        let host2 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Guide\n")), fileURL: f2))
-        let win2 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
-                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        win2.isReleasedWhenClosed = false
-        win2.contentView = host2
-        defer {
-            win2.tabGroup?.removeWindow(win2)
-            win1.contentView = nil; win1.toolbar = nil; win1.close()
-            win2.contentView = nil; win2.toolbar = nil; win2.close()
+        autoreleasepool {
+            SidebarOpen.handoff[f1] = WindowTabs.Sidebar(shown: true, workspace: ws)
+            let host1 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Readme\n")), fileURL: f1))
+            let win1 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                                styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            win1.isReleasedWhenClosed = false
+            win1.contentView = host1
+            settle([win1]) { views(TabsHook.self, in: host1).first?.tabs.sidebar != nil }
+            let host2 = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Guide\n")), fileURL: f2))
+            let win2 = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                                styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            win2.isReleasedWhenClosed = false
+            win2.contentView = host2
+            defer {
+                win2.tabGroup?.removeWindow(win2)
+                win1.close(); win1.contentView = nil; win1.toolbar = nil
+                win2.close(); win2.contentView = nil; win2.toolbar = nil
+            }
+            settle([win1, win2]) { views(TabsHook.self, in: host2).first?.tabs.sidebar != nil }
+            guard let tabs1 = views(TabsHook.self, in: host1).first?.tabs,
+                  let tabs2 = views(TabsHook.self, in: host2).first?.tabs else {
+                return expect(false, "pinned two-tab window initialized")
+            }
+            win1.addTabbedWindow(win2, ordered: .above)
+            settle([win1, win2]) { tabs2.read(); return tabs2.sidebar?.get().workspace.pinned == [f2, f1, f3] }
+            let outline = views(NSOutlineView.self, in: host1).first { $0.window != nil && $0.visibleRect.width > 0 }
+            // With `folder` collapsed (1 row) plus Pinned section header (1) + 3 pinned rows = 5 rows.
+            expect(tabs1.sidebar?.get().workspace.pinned == [f2, f1, f3] && tabs2.sidebar?.get().workspace.pinned == [f2, f1, f3] && (outline?.numberOfRows ?? 0) >= 5,
+                   "every tab of the window shows the same Pinned section above the folders",
+                   "tab2Pins=\(tabs2.sidebar?.get().workspace.pinned.count ?? -1), outlineRows=\(outline?.numberOfRows ?? -1)")
         }
-        settle([win1, win2]) { views(TabsHook.self, in: host2).first?.tabs.sidebar != nil }
-        guard let tabs1 = views(TabsHook.self, in: host1).first?.tabs,
-              let tabs2 = views(TabsHook.self, in: host2).first?.tabs else {
-            return expect(false, "pinned two-tab window initialized")
-        }
-        win1.addTabbedWindow(win2, ordered: .above)
-        settle([win1, win2]) { tabs2.read(); return tabs2.sidebar?.get().workspace.pinned == [f2, f1, f3] }
-        let outline = views(NSOutlineView.self, in: host1).first { $0.window != nil && $0.visibleRect.width > 0 }
-        // With `folder` collapsed (1 row) plus Pinned section header (1) + 3 pinned rows = 5 rows.
-        expect(tabs1.sidebar?.get().workspace.pinned == [f2, f1, f3] && tabs2.sidebar?.get().workspace.pinned == [f2, f1, f3] && (outline?.numberOfRows ?? 0) >= 5,
-               "every tab of the window shows the same Pinned section above the folders",
-               "tab2Pins=\(tabs2.sidebar?.get().workspace.pinned.count ?? -1), outlineRows=\(outline?.numberOfRows ?? -1)")
+        autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
 
     /// New from Template…: lists only Markdown files from the templates folder sorted in Finder order without `.md`,
@@ -5747,44 +5753,49 @@ import WebKit
         // Non-empty file created from a template opens in Edit (both in a new tab and in a reused blank tab).
         if let made {
             let text = String(decoding: meetingBytes, as: UTF8.self)
-            let oldOpen = SidebarOpen.openDocument
-            SidebarOpen.openDocument = { _, _ in }
-            _ = SidebarOpen.openNewFile(made, from: nil, current: nil, hasText: true)
-            SidebarOpen.openDocument = oldOpen
-            let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: made))
-            let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 500),
-                               styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            win.isReleasedWhenClosed = false
-            win.contentView = hosting
-            defer { win.contentView = nil; win.toolbar = nil; win.close() }
             func pageText(_ view: NSView) -> HBTextView? { (view as? HBTextView) ?? view.subviews.lazy.compactMap(pageText).first }
-            let end = Date().addingTimeInterval(3)
-            while pageText(hosting)?.page?.fileURL != made && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-            finishQueuedWork()
-            expect(pageText(hosting)?.page?.editing == true,
-                   "a non-empty file created from a template opens in Edit",
-                   "editing=\(String(describing: pageText(hosting)?.page?.editing))")
+            autoreleasepool {
+                let oldOpen = SidebarOpen.openDocument
+                SidebarOpen.openDocument = { _, _ in }
+                _ = SidebarOpen.openNewFile(made, from: nil, current: nil, hasText: true)
+                SidebarOpen.openDocument = oldOpen
+                let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: made))
+                let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 500),
+                                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                win.isReleasedWhenClosed = false
+                win.contentView = hosting
+                defer { win.close(); win.contentView = nil; win.toolbar = nil }
+                let end = Date().addingTimeInterval(3)
+                while pageText(hosting)?.page?.fileURL != made && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                finishQueuedWork()
+                expect(pageText(hosting)?.page?.editing == true,
+                       "a non-empty file created from a template opens in Edit",
+                       "editing=\(String(describing: pageText(hosting)?.page?.editing))")
+            }
 
             // Reusing a blank Untitled tab for a non-empty template file also opens in Edit.
             let secondMade = try? Workspace.create("weekly/sync-2", in: destDir, from: meeting)
             if let secondMade {
-                let blankHost = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "")), fileURL: nil))
-                let blankWin = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 500),
-                                        styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-                blankWin.isReleasedWhenClosed = false
-                blankWin.contentView = blankHost
-                defer { blankWin.contentView = nil; blankWin.toolbar = nil; blankWin.close() }
-                finishQueuedWork()
-                SidebarOpen.picked.insert(secondMade)
-                SidebarOpen.markOpenInEdit(secondMade)
-                blankHost.rootView = DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: secondMade)
-                let end2 = Date().addingTimeInterval(3)
-                while pageText(blankHost)?.page?.fileURL != secondMade && Date() < end2 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-                finishQueuedWork()
-                expect(pageText(blankHost)?.page?.editing == true,
-                       "and when a template file takes a blank Untitled tab, it opens in Edit too",
-                       "editing=\(String(describing: pageText(blankHost)?.page?.editing))")
+                autoreleasepool {
+                    let blankHost = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "")), fileURL: nil))
+                    let blankWin = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 500),
+                                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                    blankWin.isReleasedWhenClosed = false
+                    blankWin.contentView = blankHost
+                    defer { blankWin.close(); blankWin.contentView = nil; blankWin.toolbar = nil }
+                    finishQueuedWork()
+                    SidebarOpen.picked.insert(secondMade)
+                    SidebarOpen.markOpenInEdit(secondMade)
+                    blankHost.rootView = DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: secondMade)
+                    let end2 = Date().addingTimeInterval(3)
+                    while pageText(blankHost)?.page?.fileURL != secondMade && Date() < end2 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                    finishQueuedWork()
+                    expect(pageText(blankHost)?.page?.editing == true,
+                           "and when a template file takes a blank Untitled tab, it opens in Edit too",
+                           "editing=\(String(describing: pageText(blankHost)?.page?.editing))")
+                }
             }
+            autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         }
 
         // Templates folder that has gone -> empty list, no crash.
