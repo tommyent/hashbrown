@@ -35,6 +35,7 @@ struct HTMLBlockStart {
         let text = line.dropFirst(indent).lowercased()
         guard text.hasPrefix("<") else { return nil }
         for (open, close) in [("<!--", "-->"), ("<?", "?>"), ("<![cdata[", "]]>")] where text.hasPrefix(open) {
+            if open == "<!--", MarkdownComments.isCommentMarkerStart(line) { return nil }
             self.init(opening: open, closing: close, interruptsParagraph: true, markdownInside: false)
             return
         }

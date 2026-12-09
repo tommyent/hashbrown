@@ -2941,4 +2941,167 @@ final class CoreTests: XCTestCase {
             }
         }
     }
+
+    /// Item 1: hidden inline comments in Core — reading, escaping, non-entry lines, orphans, exact-byte edits, stripping.
+    func testCommentsCore() {
+        let example = """
+        The build takes <!--c:7f3a-->about four minutes<!--/c:7f3a--> on a laptop.
+
+        <!-- hashbrown:comments
+        7f3a · you · 2026-12-09 · Is that with a cold cache?
+        -->
+
+        """
+        let found = MarkdownComments.comments(in: example)
+        XCTAssertEqual(found, [
+            DocumentComment(
+                id: "7f3a",
+                words: "about four minutes",
+                line: 1,
+                entries: [CommentEntry(author: "you", date: "2026-12-09", text: "Is that with a cold cache?")]
+            )
+        ])
+
+        // Escapes: line breaks, backslashes, `-->`, literal `--\>`, triple dash, ` · ` inside text.
+        let tricky = "line1\nline2 \\ path --> arrow --\\> lit ---> triple -->--> two · middle · dots \\n end\\"
+        let escaped = MarkdownComments.escapeText(tricky)
+        XCTAssertFalse(escaped.contains("-->"), "escaped comment text must never contain -->: \(escaped)")
+        XCTAssertFalse(escaped.contains("\n"), "escaped comment text must stay on one line: \(escaped)")
+        XCTAssertEqual(MarkdownComments.unescapeText(escaped), tricky)
+
+        // IDs: generated are 6 lowercase hex digits avoiding existing; agent IDs with letters, digits, - and _ are read.
+        let generated = MarkdownComments.generateID(avoiding: ["000000", "7f3a1b"])
+        XCTAssertEqual(generated.count, 6)
+        XCTAssertTrue(generated.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) })
+        XCTAssertFalse(["000000", "7f3a1b"].contains(generated))
+        XCTAssertEqual(MarkdownComments.parseMarker("<!--c:agent_note-12-->")?.id, "agent_note-12")
+        XCTAssertEqual(MarkdownComments.parseMarker("<!--/c:agent_note-12-->")?.closing, true)
+        XCTAssertNil(MarkdownComments.parseMarker("<!-- c:bad -->"))
+        XCTAssertNil(MarkdownComments.parseMarker("<!--c:-->"))
+
+        // Non-entry lines kept, markers without lines and lines without markers left alone and reported.
+        let mixed = """
+        First <!--c:has_both-->alpha<!--/c:has_both--> and <!--c:marker-only-->beta<!--/c:marker-only-->.
+
+        <!-- hashbrown:comments
+        # freeform note kept as written
+        has_both · alice · 2026-12-09 07:31 · Check this · please
+        orphan_1 · claude · 2026-12-09 07:35 · Words were deleted
+        -->
+
+        """
+        let mixedComments = MarkdownComments.comments(in: mixed)
+        XCTAssertEqual(mixedComments, [
+            DocumentComment(id: "has_both", words: "alpha", line: 1,
+                            entries: [CommentEntry(author: "alice", date: "2026-12-09 07:31", text: "Check this · please")]),
+            DocumentComment(id: "marker-only", words: "beta", line: 1, entries: []),
+            DocumentComment(id: "orphan_1", words: nil, line: nil,
+                            entries: [CommentEntry(author: "claude", date: "2026-12-09 07:35", text: "Words were deleted")])
+        ])
+        XCTAssertTrue(mixedComments[1].hasMarkers && !mixedComments[1].hasEntries)
+        XCTAssertTrue(!mixedComments[2].hasMarkers && mixedComments[2].hasEntries)
+
+        // Reply inserts after the thread's last entry and preserves non-entry lines and orphans byte for byte.
+        var calendar = Calendar(identifier: .gregorian)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        calendar.timeZone = utc
+        let stamp = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 7, minute: 40))!
+        let replied = MarkdownComments.reply(in: mixed, id: "has_both", text: "Line one\nClose --> safe", author: "bob", date: stamp, timeZone: utc)
+        let expectedReply = """
+        First <!--c:has_both-->alpha<!--/c:has_both--> and <!--c:marker-only-->beta<!--/c:marker-only-->.
+
+        <!-- hashbrown:comments
+        # freeform note kept as written
+        has_both · alice · 2026-12-09 07:31 · Check this · please
+        has_both · bob · 2026-12-09 07:40 · Line one\\nClose --\\> safe
+        orphan_1 · claude · 2026-12-09 07:35 · Words were deleted
+        -->
+
+        """
+        XCTAssertEqual(replied, expectedReply)
+        XCTAssertEqual(MarkdownComments.comments(in: expectedReply).first?.entries.last?.text, "Line one\nClose --> safe")
+        XCTAssertNil(MarkdownComments.reply(in: mixed, id: "missing", text: "no", author: "bob", date: stamp, timeZone: utc))
+
+        // Resolve removes only the target comment's markers and lines; non-entry line keeps the block alive.
+        let resolvedOne = MarkdownComments.resolve(in: expectedReply, id: "has_both")
+        let expectedAfterResolveOne = """
+        First alpha and <!--c:marker-only-->beta<!--/c:marker-only-->.
+
+        <!-- hashbrown:comments
+        # freeform note kept as written
+        orphan_1 · claude · 2026-12-09 07:35 · Words were deleted
+        -->
+
+        """
+        XCTAssertEqual(resolvedOne, expectedAfterResolveOne)
+        let resolvedOrphan = MarkdownComments.resolve(in: expectedAfterResolveOne, id: "orphan_1")
+        XCTAssertEqual(resolvedOrphan, """
+        First alpha and <!--c:marker-only-->beta<!--/c:marker-only-->.
+
+        <!-- hashbrown:comments
+        # freeform note kept as written
+        -->
+
+        """)
+        XCTAssertNil(MarkdownComments.resolve(in: expectedAfterResolveOne, id: "unknown"))
+
+        // Add then resolve round-trips byte for byte with LF, CRLF, and no trailing newline, leaving untouched blocks alone.
+        for original in [
+            "# Title\n\nKeep _underscore_.\n\nThe build takes about four minutes on a laptop.\n",
+            "# Title\r\n\r\nThe build takes about four minutes on a laptop.\r\n",
+            "The build takes about four minutes on a laptop."
+        ] {
+            let range = original.range(of: "about four minutes")!
+            let added = MarkdownComments.add(in: original, range: range, text: "Cold cache?", author: "tester", date: stamp, timeZone: utc, id: "a1b2c3")
+            XCTAssertEqual(added.id, "a1b2c3")
+            XCTAssertTrue(added.text.contains("<!--c:a1b2c3-->about four minutes<!--/c:a1b2c3-->"))
+            XCTAssertTrue(added.text.contains("a1b2c3 · tester · 2026-12-09 07:40 · Cold cache?"))
+            if original.contains("_underscore_") {
+                XCTAssertTrue(added.text.contains("Keep _underscore_."))
+            }
+            if original.contains("\r\n") {
+                XCTAssertFalse(added.text.replacingOccurrences(of: "\r\n", with: "").contains("\n"), "CRLF preserved")
+            }
+            let back = MarkdownComments.resolve(in: added.text, id: "a1b2c3")
+            XCTAssertEqual(back, original, "add then resolve must round-trip byte for byte")
+            XCTAssertEqual(MarkdownComments.strippingComments(from: added.text), original, "stripping removes markers and block cleanly")
+        }
+
+        // Markers at the very start of a paragraph stay a paragraph (never MDBlock.html).
+        let atStart = "<!--c:112233-->The **build**<!--/c:112233--> takes four minutes.\n\n<!-- hashbrown:comments\n112233 · tester · 2026-12-09 07:40 · First words\n-->\n"
+        let parsedStart = MDDocument.parse(atStart)
+        XCTAssertEqual(parsedStart.blocks.map(\.kindName), ["paragraph", "html"])
+        XCTAssertEqual(MarkdownComments.comments(in: atStart).first?.words, "The build")
+
+        // Markers and comment blocks inside fenced code blocks or inline code spans are ignored and never stripped.
+        let withCode = """
+        Use `<!--c:fake1-->code<!--/c:fake1-->` and <!--c:real1-->real<!--/c:real1-->.
+
+        ```markdown
+        <!--c:fake2-->example<!--/c:fake2-->
+
+        <!-- hashbrown:comments
+        fake2 · doc · 2026-12-09 · inside fence
+        -->
+        ```
+
+        <!-- hashbrown:comments
+        real1 · tester · 2026-12-09 07:40 · Real comment
+        -->
+
+        """
+        XCTAssertEqual(MarkdownComments.comments(in: withCode).map(\.id), ["real1"])
+        let strippedCode = MarkdownComments.strippingComments(from: withCode)
+        XCTAssertTrue(strippedCode.contains("`<!--c:fake1-->code<!--/c:fake1-->`"))
+        XCTAssertTrue(strippedCode.contains("<!--c:fake2-->example<!--/c:fake2-->"))
+        XCTAssertTrue(strippedCode.contains("fake2 · doc · 2026-12-09 · inside fence"))
+        XCTAssertFalse(strippedCode.contains("real1"))
+        XCTAssertTrue(strippedCode.contains("and real."))
+
+        // Nested and cross-formatting comments read plain words cleanly.
+        let nested = "See <!--c:outer1-->takes **about <!--c:inner2-->four<!--/c:inner2--><!--/c:outer1--> minutes**.\n"
+        let nestedComments = MarkdownComments.comments(in: nested)
+        XCTAssertEqual(nestedComments.map(\.id), ["outer1", "inner2"])
+        XCTAssertEqual(nestedComments.map(\.words), ["takes about four", "four"])
+    }
 }
