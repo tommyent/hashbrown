@@ -9810,7 +9810,13 @@ import WebKit
             var allNull = true
             for g in glyphs.location..<NSMaxRange(glyphs) where NSLocationInRange(layout.characterIndexForGlyph(at: g), markerRange) {
                 checked += 1
-                if !layout.propertyForGlyph(at: g).contains(.null) { allNull = false; break }
+                let prop = layout.propertyForGlyph(at: g)
+                let charIdx = layout.characterIndexForGlyph(at: g)
+                let lineStartAnchor = prop.contains(.controlCharacter)
+                    && charIdx > 0
+                    && (page.view.string as NSString).character(at: charIdx - 1) == 10
+                    && layout.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: container).width < 0.5
+                if !prop.contains(.null) && !lineStartAnchor { allNull = false; break }
             }
             allNull = allNull && checked > 0
             let nextGlyph = layout.glyphIndexForCharacter(at: NSMaxRange(markerRange))
@@ -10247,6 +10253,120 @@ import WebKit
         }
     }
 
+    /// Item 12: a commented paragraph (whether the comment starts the paragraph or sits in the middle, bare or
+    /// shielded with `<span></span>`) sits at the exact same vertical and horizontal place as the same paragraph
+    /// without the comment, and keeps its gap across Resolve and Undo.
+    static func checkCommentParagraphSpacing() {
+        func position(of needle: String, in page: Page) -> NSPoint? {
+            guard let layout = page.view.layoutManager, let container = page.view.textContainer else { return nil }
+            layout.ensureLayout(for: container)
+            let range = (page.view.string as NSString).range(of: needle)
+            guard range.location != NSNotFound else { return nil }
+            let glyph = layout.glyphIndexForCharacter(at: range.location)
+            let used = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+            let loc = layout.location(forGlyphAt: glyph)
+            return NSPoint(x: used.minX + loc.x, y: used.minY)
+        }
+        func makePage(_ markdown: String) -> Page {
+            let page = Page(markdown)
+            page.controller.setEditing(false)
+            page.view.textContainerInset = NSSize(width: 64, height: 36)
+            page.view.setFrameSize(NSSize(width: 900, height: 800))
+            page.view.layoutManager?.ensureLayout(for: page.view.textContainer!)
+            return page
+        }
+
+        let sample = """
+        # Build notes
+
+        The build takes <!--c:7f3a-->about four minutes<!--/c:7f3a--> on a laptop. Most of that is the first compile; the
+        second run is much faster because nothing has to be fetched again.
+
+        <!--c:b2c4-->Releases go out on Fridays<!--/c:b2c4--> unless a check fails. The person on call that week signs
+        the build and writes the notes.
+
+        ## Steps
+
+        - Run the checks before anything else.
+
+        <!-- hashbrown:comments
+        7f3a · agents · 2026-12-09 07:31 · Is that with a cold cache?
+        7f3a · codex · 2026-12-09 07:40 · Yes. Warm it is about forty seconds.
+        b2c4 · agents · 2026-12-09 08:02 · Fridays even before a holiday?
+        -->
+        """
+        let cleanSample = MarkdownComments.strippingComments(from: sample)
+        let shieldedSample = sample.replacingOccurrences(of: "<!--c:b2c4-->", with: "<span></span><!--c:b2c4-->")
+
+        let cleanPage = makePage(cleanSample)
+        let barePage = makePage(sample)
+        let shieldedPage = makePage(shieldedSample)
+
+        for (label, p) in [("bare sample", barePage), ("shielded sample", shieldedPage)] {
+            for needle in ["The build takes", "Releases go out", "Steps"] {
+                let got = position(of: needle, in: p)
+                let want = position(of: needle, in: cleanPage)
+                let ok = got != nil && want != nil && abs(got!.y - want!.y) < 0.5 && abs(got!.x - want!.x) < 0.5
+                expect(ok,
+                       "\(label) places “\(needle)” at the same position as without comments",
+                       "got=\(String(describing: got)) clean=\(String(describing: want))")
+            }
+            if let layout = p.view.layoutManager {
+                let marker = label == "bare sample" ? "<!--c:b2c4-->" : "<span></span><!--c:b2c4-->"
+                let mr = (p.view.string as NSString).range(of: marker)
+                let g0 = layout.glyphIndexForCharacter(at: mr.location)
+                expect(layout.notShownAttribute(forGlyphAt: g0),
+                       "\(label) line-start marker anchor glyph is marked not-shown",
+                       "prop=\(layout.propertyForGlyph(at: g0)) notShown=\(layout.notShownAttribute(forGlyphAt: g0))")
+            }
+        }
+
+        // Resolve and Undo must keep the second paragraph at the exact same y coordinate (no jump).
+        let beforeResolve = position(of: "Releases go out", in: barePage)
+        let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.contentView = barePage.view
+        defer { win.contentView = nil; win.close() }
+        _ = barePage.controller.resolveComment(id: "b2c4")
+        let afterResolve = position(of: "Releases go out", in: barePage)
+        barePage.view.undoManager?.undo()
+        let afterUndo = position(of: "Releases go out", in: barePage)
+        expect(beforeResolve != nil && afterResolve != nil && afterUndo != nil
+               && abs(beforeResolve!.y - afterResolve!.y) < 0.5
+               && abs(beforeResolve!.y - afterUndo!.y) < 0.5,
+               "resolving and undoing a paragraph-start comment keeps the paragraph at the same y coordinate",
+               "before=\(String(describing: beforeResolve)) resolve=\(String(describing: afterResolve)) undo=\(String(describing: afterUndo))")
+
+        // Additional block transitions: paragraph after heading, heading after paragraph, wrapped line, quote, mid-paragraph.
+        let extraCases: [(name: String, md: String, needle: String)] = [
+            ("paragraph starting with comment under heading",
+             "# Heading\n\n<span></span><!--c:a1-->First paragraph<!--/c:a1--> here.\n\n<!-- hashbrown:comments\na1 · u · 2026-12-09 · hi\n-->\n",
+             "First paragraph"),
+            ("heading starting with comment under paragraph",
+             "First paragraph.\n\n## <!--c:a1-->Second heading<!--/c:a1-->\n\nAfter.\n\n<!-- hashbrown:comments\na1 · u · 2026-12-09 · hi\n-->\n",
+             "Second heading"),
+            ("wrapped second line starting with comment",
+             "Line one\n<span></span><!--c:a1-->Line two<!--/c:a1-->\n\nNext.\n\n<!-- hashbrown:comments\na1 · u · 2026-12-09 · hi\n-->\n",
+             "Line two"),
+            ("quote starting with comment under paragraph",
+             "First paragraph.\n\n> <span></span><!--c:a1-->Quoted<!--/c:a1--> words.\n\n<!-- hashbrown:comments\na1 · u · 2026-12-09 · hi\n-->\n",
+             "Quoted"),
+            ("mid-paragraph comment under paragraph",
+             "First paragraph.\n\nSecond <!--c:a1-->paragraph<!--/c:a1--> here.\n\n<!-- hashbrown:comments\na1 · u · 2026-12-09 · hi\n-->\n",
+             "Second"),
+        ]
+        for tc in extraCases {
+            let commented = makePage(tc.md)
+            let clean = makePage(MarkdownComments.strippingComments(from: tc.md))
+            let got = position(of: tc.needle, in: commented)
+            let want = position(of: tc.needle, in: clean)
+            let ok = got != nil && want != nil && abs(got!.y - want!.y) < 0.5 && abs(got!.x - want!.x) < 0.5
+            expect(ok,
+                   "\(tc.name) stays at the same position as without comments",
+                   "got=\(String(describing: got)) clean=\(String(describing: want))")
+        }
+    }
+
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes
     /// its settings, `Application Support/Hashbrown/ql.json` and the sidebar's record in Caches, and a check
     /// run wrote all three into the home of whoever ran it: Quick Look then read the checks' settings, not
@@ -10341,6 +10461,7 @@ import WebKit
             checkCommentReviewFixes()
             checkCommentLineStartShield()
             checkCommentIconClick()
+            checkCommentParagraphSpacing()
             exit(failures == 0 ? 0 : 1)
         }
         // `--random-edits 200`: the random edits that many times over, stopping at the first disagreement
@@ -10703,6 +10824,7 @@ import WebKit
         checkCommentReviewFixes()
         checkCommentLineStartShield()
         checkCommentIconClick()
+        checkCommentParagraphSpacing()
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser

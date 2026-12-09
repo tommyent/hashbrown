@@ -2876,9 +2876,27 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         let text = storage.string as NSString
         var changed = Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
         // A line end inside a tag stays: the layout counts on every paragraph's last character.
-        for (offset, character) in indexes.enumerated() where out.contains(character) && text.character(at: character) != 10 { changed[offset] = .null }
+        // The first left-out character straight after a line end is a zero-advancement control character instead
+        // of `.null`: TextKit sweeps trailing `.null` glyphs past `\n` onto the preceding line fragment, which
+        // drops that paragraph's `paragraphSpacing` and the next paragraph's `paragraphSpacingBefore`.
+        for (offset, character) in indexes.enumerated() where out.contains(character) && text.character(at: character) != 10 {
+            changed[offset] = (character > 0 && text.character(at: character - 1) == 10) ? .controlCharacter : .null
+        }
         layoutManager.setGlyphs(glyphs, properties: &changed, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
         return glyphRange.length
+    }
+
+    /// Left-out tag characters anchored at a line's start take zero width and are never drawn.
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction,
+                       forControlCharacterAt charIndex: Int) -> NSLayoutManager.ControlCharacterAction {
+        guard hasTags, let storage = textStorage, charIndex < storage.length,
+              (storage.string as NSString).character(at: charIndex) != 10 else { return action }
+        var run = NSRange()
+        if let mark = storage.attribute(HBKey.tag, at: charIndex, effectiveRange: &run) as? InlineTagMark,
+           leftOut(mark, run) {
+            return .zeroAdvancement
+        }
+        return action
     }
 
     /// A folded JSON object's lines take no room.
