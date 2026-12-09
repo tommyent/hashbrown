@@ -14,6 +14,8 @@ struct SlashCommand {
     /// Optional work run before the trigger text is removed (e.g. creating a file for `@`).
     /// Returning a reason leaves the page untouched and shows that reason in the list.
     var prepare: (@MainActor (PageController) -> String?)? = nil
+    /// Whether this row must be chosen explicitly (arrow keys or click) instead of being auto-selected for Return/Tab.
+    var explicitPick = false
     let run: @MainActor (PageController) -> Void
 
     static let all: [SlashCommand] = {
@@ -76,7 +78,8 @@ struct SlashCommand {
 /// The list under a `/` being typed. The page keeps the keyboard; this only shows the matches and takes clicks.
 final class SlashList: NSView {
     var commands: [SlashCommand] = [] { didSet { needsDisplay = true } }
-    var selected = 0 { didSet { needsDisplay = true } }
+    /// The highlighted row, or nil when only explicit-pick rows are shown and the user hasn't arrowed to one.
+    var selected: Int? = 0 { didSet { needsDisplay = true } }
     var theme: HBTheme = .paper
     var onPick: ((Int) -> Void)?
     static let rowHeight: CGFloat = 28
@@ -92,7 +95,7 @@ final class SlashList: NSView {
 
     /// How many rows are scrolled off the top (half a row at the end), so the highlighted one is always wholly in view.
     private var offset: CGFloat {
-        max(0, min(CGFloat(selected - Self.maxRows + 1), CGFloat(commands.count) - rowsInView))
+        max(0, min(CGFloat((selected ?? 0) - Self.maxRows + 1), CGFloat(commands.count) - rowsInView))
     }
 
     var listSize: NSSize {
@@ -109,7 +112,7 @@ final class SlashList: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func accessibilityValue() -> Any? {
-        commands.indices.contains(selected) ? [commands[selected].title, commands[selected].detail].compactMap { $0 }.joined(separator: ", ") : nil
+        selected.flatMap { commands.indices.contains($0) ? [commands[$0].title, commands[$0].detail].compactMap { $0 }.joined(separator: ", ") : nil }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -204,11 +207,12 @@ extension PageController {
         return CharacterSet.whitespacesAndNewlines.contains(before) || "([{\"'“‘".unicodeScalars.contains(before)
     }
 
-    /// The path `Workspace.create` would make for what was typed after `@` (with `.md` when no ending is given).
+    /// The path `@` Create and link makes for what was typed: always Markdown (`.md` unless the name already
+    /// has a Markdown extension), keeping any folder path typed before it.
     static func plannedCreatePath(for typed: String) -> String {
         let parts = typed.split(separator: "/").map(String.init)
         guard let last = parts.last else { return typed }
-        let file = (last == "." || last == ".." || !(last as NSString).pathExtension.isEmpty) ? last : last + ".md"
+        let file = (last == "." || last == ".." || FilePrep.detect(filename: last).isMarkdown) ? last : last + ".md"
         return (parts.dropLast() + [file]).joined(separator: "/")
     }
 
@@ -241,7 +245,8 @@ extension PageController {
             let plannedLower = planned.lowercased()
             let hasSlash = trimmed.contains("/")
             let hasExact = targets.contains { file in
-                let path = (linkPath(to: file).removingPercentEncoding ?? linkPath(to: file)).lowercased()
+                let raw = linkPath(to: file)
+                let path = (raw.removingPercentEncoding ?? raw).lowercased()
                 return path == plannedLower || (!hasSlash && file.lastPathComponent.lowercased() == plannedLower)
             } || {
                 let parts = planned.split(separator: "/").map(String.init)
@@ -259,7 +264,7 @@ extension PageController {
                     prepare: { page in
                         guard let base = page.baseURL else { return "Save this page first." }
                         do {
-                            let made = try Workspace.create(trimmed, in: base)
+                            let made = try Workspace.create(planned, in: base)
                             created = made
                             FolderTrees.scanAll(containing: made)
                             return nil
@@ -271,6 +276,7 @@ extension PageController {
                             return error.localizedDescription
                         }
                     },
+                    explicitPick: true,
                     run: { page in
                         guard let made = created else { return }
                         page.insertLink(text: made.deletingPathExtension().lastPathComponent, target: page.linkPath(to: made))
@@ -317,7 +323,13 @@ extension PageController {
         list.width = slashTrigger == "@" ? 340 : SlashList.width
         list.setAccessibilityLabel(slashTrigger == "@" ? "Headings and files matching what you typed after the @" : "Blocks matching what you typed after the slash")
         list.commands = matches
-        list.selected = min(list.selected, matches.count - 1)
+        if matches.allSatisfy(\.explicitPick) {
+            list.selected = nil
+        } else if let current = list.selected {
+            list.selected = min(current, matches.count - 1)
+        } else {
+            list.selected = 0
+        }
         list.isHidden = false
         // Under the slash, or above it when the window ends first.
         let line = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: NSRange(location: start, length: 1), actualCharacterRange: nil), in: container)
@@ -343,11 +355,20 @@ extension PageController {
     func slashKey(_ command: Selector) -> Bool {
         guard slashStart != nil, let list = slashList, !list.isHidden, !list.commands.isEmpty else { return false }
         switch command {
-        case #selector(NSResponder.moveDown(_:)): list.selected = (list.selected + 1) % list.commands.count
-        case #selector(NSResponder.moveUp(_:)): list.selected = (list.selected + list.commands.count - 1) % list.commands.count
-        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)): pickSlash(list.selected)
-        case #selector(NSResponder.cancelOperation(_:)): endSlash()
-        default: return false
+        case #selector(NSResponder.moveDown(_:)):
+            list.selected = list.selected.map { ($0 + 1) % list.commands.count } ?? 0
+        case #selector(NSResponder.moveUp(_:)):
+            list.selected = list.selected.map { ($0 + list.commands.count - 1) % list.commands.count } ?? (list.commands.count - 1)
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)):
+            guard let selected = list.selected else {
+                endSlash()
+                return false
+            }
+            pickSlash(selected)
+        case #selector(NSResponder.cancelOperation(_:)):
+            endSlash()
+        default:
+            return false
         }
         return true
     }
@@ -358,8 +379,8 @@ extension PageController {
               let textView, let storage = textView.textStorage else { return }
         let command = list.commands[index]
         if let problem = command.prepare?(self) {
-            list.commands = [SlashCommand(title: problem, symbol: "exclamationmark.triangle", keywords: [], prepare: { _ in problem }) { _ in }]
-            list.selected = 0
+            list.commands = [SlashCommand(title: problem, symbol: "exclamationmark.triangle", keywords: [], prepare: { _ in problem }, explicitPick: true) { _ in }]
+            list.selected = nil
             list.isHidden = false
             list.frame.size = list.listSize
             return

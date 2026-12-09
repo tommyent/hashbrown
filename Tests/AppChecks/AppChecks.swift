@@ -4636,7 +4636,46 @@ import WebKit
                "@ puts Create “<name>.md” as the last row when no file has that exact name", "\(partialTitles)")
         _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
 
-        // Create with a subfolder path, insert relative link, keep page open and caret after link, and one Undo removes link while file stays.
+        // Plain @mention followed by Return or Tab when nothing matches leaves the text alone and creates no file.
+        page.controller.load(text: "Reviewed by .\n", filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        keys("@dana", after: "Reviewed by ")
+        let handledReturn = page.controller.slashKey(#selector(NSResponder.insertNewline(_:)))
+        let dana = folder.appendingPathComponent("dana.md")
+        expect(!handledReturn && !fm.fileExists(atPath: dana.path) && page.controller.slashList == nil,
+               "Return after an unmatched @mention closes the list without creating a file",
+               "handled=\(handledReturn), exists=\(fm.fileExists(atPath: dana.path))")
+
+        page.controller.load(text: "cc .\n", filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        keys("@team.", after: "cc ")
+        let handledTab = page.controller.slashKey(#selector(NSResponder.insertTab(_:)))
+        let teamDot = folder.appendingPathComponent("team..md")
+        expect(!handledTab && !fm.fileExists(atPath: teamDot.path) && page.controller.slashList == nil,
+               "Tab after an unmatched @mention leaves the text alone and creates no file",
+               "handled=\(handledTab), exists=\(fm.fileExists(atPath: teamDot.path))")
+
+        // Names with dots (versions, dates) still offer and create .md files.
+        page.controller.load(text: start, filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        keys("@v1.2", after: "See ")
+        let versionTitles = page.controller.slashList?.commands.map(\.title) ?? []
+        expect(versionTitles == ["Create “v1.2.md”"], "@ adds .md to a version name with a dot", "\(versionTitles)")
+        _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
+
+        page.controller.load(text: start, filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        keys("@meeting-12.09", after: "See ")
+        let dateTitles = page.controller.slashList?.commands.map(\.title) ?? []
+        expect(dateTitles == ["Create “meeting-12.09.md”"], "@ adds .md to a date name with a dot", "\(dateTitles)")
+        _ = page.controller.slashKey(#selector(NSResponder.moveDown(_:)))
+        _ = page.controller.slashKey(#selector(NSResponder.insertNewline(_:)))
+        let dateFile = folder.appendingPathComponent("meeting-12.09.md")
+        expect(fm.fileExists(atPath: dateFile.path) && page.saved == "See [meeting-12.09](meeting-12.09.md).\n",
+               "picking a dotted name with ↓ then Return creates a .md file and links to it",
+               "exists=\(fm.fileExists(atPath: dateFile.path)), saved=\(page.saved.debugDescription)")
+
+        // Create with a subfolder path (chosen explicitly with ↓ then Return), insert relative link, keep page open and caret after link, and one Undo removes link while file stays.
         page.controller.load(text: start, filename: "notes.md", url: notes)
         page.controller.setEditing(true)
         undo.removeAllActions()
@@ -4647,6 +4686,7 @@ import WebKit
         let pathTitles = page.controller.slashList?.commands.map(\.title) ?? []
         expect(pathTitles == ["Create “drafts/new-idea.md”"],
                "@ offers Create with the folder too when a path was typed", "\(pathTitles)")
+        _ = page.controller.slashKey(#selector(NSResponder.moveDown(_:)))
         _ = page.controller.slashKey(#selector(NSResponder.insertNewline(_:)))
         let created = folder.appendingPathComponent("drafts/new-idea.md")
         let caretAfter = NSMaxRange((page.view.string as NSString).range(of: "new-idea"))
@@ -4662,6 +4702,16 @@ import WebKit
                "saved=\(page.saved.debugDescription), exists=\(fm.fileExists(atPath: created.path))")
         undo.groupsByEvent = true
 
+        // Clicking Create directly (even when unselected) creates and links immediately.
+        page.controller.load(text: start, filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        keys("@clicked-note", after: "See ")
+        page.controller.slashList?.onPick?(0)
+        let clickedFile = folder.appendingPathComponent("clicked-note.md")
+        expect(fm.fileExists(atPath: clickedFile.path) && page.saved == "See [clicked-note](clicked-note.md).\n",
+               "clicking Create creates the file and inserts the link without needing an arrow key first",
+               "exists=\(fm.fileExists(atPath: clickedFile.path)), saved=\(page.saved.debugDescription)")
+
         // Invalid name (leads outside the folder): writes nothing, creates no file, and the list says why.
         page.controller.load(text: start, filename: "notes.md", url: notes)
         page.controller.setEditing(true)
@@ -4669,6 +4719,7 @@ import WebKit
         let beforeBad = page.saved
         let badTitles = page.controller.slashList?.commands.map(\.title) ?? []
         expect(badTitles == ["Create “../out.md”"], "an invalid name still shows its Create row before attempting creation", "\(badTitles)")
+        _ = page.controller.slashKey(#selector(NSResponder.moveDown(_:)))
         _ = page.controller.slashKey(#selector(NSResponder.insertNewline(_:)))
         let outside = root.appendingPathComponent("out.md")
         let errorRow = page.controller.slashList?.commands.first?.title ?? ""
@@ -5632,6 +5683,15 @@ import WebKit
         expect(ws.visiblePinned() == [f2, f1, f3],
                "when a missing pinned file returns, it comes back in its original place",
                "visible=\(ws.visiblePinned().map(\.lastPathComponent))")
+
+        // Clicking a pinned file that is also visible in an open folder keeps the highlight on its Pinned row;
+        // unpinning it moves the highlight to the folder tree row.
+        let keptPinned = SidebarRowID.shownCurrent(for: f1, selection: .pinned(f1), isVisible: { $0 == f1 }, shownPinned: [f2, f1, f3])
+        let afterUnpin = SidebarRowID.shownCurrent(for: f1, selection: .pinned(f1), isVisible: { $0 == f1 }, shownPinned: [f2, f3])
+        let keptTree = SidebarRowID.shownCurrent(for: f1, selection: .item(f1), isVisible: { $0 == f1 }, shownPinned: [f2, f1, f3])
+        expect(keptPinned == .pinned(f1) && afterUnpin == .item(f1) && keptTree == .item(f1),
+               "clicking a pinned file keeps the highlight on its Pinned row even when its folder is open",
+               "keptPinned=\(String(describing: keptPinned)), afterUnpin=\(String(describing: afterUnpin)), keptTree=\(String(describing: keptTree))")
 
         // Opening a pinned file from outside the workspace's folders in the tab.
         let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)

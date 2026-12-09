@@ -156,12 +156,18 @@ struct DocumentView: View {
         .focusedSceneValue(\.workspace, $workspace)
         .focusedSceneValue(\.saveWorkspace, workspace.folders.isEmpty ? nil : { switchAfterSave = nil; savingWorkspace = true })
         .sheet(isPresented: $savingWorkspace, onDismiss: { switchAfterSave = nil }) {
-            SaveWorkspaceSheet(workspace: workspace, theme: page.theme, saved: app.workspaces) { name in
+            let pending = switchAfterSave.flatMap { next in
+                app.workspaces.contains(where: { $0.name == next.name }) ? nil : next
+            }
+            SaveWorkspaceSheet(workspace: workspace, theme: page.theme, saved: app.workspaces + (pending.map { [$0] } ?? [])) { name in
                 var current = workspace
                 current.name = name
                 app.saveWorkspace(current)
                 if let next = switchAfterSave {
                     switchAfterSave = nil
+                    if let nextName = next.name, !app.workspaces.contains(where: { $0.name == nextName }) {
+                        app.saveWorkspace(next)
+                    }
                     sidebarQuery = ""
                     workspace = next
                 } else {

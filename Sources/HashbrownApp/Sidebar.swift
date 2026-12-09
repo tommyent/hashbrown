@@ -270,15 +270,22 @@ extension Workspace {
         }
     }
 
-    /// Asks for a name, then folders, saves the workspace under that name and returns it. Nil if cancelled.
+    /// Asks for a unique workspace name and folders without saving yet (nil if cancelled).
     @MainActor
-    static func createInteractive() -> Workspace? {
+    static func promptNew() -> Workspace? {
         guard let name = askNewName(existing: AppState.shared.workspaces) else { return nil }
         let folders = chooseFolders()
         guard !folders.isEmpty else { return nil }
         var made = Workspace()
         made.name = name
         made.add(folders)
+        return made
+    }
+
+    /// Asks for a name, then folders, saves the workspace under that name and returns it. Nil if cancelled.
+    @MainActor
+    static func createInteractive() -> Workspace? {
+        guard let made = promptNew() else { return nil }
         AppState.shared.saveWorkspace(made)
         return made
     }
@@ -895,6 +902,7 @@ enum SidebarOpen {
                 try show(url, in: old)
                 return true
             } catch {
+                _ = consumeOpenInEdit(url)
                 NSApp.presentError(error)
                 return false
             }
@@ -1009,7 +1017,7 @@ struct FolderSidebar: View {
 }
 
 /// Distinguishes a row in the Pinned section from the same file's row in the folder tree below.
-private enum SidebarRowID: Hashable {
+enum SidebarRowID: Hashable {
     case pinned(URL)
     case item(URL)
 
@@ -1017,6 +1025,21 @@ private enum SidebarRowID: Hashable {
         switch self {
         case .pinned(let url), .item(let url): url
         }
+    }
+
+    static func shownCurrent(for current: URL?, selection: SidebarRowID?, isVisible: (URL) -> Bool, shownPinned: [URL]) -> SidebarRowID? {
+        guard let current else { return nil }
+        let key = current.standardizedFileURL.resolvingSymlinksInPath().path
+        if case .pinned(let pinned) = selection,
+           pinned.standardizedFileURL.resolvingSymlinksInPath().path == key,
+           shownPinned.contains(pinned) {
+            return .pinned(pinned)
+        }
+        if isVisible(current) { return .item(current) }
+        if let pinned = shownPinned.first(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == key }) {
+            return .pinned(pinned)
+        }
+        return nil
     }
 }
 
@@ -1039,6 +1062,8 @@ private struct FolderList: View {
     @State private var closedWhileSearching: Set<URL> = []
     /// Bumped when the app activates so missing or restored pinned files outside watched folders refresh.
     @State private var pinRefresh = 0
+    /// Cached Markdown templates from `app.templatesFolder`, refreshed on appear, folder change, and app activation.
+    @State private var cachedTemplates: [Templates.Item] = []
     @FocusState private var fieldFocused: Bool
     @FocusState private var listFocused: Bool
     /// The window this list is in, which is where what it opens goes. Not the key window: after New File…'s
@@ -1120,6 +1145,7 @@ private struct FolderList: View {
                 .onChange(of: shownCurrent) { _, now in if selection == nil { selection = now } }
                 // A highlighted row stays on screen even inside a folder that just closed.
                 .onChange(of: workspace.expanded) { _, _ in keepHighlightInView() }
+                .onChange(of: workspace.pinned) { _, _ in keepHighlightInView() }
                 .onChange(of: closedWhileSearching) { _, _ in keepHighlightInView() }
                 .overlay {
                     if workspace.folders.isEmpty && shownPinned.isEmpty {
@@ -1152,7 +1178,12 @@ private struct FolderList: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in pinRefresh += 1 }
+        .onAppear { cachedTemplates = Templates.list(in: app.templatesFolder) }
+        .onChange(of: app.templatesFolder) { _, folder in cachedTemplates = Templates.list(in: folder) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            pinRefresh += 1
+            cachedTemplates = Templates.list(in: app.templatesFolder)
+        }
         .onChange(of: trees.trees) { _, _ in pinRefresh += 1 }
         .preference(key: FileListHeight.self, value: fullHeight)
         // Search in Files: the folders' files read off the main thread, a moment after the typing stops, and again
@@ -1195,7 +1226,7 @@ private struct FolderList: View {
                     Divider()
                 case .newWorkspace:
                     Button("New Workspace…") {
-                        if let made = Workspace.createInteractive() { switchInPlace(to: made) }
+                        if let made = Workspace.promptNew() { switchInPlace(to: made, saveTarget: true) }
                     }
                 case .saveWorkspace(let enabled):
                     Button("Save Workspace…") { requestSave(thenSwitchTo: nil) }
@@ -1249,7 +1280,7 @@ private struct FolderList: View {
         }
     }
 
-    private func switchInPlace(to target: Workspace) {
+    private func switchInPlace(to target: Workspace, saveTarget: Bool = false) {
         guard workspace != target else { return }
         if WorkspaceSwitch.needsPrompt(from: workspace, to: target) {
             switch WorkspaceSwitch.askUnsaved(switchingTo: target.name ?? "that workspace") {
@@ -1262,6 +1293,7 @@ private struct FolderList: View {
                 return
             }
         }
+        if saveTarget { app.saveWorkspace(target) }
         query = ""
         workspace = target
     }
@@ -1433,8 +1465,7 @@ private struct FolderList: View {
     }
 
     private var templates: [Templates.Item] {
-        _ = pinRefresh
-        return Templates.list(in: app.templatesFolder)
+        cachedTemplates
     }
 
     private func chooseTemplatesFolder() {
@@ -1545,13 +1576,7 @@ private struct FolderList: View {
 
     /// This window's file, for the highlight, unless a closed folder hides it.
     private var shownCurrent: SidebarRowID? {
-        guard let current else { return nil }
-        if isVisible(current) { return .item(current) }
-        let key = current.standardizedFileURL.resolvingSymlinksInPath().path
-        if let pinned = shownPinned.first(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == key }) {
-            return .pinned(pinned)
-        }
-        return nil
+        SidebarRowID.shownCurrent(for: current, selection: selection, isVisible: isVisible, shownPinned: shownPinned)
     }
 
     private func keepHighlightInView() {
