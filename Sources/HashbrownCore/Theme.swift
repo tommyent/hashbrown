@@ -44,6 +44,8 @@ public struct HBTheme: Equatable, Sendable, Identifiable {
     public var second: NSColor
     /// The theme's highlight: what the find bar marks matches with.
     public var focus: NSColor
+    private var commentWashRest: NSColor
+    private var commentWashEmphasized: NSColor
 
     public static func current(dark: Bool) -> HBTheme { dark ? .dark : .light }
 
@@ -73,17 +75,24 @@ public struct HBTheme: Equatable, Sendable, Identifiable {
         // boxes on its grey page read as holes in it (B8.5).
         let box = !dark && contrast(hex(code), .black) > contrast(page, .black) ? page.blended(withFraction: 0.06, of: .black)?.usingColorSpace(.sRGB) ?? hex(code) : hex(code)
         func text(_ value: UInt32) -> NSColor { readable(readable(hex(value), on: page, dark: dark), on: box, dark: dark) }
+        let inkColor = text(ink)
+        let linkColor = text(link)
+        let primaryColor = hex(accent)
+        let secondColor = hex(second)
+        let focusColor = hex(focus)
+        let washes = makeCommentWash(paper: page, ink: inkColor, link: linkColor, primary: primaryColor, second: secondColor, focus: focusColor, isDark: dark)
         return HBTheme(
-            id: id, name: name, paper: page, ink: text(ink), muted: text(muted), accent: text(accent), codeBackground: box, codeInk: text(ink),
-            rule: hex(line), link: text(link), findCurrent: hex(find), findOther: hex(find, alpha: 0.35), quoteBar: hex(accent),
+            id: id, name: name, paper: page, ink: inkColor, muted: text(muted), accent: text(accent), codeBackground: box, codeInk: inkColor,
+            rule: hex(line), link: linkColor, findCurrent: hex(find), findOther: hex(find, alpha: 0.35), quoteBar: primaryColor,
             tableLine: lifted(hex(line), on: page, dark: dark, to: tableLineContrast), tableHeader: hex(header), selection: hex(accent, alpha: dark ? 0.4 : 0.25),
             keyword: text(keyword), stringColor: text(string), numberColor: text(number), comment: text(comment),
-            diagramFill: box, diagramNode: hex(node), diagramInk: readable(text(ink), on: hex(node), dark: dark), diagramStroke: text(muted),
+            diagramFill: box, diagramNode: hex(node), diagramInk: readable(inkColor, on: hex(node), dark: dark), diagramStroke: text(muted),
             findInk: onHighlight(hex(find), page: page, ink: hex(ink)), isDark: dark, callouts: callouts.map(text),
-            typeColor: text(type), primary: hex(accent),
+            typeColor: text(type), primary: primaryColor,
             // The theme's own colour for it, unless that reads below what a symbol needs on the primary.
-            accentInk: contrast(hex(accentInk), hex(accent)) >= 3 ? hex(accentInk) : onHighlight(hex(accent), page: page, ink: hex(ink)),
-            second: hex(second), focus: hex(focus))
+            accentInk: contrast(hex(accentInk), primaryColor) >= 3 ? hex(accentInk) : onHighlight(primaryColor, page: page, ink: hex(ink)),
+            second: secondColor, focus: focusColor,
+            commentWashRest: washes.rest, commentWashEmphasized: washes.emphasized)
     }
 
     /// The colour of text on a find highlight: whichever of the page and its ink reads better there, moved
@@ -103,6 +112,29 @@ public struct HBTheme: Equatable, Sendable, Identifiable {
         }
         let (la, lb) = (luminance(a), luminance(b))
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    /// Perceptual color difference between two opaque sRGB colors in CIE 1976 L*a*b* (ΔE*, D65).
+    /// Measures both lightness and chromatic separation without distorting near-black dark themes
+    /// (CIELAB's linear foot below 0.008856 avoids the infinite slope of a bare cube root near zero).
+    public static func colorDistance(_ a: NSColor, _ b: NSColor) -> CGFloat {
+        func lab(_ color: NSColor) -> (L: Double, a: Double, b: Double) {
+            let c = color.usingColorSpace(.sRGB) ?? color
+            func linear(_ v: CGFloat) -> Double {
+                let d = Double(v)
+                return d <= 0.04045 ? d / 12.92 : pow((d + 0.055) / 1.055, 2.4)
+            }
+            let r = linear(c.redComponent), g = linear(c.greenComponent), bl = linear(c.blueComponent)
+            let x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * bl) / 0.95047
+            let y = (0.2126729 * r + 0.7151522 * g + 0.0721750 * bl)
+            let z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * bl) / 1.08883
+            func f(_ t: Double) -> Double { t > 0.008856451679 ? cbrt(t) : (7.787037037 * t + 16.0 / 116.0) }
+            let fx = f(x), fy = f(y), fz = f(z)
+            return (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+        }
+        let p = lab(a), q = lab(b)
+        let dL = p.L - q.L, da = p.a - q.a, db = p.b - q.b
+        return CGFloat(sqrt(dL * dL + da * da + db * db))
     }
 
     /// `color`, moved toward white on a dark page or black on a light one until it reads at 4.5:1 there.
@@ -167,54 +199,129 @@ public struct HBTheme: Equatable, Sendable, Identifiable {
         )
     }
 
-    /// Soft tint laid behind commented words, keeping both body ink and links at WCAG AA (4.5:1) in every theme.
+    /// Soft tint laid behind commented words, keeping both body ink and links at WCAG AA (4.5:1) and clearly
+    /// separated from `paper` (in CIELAB ΔE*) in every light and dark theme.
     public func commentWash(emphasized: Bool) -> NSColor {
+        emphasized ? commentWashEmphasized : commentWashRest
+    }
+
+    private struct WashPick {
+        let color: NSColor
+        let restAlpha: CGFloat
+        let emphAlpha: CGFloat
+        let restDelta: CGFloat
+        let emphDelta: CGFloat
+    }
+
+    private static func makeCommentWash(paper: NSColor, ink: NSColor, link: NSColor, primary: NSColor,
+                                        second: NSColor, focus: NSColor, isDark: Bool) -> (rest: NSColor, emphasized: NSColor) {
         let base = primary.usingColorSpace(.sRGB) ?? primary
-        let emphTarget: CGFloat = isDark ? 0.36 : 0.26
-        let restTarget: CGFloat = isDark ? 0.18 : 0.13
         let minRatio: CGFloat = 4.5
+        // Target perceptual separation against `paper` in CIELAB ΔE* (D65):
+        // - Light themes stay soft (target 8.0, floor 6.0, gently above Solar Dusk's original 5.78 baseline).
+        // - Dark themes sit higher (target 16.0, floor 10.0) so dark washes read clearly at rest across every theme.
+        let restTarget: CGFloat = isDark ? 16.0 : 8.0
+        let emphTarget: CGFloat = isDark ? 26.0 : 14.0
+        let restFloor: CGFloat = isDark ? 10.0 : 6.0
+        let emphGap: CGFloat = isDark ? 4.5 : 3.0
+        let maxAlphaCap: CGFloat = isDark ? 0.85 : 0.72
+
         func fits(_ color: NSColor, _ alpha: CGFloat) -> Bool {
             let bg = BarWash.lay(color, alpha, over: paper)
-            return HBTheme.contrast(ink, bg) >= minRatio && HBTheme.contrast(link, bg) >= minRatio
+            return contrast(ink, bg) >= minRatio && contrast(link, bg) >= minRatio
         }
         func maxSafeAlpha(for color: NSColor) -> CGFloat {
-            if fits(color, emphTarget) { return emphTarget }
-            var lo: CGFloat = 0, hi = emphTarget
+            if fits(color, maxAlphaCap) { return maxAlphaCap }
+            var lo: CGFloat = 0, hi = maxAlphaCap
             for _ in 0..<14 {
                 let mid = (lo + hi) / 2
                 if fits(color, mid) { lo = mid } else { hi = mid }
             }
             return lo
         }
-
-        // Prefer the theme's primary directly; when it drops ink or links below 4.5:1, shift brightness
-        // toward paper's dark/light pole (keeping the theme's hue and saturation) so the wash stays clearly
-        // visible while preserving WCAG AA contrast in both resting and hovered/open states.
-        var chosenColor = base
-        var chosenMax = maxSafeAlpha(for: base)
-        if chosenMax < emphTarget {
+        func alphaForDelta(_ target: CGFloat, color: NSColor, limit: CGFloat) -> (alpha: CGFloat, delta: CGFloat) {
+            let maxD = colorDistance(BarWash.lay(color, limit, over: paper), paper)
+            if maxD <= target { return (limit, maxD) }
+            var lo: CGFloat = 0, hi = limit
+            for _ in 0..<14 {
+                let mid = (lo + hi) / 2
+                let d = colorDistance(BarWash.lay(color, mid, over: paper), paper)
+                if d < target { lo = mid } else { hi = mid }
+            }
+            return (hi, colorDistance(BarWash.lay(color, hi, over: paper), paper))
+        }
+        func hueVariants(of color: NSColor) -> [NSColor] {
+            let rgb = color.usingColorSpace(.sRGB) ?? color
+            var out: [NSColor] = [rgb]
             var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            base.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-            let poleB: CGFloat = isDark ? 0.22 : 0.98
-            let poleS: CGFloat = isDark ? min(s, 0.85) : min(s, 0.65)
-            for step in stride(from: CGFloat(0.25), through: 1.0, by: 0.25) {
-                let candidate = NSColor(
-                    hue: h,
-                    saturation: s + (poleS - s) * step,
-                    brightness: b + (poleB - b) * step,
-                    alpha: 1
-                ).usingColorSpace(.sRGB) ?? base
-                let safe = maxSafeAlpha(for: candidate)
-                if safe > chosenMax {
-                    chosenColor = candidate
-                    chosenMax = safe
-                    if chosenMax >= emphTarget { break }
+            rgb.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            guard s >= 0.05 else { return out }
+            let brightnesses: [CGFloat] = isDark
+                ? [b, min(1, b * 1.15), 0.75, 0.58, 0.45, 0.35, 0.27, 0.20]
+                : [b, min(1, b * 1.15), 0.94, 0.98, 1.0, 0.85]
+            let saturations: [CGFloat] = isDark
+                ? [s, min(1, max(s, 0.78)), 0.95, 1.0]
+                : [s, min(1, max(s, 0.65)), 0.88, 1.0]
+            for sat in saturations {
+                for bri in brightnesses {
+                    if let candidate = NSColor(hue: h, saturation: sat, brightness: bri, alpha: 1).usingColorSpace(.sRGB) {
+                        out.append(candidate)
+                    }
+                }
+            }
+            return out
+        }
+
+        // Tier 1: stay in `primary`'s own hue whenever it clears the visibility floor.
+        let tier1 = hueVariants(of: base)
+        // Tier 2: fall back to the theme's `second` or `focus` hue only if `primary`'s hue is AA-starved.
+        let tier2 = hueVariants(of: second) + hueVariants(of: focus)
+        // Tier 3: last-resort luminance-neutral tint for themes whose `ink`/`link` sit right on 4.5:1 on `paper`.
+        var tier3: [NSColor] = []
+        if isDark {
+            for hue in [CGFloat(0.66), 0.74, 0.58] {
+                for bri in [CGFloat(0.42), 0.34, 0.26] {
+                    if let c = NSColor(hue: hue, saturation: 1.0, brightness: bri, alpha: 1).usingColorSpace(.sRGB) {
+                        tier3.append(c)
+                    }
+                }
+            }
+        } else {
+            for hue in [CGFloat(0.14), 0.16, 0.12] {
+                for sat in [CGFloat(0.45), 0.70, 0.95] {
+                    if let c = NSColor(hue: hue, saturation: sat, brightness: 1.0, alpha: 1).usingColorSpace(.sRGB) {
+                        tier3.append(c)
+                    }
                 }
             }
         }
-        let emphAlpha = min(emphTarget, chosenMax)
-        let restAlpha = min(restTarget, emphAlpha * 0.55)
-        return chosenColor.withAlphaComponent(emphasized ? emphAlpha : restAlpha)
+
+        func score(_ p: WashPick) -> CGFloat { min(p.restDelta, restTarget) * 2.5 + min(p.emphDelta, emphTarget) }
+        func clearsFloor(_ p: WashPick) -> Bool { p.restDelta >= restFloor && p.emphDelta >= p.restDelta + emphGap && p.emphAlpha > p.restAlpha }
+        func hitsTarget(_ p: WashPick) -> Bool { p.restDelta >= restTarget * 0.98 && p.emphDelta >= emphTarget * 0.98 && p.emphAlpha > p.restAlpha }
+
+        var overallBest: WashPick?
+        for group in [tier1, tier2, tier3] {
+            var tierBest: WashPick?
+            for candidate in group {
+                let aMax = maxSafeAlpha(for: candidate)
+                guard aMax > 0.01 else { continue }
+                let emph = alphaForDelta(emphTarget, color: candidate, limit: aMax)
+                let rest = alphaForDelta(restTarget, color: candidate, limit: emph.alpha * 0.66)
+                guard emph.alpha > rest.alpha else { continue }
+                let pick = WashPick(color: candidate, restAlpha: rest.alpha, emphAlpha: emph.alpha, restDelta: rest.delta, emphDelta: emph.delta)
+                if hitsTarget(pick) {
+                    return (pick.color.withAlphaComponent(pick.restAlpha), pick.color.withAlphaComponent(pick.emphAlpha))
+                }
+                if tierBest == nil || score(pick) > score(tierBest!) { tierBest = pick }
+                if overallBest == nil || score(pick) > score(overallBest!) { overallBest = pick }
+            }
+            if let tierBest, clearsFloor(tierBest) {
+                return (tierBest.color.withAlphaComponent(tierBest.restAlpha), tierBest.color.withAlphaComponent(tierBest.emphAlpha))
+            }
+        }
+        let chosen = overallBest ?? WashPick(color: base, restAlpha: 0, emphAlpha: 0, restDelta: 0, emphDelta: 0)
+        return (chosen.color.withAlphaComponent(chosen.restAlpha), chosen.color.withAlphaComponent(chosen.emphAlpha))
     }
 }
 

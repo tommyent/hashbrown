@@ -3139,14 +3139,21 @@ final class CoreTests: XCTestCase {
     func testCommentWashReadsAtAA() {
         #if canImport(AppKit)
         var failures: [String] = []
+        var visibilityFailures: [String] = []
+        let lightRefWash = HBTheme.light.commentWash(emphasized: false)
+        let lightRefBG = BarWash.lay(lightRefWash.withAlphaComponent(1), lightRefWash.alphaComponent, over: HBTheme.light.paper)
+        let lightRefDelta = HBTheme.colorDistance(lightRefBG, HBTheme.light.paper)
+        var restDeltaByKey: [String: CGFloat] = [:]
+
         for theme in HBTheme.all {
             let rest = theme.commentWash(emphasized: false)
             let emph = theme.commentWash(emphasized: true)
             if emph.alphaComponent <= rest.alphaComponent {
                 failures.append("\(theme.id)(\(theme.isDark ? "dark" : "light")) emphasized alpha \(emph.alphaComponent) <= resting \(rest.alphaComponent)")
             }
-            for (label, wash) in [("rest", rest), ("emph", emph)] {
-                let bg = BarWash.lay(wash.withAlphaComponent(1), wash.alphaComponent, over: theme.paper)
+            let restBG = BarWash.lay(rest.withAlphaComponent(1), rest.alphaComponent, over: theme.paper)
+            let emphBG = BarWash.lay(emph.withAlphaComponent(1), emph.alphaComponent, over: theme.paper)
+            for (label, bg) in [("rest", restBG), ("emph", emphBG)] {
                 let inkRatio = HBTheme.contrast(theme.ink, bg)
                 let linkRatio = HBTheme.contrast(theme.link, bg)
                 if inkRatio < 4.5 {
@@ -3156,8 +3163,32 @@ final class CoreTests: XCTestCase {
                     failures.append("\(theme.id)(\(theme.isDark ? "dark" : "light")) \(label) link=\(String(format: "%.2f", linkRatio))")
                 }
             }
+            // Perceptual separation against `paper` in CIELAB ΔE* (D65):
+            // - Every light theme is at least as visible as the original Solar Dusk light baseline (ΔE* >= 6.0).
+            // - Every dark theme is at least as visible as the light reference (ΔE* >= max(10.0, lightRefDelta))
+            //   so dark washes stand out clearly at rest, and hovering/opening strengthens the wash noticeably.
+            let restDelta = HBTheme.colorDistance(restBG, theme.paper)
+            let emphDelta = HBTheme.colorDistance(emphBG, theme.paper)
+            restDeltaByKey["\(theme.id)|\(theme.isDark ? "dark" : "light")"] = restDelta
+            let minRest: CGFloat = theme.isDark ? max(10.0, lightRefDelta) : 6.0
+            let minGain: CGFloat = theme.isDark ? 4.0 : 2.5
+            if restDelta < minRest {
+                visibilityFailures.append("\(theme.id)(\(theme.isDark ? "dark" : "light")) restΔE=\(String(format: "%.2f", restDelta)) < \(String(format: "%.2f", minRest))")
+            }
+            if emphDelta < restDelta + minGain {
+                visibilityFailures.append("\(theme.id)(\(theme.isDark ? "dark" : "light")) emphΔE=\(String(format: "%.2f", emphDelta)) gain=\(String(format: "%.2f", emphDelta - restDelta)) < \(String(format: "%.2f", minGain))")
+            }
+        }
+        // For every theme that has both a light and a dark look, the dark wash is at least as visible as its light pair.
+        for theme in HBTheme.all where theme.isDark {
+            if let lightDelta = restDeltaByKey["\(theme.id)|light"],
+               let darkDelta = restDeltaByKey["\(theme.id)|dark"],
+               darkDelta < lightDelta {
+                visibilityFailures.append("\(theme.id) darkΔE=\(String(format: "%.2f", darkDelta)) < lightΔE=\(String(format: "%.2f", lightDelta))")
+            }
         }
         XCTAssertTrue(failures.isEmpty, "comment wash fell below 4.5:1 AA:\n" + failures.prefix(12).joined(separator: "\n"))
+        XCTAssertTrue(visibilityFailures.isEmpty, "comment wash too faint against paper (CIELAB ΔE*):\n" + visibilityFailures.prefix(12).joined(separator: "\n"))
         #endif
     }
 
