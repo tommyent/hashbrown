@@ -13,6 +13,9 @@ hashbrown: Markdown for the Mac, from the command line
                  [--line <n>]                  or at a line (also written file.md:120 or file.md#L120)
   hashbrown check <path>... [--web] [--json]   Find links that lead nowhere, in files or whole folders
   hashbrown outline <file> [--json]            List a file's headings, with their levels, lines and anchors
+  hashbrown comments <file> [--json]           List comments in a file, answer one, or resolve it
+                     [--reply <ID> <text> [--by <name>]]
+                     [--resolve <ID>]
   hashbrown pdf <file> [-o <out.pdf>]          Export a file as a PDF
   hashbrown workspaces [--json]                List the workspaces saved in Hashbrown: names, folders, hidden folders
   hashbrown --version
@@ -54,6 +57,22 @@ func flag(_ names: String..., value: Bool = false) -> String? {
     guard value else { return "" }
     guard index < arguments.count else { fail("hashbrown: \(names[0]) needs a value") }
     return arguments.remove(at: index)
+}
+
+/// Takes a two-value flag (`--reply <ID> <text>`) out of the arguments.
+func flagPair(_ name: String) -> (String, String)? {
+    guard let index = arguments.firstIndex(of: name) else { return nil }
+    arguments.remove(at: index)
+    guard index + 1 < arguments.count else { fail("hashbrown: \(name) needs an ID and text") }
+    let first = arguments.remove(at: index)
+    let second = arguments.remove(at: index)
+    return (first, second)
+}
+
+func readExactUTF8(_ url: URL) -> String {
+    guard let data = try? Data(contentsOf: url) else { fail("hashbrown: can't read \(url.path)") }
+    guard let text = String(data: data, encoding: .utf8) else { fail("hashbrown comments: \(url.path) isn't UTF-8") }
+    return text
 }
 
 guard let command = arguments.first else {
@@ -144,6 +163,98 @@ case "outline":
         for heading in headings {
             let level = heading["level"] as? Int ?? 1
             print(String(repeating: "  ", count: level - 1) + "\(heading["title"] ?? "")  #\(heading["anchor"] ?? "")")
+        }
+    }
+
+case "comments":
+    let reply = flagPair("--reply")
+    let by = flag("--by", value: true)
+    let resolveID = flag("--resolve", value: true)
+    if reply != nil && resolveID != nil {
+        fail("hashbrown comments: use either --reply or --resolve, not both")
+    }
+    if by != nil && reply == nil {
+        fail("hashbrown comments: --by is used with --reply")
+    }
+    if let unknown = arguments.first(where: { $0.hasPrefix("-") }) {
+        fail("hashbrown comments: unknown option “\(unknown)”")
+    }
+    guard arguments.count == 1, let path = arguments.first else {
+        fail(arguments.isEmpty ? "hashbrown comments: which file?" : "hashbrown comments: expected one file")
+    }
+    let file = fileURL(path)
+    if let (id, text) = reply {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { fail("hashbrown comments: reply text is empty") }
+        let author = (by?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? NSUserName()
+        let original = readExactUTF8(file)
+        guard let updated = MarkdownComments.reply(in: original, id: id, text: trimmed, author: author) else {
+            FileHandle.standardError.write(Data("hashbrown comments: no comment with ID \(id)\n".utf8))
+            exit(1)
+        }
+        do {
+            try Data(updated.utf8).write(to: file, options: .atomic)
+        } catch {
+            fail("hashbrown comments: couldn't write \(file.path): \(error.localizedDescription)")
+        }
+        if json {
+            printJSON(["action": "reply", "author": author, "file": file.path, "id": id])
+        } else {
+            print("Replied to \(id) in \(file.path)")
+        }
+    } else if let id = resolveID {
+        let original = readExactUTF8(file)
+        guard let updated = MarkdownComments.resolve(in: original, id: id) else {
+            FileHandle.standardError.write(Data("hashbrown comments: no comment with ID \(id)\n".utf8))
+            exit(1)
+        }
+        do {
+            try Data(updated.utf8).write(to: file, options: .atomic)
+        } catch {
+            fail("hashbrown comments: couldn't write \(file.path): \(error.localizedDescription)")
+        }
+        if json {
+            printJSON(["action": "resolve", "file": file.path, "id": id])
+        } else {
+            print("Resolved \(id) in \(file.path)")
+        }
+    } else {
+        let items = MarkdownComments.comments(in: read(file))
+        func status(of item: DocumentComment) -> String {
+            if item.hasMarkers && item.hasEntries { return "open" }
+            if item.hasMarkers { return "markers-without-lines" }
+            return "lines-without-markers"
+        }
+        if json {
+            let encoded: [[String: Any]] = items.map { item in
+                var obj: [String: Any] = [
+                    "id": item.id,
+                    "hasMarkers": item.hasMarkers,
+                    "hasEntries": item.hasEntries,
+                    "status": status(of: item),
+                    "entries": item.entries.map { ["author": $0.author, "date": $0.date, "text": $0.text] }
+                ]
+                if let words = item.words { obj["words"] = words }
+                if let line = item.line { obj["line"] = line }
+                return obj
+            }
+            printJSON(encoded)
+        } else if items.isEmpty {
+            print("No comments.")
+        } else {
+            for (index, item) in items.enumerated() {
+                if index > 0 { print("") }
+                if item.hasMarkers, let line = item.line {
+                    let note = item.hasEntries ? "" : "  (markers without lines)"
+                    print("\(item.id)  line \(line)  “\(item.words ?? "")”\(note)")
+                } else {
+                    print("\(item.id)  (lines without markers)")
+                }
+                for entry in item.entries {
+                    let body = entry.text.replacingOccurrences(of: "\n", with: "\n    ")
+                    print("  \(entry.author) · \(entry.date) · \(body)")
+                }
+            }
         }
     }
 

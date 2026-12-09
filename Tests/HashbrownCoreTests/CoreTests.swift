@@ -3149,4 +3149,120 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse((directPDF.string ?? "").contains("<!--"))
         #endif
     }
+
+    func testCommentsCLI() throws {
+        let cliURL = Bundle(for: CoreTests.self).bundleURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("hashbrown")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: cliURL.path), "built CLI binary at \(cliURL.path)")
+
+        func runCLI(_ args: [String]) -> (status: Int32, stdout: String, stderr: String) {
+            let p = Process()
+            p.executableURL = cliURL
+            p.arguments = args
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            p.standardOutput = outPipe
+            p.standardError = errPipe
+            p.standardInput = FileHandle.nullDevice
+            try? p.run()
+            let out = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let err = errPipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return (p.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hb-cli-comments-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("notes.md")
+
+        let initial = """
+        # Build Notes
+
+        Keep _underscore_ untouched.
+
+        The build takes <!--c:7f3a1b-->about four minutes<!--/c:7f3a1b--> and <!--c:mk0001-->one step<!--/c:mk0001-->.
+
+        <!-- hashbrown:comments
+        # keep this non-entry line
+        7f3a1b · alice · 2026-12-09 07:31 · Is that with a cold cache?
+        orph01 · bob · 2026-12-09 07:32 · Words are gone
+        -->
+
+        """
+        try initial.write(to: file, atomically: true, encoding: .utf8)
+
+        // 1. Plain list: ID, words, line, entries, markers-without-lines, lines-without-markers.
+        let list = runCLI(["comments", file.path])
+        XCTAssertEqual(list.status, 0, "stderr: \(list.stderr)")
+        XCTAssertTrue(list.stdout.contains("7f3a1b"), list.stdout)
+        XCTAssertTrue(list.stdout.contains("line 5"), list.stdout)
+        XCTAssertTrue(list.stdout.contains("about four minutes"), list.stdout)
+        XCTAssertTrue(list.stdout.contains("alice · 2026-12-09 07:31 · Is that with a cold cache?"), list.stdout)
+        XCTAssertTrue(list.stdout.contains("mk0001") && list.stdout.contains("markers without lines"), list.stdout)
+        XCTAssertTrue(list.stdout.contains("orph01") && list.stdout.contains("lines without markers"), list.stdout)
+
+        // 2. JSON list.
+        let jsonList = runCLI(["comments", file.path, "--json"])
+        XCTAssertEqual(jsonList.status, 0, "stderr: \(jsonList.stderr)")
+        let parsed = try JSONSerialization.jsonObject(with: Data(jsonList.stdout.utf8)) as? [[String: Any]]
+        XCTAssertEqual(parsed?.count, 3, jsonList.stdout)
+        XCTAssertEqual(parsed?[0]["id"] as? String, "7f3a1b")
+        XCTAssertEqual(parsed?[0]["words"] as? String, "about four minutes")
+        XCTAssertEqual(parsed?[0]["line"] as? Int, 5)
+        XCTAssertEqual(parsed?[0]["status"] as? String, "open")
+        XCTAssertEqual((parsed?[0]["entries"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual(parsed?[1]["id"] as? String, "mk0001")
+        XCTAssertEqual(parsed?[1]["status"] as? String, "markers-without-lines")
+        XCTAssertEqual(parsed?[2]["id"] as? String, "orph01")
+        XCTAssertEqual(parsed?[2]["status"] as? String, "lines-without-markers")
+        XCTAssertNil(parsed?[2]["line"])
+
+        // 3. --reply appends entry with --by author, preserves untouched blocks and non-entry lines byte-for-byte.
+        let reply = runCLI(["comments", file.path, "--reply", "7f3a1b", "Yes, cold cache.\nSecond line", "--by", "claude"])
+        XCTAssertEqual(reply.status, 0, "stderr: \(reply.stderr)")
+        let afterReply = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(afterReply.contains("Keep _underscore_ untouched.\n"), afterReply)
+        XCTAssertTrue(afterReply.contains("# keep this non-entry line\n"), afterReply)
+        XCTAssertTrue(afterReply.contains("7f3a1b · alice · 2026-12-09 07:31 · Is that with a cold cache?\n7f3a1b · claude · "), afterReply)
+        XCTAssertTrue(afterReply.contains(" · Yes, cold cache.\\nSecond line\n"), afterReply)
+
+        // 4. --reply with unknown ID exits 1 and leaves bytes untouched.
+        let badReply = runCLI(["comments", file.path, "--reply", "zzzz99", "Nope", "--by", "claude"])
+        XCTAssertEqual(badReply.status, 1)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), afterReply)
+
+        // 5. --resolve removes markers and entries for ID, keeps other comments and non-entry lines untouched.
+        let resolve = runCLI(["comments", file.path, "--resolve", "7f3a1b"])
+        XCTAssertEqual(resolve.status, 0, "stderr: \(resolve.stderr)")
+        let afterResolve = try String(contentsOf: file, encoding: .utf8)
+        let expectedAfterResolve = """
+        # Build Notes
+
+        Keep _underscore_ untouched.
+
+        The build takes about four minutes and <!--c:mk0001-->one step<!--/c:mk0001-->.
+
+        <!-- hashbrown:comments
+        # keep this non-entry line
+        orph01 · bob · 2026-12-09 07:32 · Words are gone
+        -->
+
+        """
+        XCTAssertEqual(afterResolve, expectedAfterResolve)
+
+        // 6. --resolve on unknown ID exits 1; misuse (both --reply and --resolve) exits 2.
+        let badResolve = runCLI(["comments", file.path, "--resolve", "7f3a1b"])
+        XCTAssertEqual(badResolve.status, 1)
+        let misuse = runCLI(["comments", file.path, "--reply", "orph01", "hi", "--resolve", "orph01"])
+        XCTAssertEqual(misuse.status, 2)
+
+        // 7. Empty comments file lists cleanly and exits 0.
+        let emptyFile = dir.appendingPathComponent("empty.md")
+        try "Plain text.\n".write(to: emptyFile, atomically: true, encoding: .utf8)
+        let emptyList = runCLI(["comments", emptyFile.path, "--json"])
+        XCTAssertEqual(emptyList.status, 0)
+        XCTAssertEqual(emptyList.stdout.trimmingCharacters(in: .whitespacesAndNewlines), "[\n\n]")
+    }
 }
