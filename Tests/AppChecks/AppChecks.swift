@@ -10244,7 +10244,45 @@ import WebKit
             expect(false, "margin comment icon rect exists at narrow window width")
         }
 
-        // 5. Stale accessibility element reports disabled once its comment is resolved.
+        // 5. Double-clicking a comment icon (clickCount 1 then 2) leaves the thread open rather than flashing shut,
+        // both when the popover stayed open and when a transient dismissal closed it on the second mouse-down.
+        page.closeCommentPopover()
+        page.setEditing(false)
+        window.setContentSize(NSSize(width: 900, height: 700))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        window.layoutIfNeeded()
+        text.layoutManager?.ensureLayout(for: text.textContainer!)
+        func sendMouseClickCount(_ count: Int, at viewPoint: NSPoint, eventNumber: Int) {
+            let winPt = text.convert(viewPoint, to: nil)
+            let t = ProcessInfo.processInfo.systemUptime
+            guard let target = window.contentView?.superview?.hitTest(winPt) else { return }
+            if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: winPt, modifierFlags: [], timestamp: t, windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: count, pressure: 1) {
+                target.mouseDown(with: down)
+            }
+            if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: winPt, modifierFlags: [], timestamp: t + 0.02, windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: count, pressure: 0) {
+                target.mouseUp(with: up)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        if let dblIcon = text.commentIconRect(for: "7f3a") {
+            let pt = NSPoint(x: dblIcon.midX, y: dblIcon.midY)
+            sendMouseClickCount(1, at: pt, eventNumber: 10)
+            sendMouseClickCount(2, at: pt, eventNumber: 11)
+            expect(threadOpen(for: "7f3a"),
+                   "double-clicking a comment icon leaves its thread open",
+                   "active=\(String(describing: page.activeCommentID)) hasPopover=\(page.activeCommentPopover != nil)")
+
+            // Simulate `.transient` auto-closing on the second mouse-down of a double-click: must reopen on mouse-up.
+            page.closeCommentPopover()
+            page.transientClosedComment = (id: "7f3a", eventNumber: 12)
+            sendMouseClickCount(2, at: pt, eventNumber: 12)
+            expect(threadOpen(for: "7f3a"),
+                   "second click of a double-click reopens the thread after a transient dismissal",
+                   "active=\(String(describing: page.activeCommentID)) hasPopover=\(page.activeCommentPopover != nil)")
+            page.closeCommentPopover()
+        }
+
+        // 6. Stale accessibility element reports disabled once its comment is resolved.
         if let secondIcon = icons.first(where: { $0.commentID == "b2c4" }) {
             _ = page.resolveComment(id: "b2c4")
             expect(!secondIcon.isAccessibilityEnabled() && !secondIcon.accessibilityPerformPress(),
@@ -10365,6 +10403,108 @@ import WebKit
                    "\(tc.name) stays at the same position as without comments",
                    "got=\(String(describing: got)) clean=\(String(describing: want))")
         }
+
+        // Review finding 1: ⌘←, ⌃A, and ⇧⌘← on a paragraph starting with a hidden comment marker keep the caret
+        // and selection start after the hidden marker so typing/replacing never deletes the opening marker.
+        let editMD = """
+        First paragraph before the commented one.
+
+        <span></span><!--c:b2c4-->Releases go out on Fridays<!--/c:b2c4--> unless a check fails.
+
+        <!-- hashbrown:comments
+        b2c4 · agents · 2026-12-09 08:02 · Fridays even before a holiday?
+        -->
+        """
+        func makeEditPage() -> Page {
+            let p = Page(editMD)
+            p.view.setFrameSize(NSSize(width: 900, height: 600))
+            p.view.layoutManager?.ensureLayout(for: p.view.textContainer!)
+            let atOut = (p.view.string as NSString).range(of: "out on").location
+            p.view.setSelectedRange(NSRange(location: atOut, length: 0))
+            return p
+        }
+
+        // ⌘← then ⇧→ and type "r" lowercases "Releases" inside the markers without dropping the comment.
+        let p1 = makeEditPage()
+        let expectedAtR = (p1.view.string as NSString).range(of: "Releases").location
+        p1.view.doCommand(by: #selector(NSResponder.moveToLeftEndOfLine(_:)))
+        expect(p1.view.selectedRange() == NSRange(location: expectedAtR, length: 0),
+               "⌘← on a line-start commented paragraph lands after the hidden opening marker",
+               "got=\(p1.view.selectedRange()) expected={\(expectedAtR), 0}")
+        p1.view.doCommand(by: #selector(NSResponder.moveRightAndModifySelection(_:)))
+        p1.view.insertText("r", replacementRange: NSRange(location: NSNotFound, length: 0))
+        expectSaved(p1, editMD.replacingOccurrences(of: "Releases", with: "releases"),
+                    "⌘← then ⇧→ and typing keeps the shielded opening marker intact")
+        expect(p1.view.commentSpans.map(\.id) == ["b2c4"],
+               "comment span remains active after ⌘← ⇧→ edit", "\(p1.view.commentSpans)")
+
+        // ⌃A (moveToBeginningOfParagraph) lands after the hidden opening marker too.
+        let p2 = makeEditPage()
+        p2.view.doCommand(by: #selector(NSResponder.moveToBeginningOfParagraph(_:)))
+        expect(p2.view.selectedRange() == NSRange(location: expectedAtR, length: 0),
+               "⌃A on a line-start commented paragraph lands after the hidden opening marker",
+               "got=\(p2.view.selectedRange()) expected={\(expectedAtR), 0}")
+
+        // ⇧⌘← from inside the commented phrase then typing replaces only the visible prefix and keeps the marker.
+        let p3 = makeEditPage()
+        p3.view.doCommand(by: #selector(NSResponder.moveToLeftEndOfLineAndModifySelection(_:)))
+        p3.view.insertText("Shipments go ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        expectSaved(p3, editMD.replacingOccurrences(of: "Releases go ", with: "Shipments go "),
+                    "⇧⌘← from inside a line-start comment then typing keeps the opening marker intact")
+        expect(p3.view.commentSpans.map(\.id) == ["b2c4"],
+               "comment span remains active after ⇧⌘← edit", "\(p3.view.commentSpans)")
+
+        // ⌘← then ⇧⌥→ (select first word) then typing preserves the opening marker.
+        let p4 = makeEditPage()
+        p4.view.doCommand(by: #selector(NSResponder.moveToLeftEndOfLine(_:)))
+        p4.view.doCommand(by: #selector(NSResponder.moveWordRightAndModifySelection(_:)))
+        p4.view.insertText("Shipments", replacementRange: NSRange(location: NSNotFound, length: 0))
+        expectSaved(p4, editMD.replacingOccurrences(of: "Releases", with: "Shipments"),
+                    "⌘← then ⇧⌥→ and typing keeps the opening marker intact")
+
+        // moveToBeginningOfLine lands after the opening marker, and ⌥← from the first visible word crosses cleanly
+        // onto the preceding paragraph without getting stuck on or inside the hidden marker.
+        let p5 = makeEditPage()
+        p5.view.doCommand(by: #selector(NSResponder.moveToBeginningOfLine(_:)))
+        expect(p5.view.selectedRange() == NSRange(location: expectedAtR, length: 0),
+               "moveToBeginningOfLine lands after the hidden opening marker",
+               "got=\(p5.view.selectedRange()) expected={\(expectedAtR), 0}")
+        p5.view.doCommand(by: #selector(NSResponder.moveWordLeft(_:)))
+        let oneLoc = (p5.view.string as NSString).range(of: "one").location
+        expect(p5.view.selectedRange().location <= oneLoc + 4,
+               "⌥← from the first word of a commented paragraph crosses onto the preceding paragraph",
+               "got=\(p5.view.selectedRange()) oneLoc=\(oneLoc)")
+
+        // ⇧⌘← from after the closing marker selects both markers together so typing leaves no orphan marker behind.
+        let p6 = makeEditPage()
+        let atUnless = (p6.view.string as NSString).range(of: "unless").location
+        p6.view.setSelectedRange(NSRange(location: atUnless, length: 0))
+        p6.view.doCommand(by: #selector(NSResponder.moveToLeftEndOfLineAndModifySelection(_:)))
+        p6.view.insertText("Shipments ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        expect(!p6.saved.contains("<!--c:b2c4-->") && !p6.saved.contains("<!--/c:b2c4-->")
+               && p6.saved.contains("\n\nShipments unless a check fails."),
+               "⇧⌘← from after the closing marker removes both markers together without stranding an orphan",
+               p6.saved)
+
+        // ⇧⌘→ from inside a comment that ends the line keeps its closing marker intact.
+        let lineEndMD = """
+        Hello <!--c:e1e1-->world today<!--/c:e1e1-->
+
+        <!-- hashbrown:comments
+        e1e1 · agents · 2026-12-09 08:05 · End of line
+        -->
+        """
+        let p7 = Page(lineEndMD)
+        p7.view.setFrameSize(NSSize(width: 900, height: 600))
+        p7.view.layoutManager?.ensureLayout(for: p7.view.textContainer!)
+        let atToday = (p7.view.string as NSString).range(of: "today").location
+        p7.view.setSelectedRange(NSRange(location: atToday, length: 0))
+        p7.view.doCommand(by: #selector(NSResponder.moveToRightEndOfLineAndModifySelection(_:)))
+        p7.view.insertText("now", replacementRange: NSRange(location: NSNotFound, length: 0))
+        expectSaved(p7, lineEndMD.replacingOccurrences(of: "today", with: "now"),
+                    "⇧⌘→ from inside a line-end comment keeps the closing marker intact")
+        expect(p7.view.commentSpans.map(\.id) == ["e1e1"],
+               "comment span remains active after ⇧⌘→ edit", "\(p7.view.commentSpans)")
     }
 
     /// A run gets a home folder of its own, new and empty, and removes it when it ends. The app's code writes

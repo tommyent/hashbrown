@@ -2233,6 +2233,8 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        pressedCommentIconID = nil
+        pressedCommentWasOpen = false
         let clickPoint = convert(event.locationInWindow, from: nil)
         if let page, page.showSource, let id = page.matchingRenderedBlock,
            let block = page.shown.order.first(where: { $0.id == id.uuidString }),
@@ -2246,12 +2248,12 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         }
         if let commentID = commentIconHit(at: clickPoint) {
             pressedCommentIconID = commentID
-            pressedCommentWasOpen = page?.activeCommentID == commentID
-                || page?.wasTransientlyClosed(commentID, by: event.eventNumber) == true
+            // Double-clicking an icon opens (or keeps open) its thread rather than toggling it shut.
+            pressedCommentWasOpen = event.clickCount == 1
+                && (page?.activeCommentID == commentID
+                    || page?.wasTransientlyClosed(commentID, by: event.eventNumber) == true)
             return
         }
-        pressedCommentIconID = nil
-        pressedCommentWasOpen = false
         if toggleTask(atIndex: characterIndexForInsertion(at: clickPoint)) { return }
         let washedID = (shouldOpenCommentOnWashClick && event.clickCount == 1 && !commentSpans.isEmpty)
             ? commentSpanHit(at: clickPoint)
@@ -2276,9 +2278,9 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             pressedCommentWasOpen = false
             let upPoint = convert(event.locationInWindow, from: nil)
             if commentIconHit(at: upPoint) == pressed {
-                if wasOpen || page?.activeCommentID == pressed {
+                if wasOpen {
                     page?.closeCommentPopover()
-                } else {
+                } else if page?.activeCommentID != pressed {
                     openComment(id: pressed)
                 }
             }
@@ -2454,21 +2456,253 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         super.moveLeftAndModifySelection(sender)
     }
 
-    override func selectionRange(forProposedRange proposedCharRange: NSRange, granularity: NSSelectionGranularity) -> NSRange {
-        var range = super.selectionRange(forProposedRange: proposedCharRange, granularity: granularity)
+    /// Whether `range` contains a hidden comment marker for `id` with the given `closing` polarity.
+    private func containsHiddenCommentMarker(id: String, closing: Bool, in range: NSRange) -> Bool {
+        guard hasTags, let storage = textStorage, range.length > 0 else { return false }
+        let clamped = NSIntersectionRange(range, NSRange(location: 0, length: storage.length))
+        guard clamped.length > 0 else { return false }
+        var found = false
+        storage.enumerateAttribute(HBKey.tag, in: clamped, options: []) { value, _, stop in
+            if let mark = value as? InlineTagMark,
+               let marker = mark.commentMarker,
+               marker.id == id, marker.closing == closing {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// Trims any hidden comment marker split across or unpaired at the edges of `range`, while keeping a
+    /// matched opening+closing pair intact when both markers lie inside `range` (so replacing the whole
+    /// commented phrase removes both markers cleanly instead of leaving an orphan).
+    private func trimHiddenCommentMarkers(in range: NSRange) -> NSRange {
         guard hasTags, let storage = textStorage, storage.length > 0 else { return range }
         if range.length == 0 {
-            if let marker = hiddenCommentMarkerStarting(at: range.location) {
-                range.location = NSMaxRange(marker)
-            }
-            return range
+            return NSRange(location: skipHiddenCommentMarkersForward(from: range.location), length: 0)
         }
         var start = range.location
         var end = NSMaxRange(range)
         if let marker = hiddenCommentMarkerRange(containing: start) { start = NSMaxRange(marker) }
         if let marker = hiddenCommentMarkerRange(containing: end) { end = marker.location }
-        if start <= end { return NSRange(location: start, length: end - start) }
-        return NSRange(location: start, length: 0)
+        while start < end, let marker = hiddenCommentMarkerStarting(at: start),
+              let mark = storage.attribute(HBKey.tag, at: start, effectiveRange: nil) as? InlineTagMark,
+              let info = mark.commentMarker {
+            if !info.closing {
+                let rest = NSRange(location: NSMaxRange(marker), length: max(0, end - NSMaxRange(marker)))
+                if containsHiddenCommentMarker(id: info.id, closing: true, in: rest) { break }
+            }
+            start = min(NSMaxRange(marker), end)
+        }
+        while end > start, let marker = hiddenCommentMarkerEnding(at: end),
+              let mark = storage.attribute(HBKey.tag, at: end - 1, effectiveRange: nil) as? InlineTagMark,
+              let info = mark.commentMarker {
+            if info.closing {
+                let before = NSRange(location: start, length: max(0, marker.location - start))
+                if containsHiddenCommentMarker(id: info.id, closing: false, in: before) { break }
+            }
+            end = max(marker.location, start)
+        }
+        if start < end { return NSRange(location: start, length: end - start) }
+        return NSRange(location: skipHiddenCommentMarkersForward(from: start), length: 0)
+    }
+
+    private func keepSelectionOffHiddenCommentMarkers() {
+        guard hasTags, let storage = textStorage, storage.length > 0 else { return }
+        let sel = selectedRange()
+        let adjusted = trimHiddenCommentMarkers(in: sel)
+        if adjusted != sel { setSelectedRange(adjusted) }
+    }
+
+    override func moveToLeftEndOfLine(_ sender: Any?) {
+        super.moveToLeftEndOfLine(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToLeftEndOfLineAndModifySelection(_ sender: Any?) {
+        super.moveToLeftEndOfLineAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToBeginningOfLine(_ sender: Any?) {
+        super.moveToBeginningOfLine(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToBeginningOfLineAndModifySelection(_ sender: Any?) {
+        super.moveToBeginningOfLineAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToRightEndOfLine(_ sender: Any?) {
+        super.moveToRightEndOfLine(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToRightEndOfLineAndModifySelection(_ sender: Any?) {
+        super.moveToRightEndOfLineAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToEndOfLine(_ sender: Any?) {
+        super.moveToEndOfLine(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToEndOfLineAndModifySelection(_ sender: Any?) {
+        super.moveToEndOfLineAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToBeginningOfParagraph(_ sender: Any?) {
+        super.moveToBeginningOfParagraph(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToBeginningOfParagraphAndModifySelection(_ sender: Any?) {
+        super.moveToBeginningOfParagraphAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToEndOfParagraph(_ sender: Any?) {
+        super.moveToEndOfParagraph(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToEndOfParagraphAndModifySelection(_ sender: Any?) {
+        super.moveToEndOfParagraphAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveParagraphBackwardAndModifySelection(_ sender: Any?) {
+        super.moveParagraphBackwardAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveParagraphForwardAndModifySelection(_ sender: Any?) {
+        super.moveParagraphForwardAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToBeginningOfDocument(_ sender: Any?) {
+        super.moveToBeginningOfDocument(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToBeginningOfDocumentAndModifySelection(_ sender: Any?) {
+        super.moveToBeginningOfDocumentAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToEndOfDocument(_ sender: Any?) {
+        super.moveToEndOfDocument(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveToEndOfDocumentAndModifySelection(_ sender: Any?) {
+        super.moveToEndOfDocumentAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveUp(_ sender: Any?) {
+        super.moveUp(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveUpAndModifySelection(_ sender: Any?) {
+        super.moveUpAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveDown(_ sender: Any?) {
+        super.moveDown(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveDownAndModifySelection(_ sender: Any?) {
+        super.moveDownAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveWordLeft(_ sender: Any?) {
+        if hasTags, let storage = textStorage, storage.length > 0, selectedRange().length == 0 {
+            let start = selectedRange().location
+            if hiddenCommentMarkerEnding(at: start) != nil {
+                setSelectedRange(NSRange(location: skipHiddenCommentMarkersBackward(from: start), length: 0))
+            }
+            super.moveWordLeft(sender)
+            var guardCount = 0
+            while guardCount < 8, selectedRange().length == 0,
+                  let marker = hiddenCommentMarkerStarting(at: selectedRange().location),
+                  marker.location > 0 {
+                let target = skipHiddenCommentMarkersBackward(from: marker.location)
+                setSelectedRange(NSRange(location: target, length: 0))
+                super.moveWordLeft(sender)
+                if selectedRange().location == target { break }
+                guardCount += 1
+            }
+            keepSelectionOffHiddenCommentMarkers()
+            return
+        }
+        super.moveWordLeft(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveWordBackward(_ sender: Any?) {
+        moveWordLeft(sender)
+    }
+
+    override func moveWordLeftAndModifySelection(_ sender: Any?) {
+        super.moveWordLeftAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveWordBackwardAndModifySelection(_ sender: Any?) {
+        super.moveWordBackwardAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveWordRight(_ sender: Any?) {
+        if hasTags, let storage = textStorage, storage.length > 0, selectedRange().length == 0 {
+            let start = selectedRange().location
+            if hiddenCommentMarkerStarting(at: start) != nil {
+                setSelectedRange(NSRange(location: skipHiddenCommentMarkersForward(from: start), length: 0))
+            }
+            super.moveWordRight(sender)
+            var guardCount = 0
+            while guardCount < 8, selectedRange().length == 0,
+                  let marker = hiddenCommentMarkerStarting(at: selectedRange().location),
+                  NSMaxRange(marker) < storage.length {
+                let target = skipHiddenCommentMarkersForward(from: NSMaxRange(marker))
+                setSelectedRange(NSRange(location: target, length: 0))
+                super.moveWordRight(sender)
+                if selectedRange().location == target { break }
+                guardCount += 1
+            }
+            keepSelectionOffHiddenCommentMarkers()
+            return
+        }
+        super.moveWordRight(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveWordForward(_ sender: Any?) {
+        moveWordRight(sender)
+    }
+
+    override func moveWordRightAndModifySelection(_ sender: Any?) {
+        super.moveWordRightAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func moveWordForwardAndModifySelection(_ sender: Any?) {
+        super.moveWordForwardAndModifySelection(sender)
+        keepSelectionOffHiddenCommentMarkers()
+    }
+
+    override func selectionRange(forProposedRange proposedCharRange: NSRange, granularity: NSSelectionGranularity) -> NSRange {
+        let range = super.selectionRange(forProposedRange: proposedCharRange, granularity: granularity)
+        return trimHiddenCommentMarkers(in: range)
     }
 
     /// Backspace beside a hidden comment marker skips over the marker to delete the visible character before it,
