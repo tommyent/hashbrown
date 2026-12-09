@@ -1003,15 +1003,15 @@ struct FolderSidebar: View {
     var current: URL?
     /// Bumped by Edit → Find in Sidebar, to put the caret in the search field.
     var searchRequests: Int
-    /// Whether this tab's page has any text in it (for New File… deciding whether to take a blank Untitled tab).
-    var pageHasText: () -> Bool = { false }
+    /// This tab's page, for New File… deciding whether to take a blank Untitled tab (`page.hasText`).
+    var page: PageController? = nil
     /// Opens the window's Save Workspace sheet, optionally switching to another workspace once saved.
     var onSaveWorkspace: ((Workspace?) -> Void)? = nil
 
     var body: some View {
         // This workspace's folders as it lists them: with their JSON files or without, less what it hides.
         FolderList(workspace: $workspace, query: $query, current: current, searchRequests: searchRequests,
-                   pageHasText: pageHasText, onSaveWorkspace: onSaveWorkspace,
+                   page: page, onSaveWorkspace: onSaveWorkspace,
                    trees: FolderTrees.listing(json: workspace.includeJSON, html: workspace.includeHTML, hidden: workspace.hidden))
     }
 }
@@ -1048,7 +1048,7 @@ private struct FolderList: View {
     @Binding var query: String
     var current: URL?
     var searchRequests: Int
-    var pageHasText: () -> Bool
+    var page: PageController?
     var onSaveWorkspace: ((Workspace?) -> Void)?
     @ObservedObject var trees: FolderTrees
     @ObservedObject private var app = AppState.shared
@@ -1487,7 +1487,7 @@ private struct FolderList: View {
 
     private func openCreated(_ file: URL, in folder: URL) {
         unfold(from: folder, to: file.deletingLastPathComponent())
-        if SidebarOpen.openNewFile(file, from: window, current: current, hasText: pageHasText()) {
+        if SidebarOpen.openNewFile(file, from: window, current: current, hasText: page?.hasText == true) {
             selection = .item(file)
         }
     }
@@ -1572,13 +1572,17 @@ final class WorkspaceHeaderButton: NSView {
     var title = "" { didSet { syncTitle() } }
     var rows: [WorkspaceMenu.Row] = []
     var onPick: (WorkspaceMenu.Row) -> Void = { _ in }
+    var presentMenu: (NSMenu, NSPoint, NSView) -> Void = { $0.popUp(positioning: nil, at: $1, in: $2) }
 
     private var hovered = false
     private var menuOpen = false
     private var tracking: NSTrackingArea?
 
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
+    // Never steal the caret from the page on a mouse click; keep keyboard focus only under Full Keyboard Access, as NSButton does.
+    override var acceptsFirstResponder: Bool {
+        NSApp.currentEvent?.type != .leftMouseDown && NSApp.isFullKeyboardAccessEnabled
+    }
 
     init() {
         super.init(frame: .zero)
@@ -1706,7 +1710,7 @@ final class WorkspaceHeaderButton: NSView {
         let menu = buildMenu()
         menuOpen = true
         needsDisplay = true
-        menu.popUp(positioning: nil, at: NSPoint(x: Self.inset, y: bounds.height + 2), in: self)
+        presentMenu(menu, NSPoint(x: Self.inset, y: bounds.height + 2), self)
         menuOpen = false
         if let window {
             hovered = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))

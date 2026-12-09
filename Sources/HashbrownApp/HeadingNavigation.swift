@@ -59,8 +59,7 @@ struct DocumentSidebar: View {
             VStack(spacing: 0) {
                 if let tabs { OpenTabs(tabs: tabs, theme: page.theme) }
                 FolderSidebar(workspace: $workspace, query: $query, current: current, searchRequests: searchRequests,
-                              pageHasText: { page.hasText },
-                              onSaveWorkspace: onSaveWorkspace)
+                              page: page, onSaveWorkspace: onSaveWorkspace)
                     .environment(\.rowTint, Color(nsColor: page.theme.primary))
                     .frame(maxHeight: .infinity)
                     .onPreferenceChange(FileListHeight.self) { listHeight = $0 }

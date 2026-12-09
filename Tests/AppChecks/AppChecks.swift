@@ -5721,7 +5721,7 @@ import WebKit
                    "name=\(String(describing: tabs1.sidebar?.get().workspace.name)), folders=\(tabs1.sidebar?.get().workspace.folders.count ?? 0)")
 
             // Item 9: workspace header name aligns with the search field's left edge, chevron after it, for short and long names.
-            @MainActor func headerMetrics(for name: String) -> (label: String?, nameRect: NSRect, chevronRect: NSRect, inkMinX: CGFloat, inkMaxX: CGFloat, sidebarWidth: CGFloat)? {
+            @MainActor func headerMetrics(for name: String) -> (label: String?, nameRect: NSRect, chevronRect: NSRect, inkMinX: CGFloat, inkMaxX: CGFloat, capsuleLeft: CGFloat, capsuleRight: CGFloat, sidebarWidth: CGFloat)? {
                 var ws = Workspace()
                 ws.name = name
                 ws.folders = [folderA]
@@ -5733,61 +5733,88 @@ import WebKit
                       let divider = views(PaneDividerView.self, in: host1).min(by: { $0.convert($0.bounds, to: host1).minX < $1.convert($1.bounds, to: host1).minX }) else { return nil }
                 let sidebarWidth = divider.convert(divider.bounds, to: host1).minX
                 let searchTopInWindow = search.convert(search.bounds, to: nil).maxY
+                let searchInHost = search.convert(search.bounds, to: host1)
                 guard let bitmap = host1.bitmapImageRepForCachingDisplay(in: host1.bounds) else { return nil }
                 host1.cacheDisplay(in: host1.bounds, to: bitmap)
                 let scale = CGFloat(bitmap.pixelsWide) / host1.bounds.width
                 let bg = bitmap.colorAt(x: Int(2 * scale), y: Int((TopBar.height + 2) * scale))?.usingColorSpace(.deviceRGB)
-                var inkMin = CGFloat.infinity, inkMax: CGFloat = -1
-                let y0 = Int((TopBar.height + 1) * scale)
-                let y1 = min(bitmap.pixelsHigh, Int((TopBar.height + 28) * scale))
-                let x1 = min(bitmap.pixelsWide, Int(sidebarWidth * scale))
-                if let bg {
+                func inkSpan(yFrom: CGFloat, yTo: CGFloat, threshold: CGFloat) -> (CGFloat, CGFloat) {
+                    var lo = CGFloat.infinity, hi: CGFloat = -1
+                    let y0 = max(0, Int(yFrom * scale))
+                    let y1 = min(bitmap.pixelsHigh, Int(yTo * scale))
+                    let x1 = min(bitmap.pixelsWide, Int(sidebarWidth * scale))
+                    guard let bg else { return (lo, hi) }
                     for px in 0..<x1 {
                         for py in y0..<y1 {
                             guard let c = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { continue }
                             let diff = max(abs(c.redComponent - bg.redComponent), abs(c.greenComponent - bg.greenComponent), abs(c.blueComponent - bg.blueComponent))
-                            if diff > 0.08 {
+                            if diff > threshold {
                                 let pt = CGFloat(px) / scale
-                                if pt < inkMin { inkMin = pt }
-                                if pt > inkMax { inkMax = pt }
+                                if pt < lo { lo = pt }
+                                if pt > hi { hi = pt }
                                 break
                             }
                         }
                     }
+                    return (lo, hi)
                 }
+                let (inkMin, inkMax) = inkSpan(yFrom: TopBar.height + 1, yTo: TopBar.height + 28, threshold: 0.08)
+                let (capsuleLeft, capsuleRight) = inkSpan(yFrom: searchInHost.minY, yTo: searchInHost.maxY, threshold: 0.04)
                 if let header = views(WorkspaceHeaderButton.self, in: host1).first(where: { $0.convert($0.bounds, to: nil).minY >= searchTopInWindow - 2 }) {
                     let titleRect = header.titleLabel.convert(header.titleLabel.bounds, to: host1)
                     let chevronRect = header.chevronView.convert(header.chevronView.bounds, to: host1)
-                    return (header.accessibilityLabel(), titleRect, chevronRect, inkMin, inkMax, sidebarWidth)
-                }
-                if let popup = views(NSPopUpButton.self, in: host1).first(where: { $0.convert($0.bounds, to: nil).minY >= searchTopInWindow - 2 }),
-                   let cell = popup.cell as? NSPopUpButtonCell {
-                    let titleRect = popup.convert(cell.titleRect(forBounds: popup.bounds), to: host1)
-                    let imageRect = popup.convert(cell.imageRect(forBounds: popup.bounds), to: host1)
-                    return (popup.accessibilityLabel(), titleRect, imageRect, inkMin, inkMax, sidebarWidth)
+                    return (header.accessibilityLabel(), titleRect, chevronRect, inkMin, inkMax, capsuleLeft, capsuleRight, sidebarWidth)
                 }
                 return nil
             }
-            let searchLeft: CGFloat = 10
             if let shortM = headerMetrics(for: "Beta") {
-                let nameAligned = abs(shortM.nameRect.minX - searchLeft) <= 4 && shortM.inkMinX >= searchLeft - 2 && shortM.inkMinX <= searchLeft + 6
-                let chevronAfter = shortM.chevronRect.width > 0 && shortM.chevronRect.minX >= shortM.nameRect.maxX - 1 && shortM.chevronRect.maxX <= shortM.sidebarWidth - searchLeft + 1
+                let nameAligned = abs(shortM.nameRect.minX - shortM.capsuleLeft) <= 4 && shortM.inkMinX >= shortM.capsuleLeft - 2 && shortM.inkMinX <= shortM.capsuleLeft + 6
+                let chevronAfter = shortM.chevronRect.width > 0 && shortM.chevronRect.minX >= shortM.nameRect.maxX - 1 && shortM.chevronRect.maxX <= shortM.capsuleRight + 2
                 expect(nameAligned && chevronAfter && shortM.label == "Workspace, Beta",
                        "a short workspace name starts at the search field's left edge with its chevron after it",
-                       "label=\(String(describing: shortM.label)), name=\(shortM.nameRect), chevron=\(shortM.chevronRect), ink=\(shortM.inkMinX)...\(shortM.inkMaxX), sidebar=\(shortM.sidebarWidth)")
+                       "label=\(String(describing: shortM.label)), name=\(shortM.nameRect), chevron=\(shortM.chevronRect), ink=\(shortM.inkMinX)...\(shortM.inkMaxX), capsule=\(shortM.capsuleLeft)...\(shortM.capsuleRight)")
             } else {
                 expect(false, "a short workspace name starts at the search field's left edge with its chevron after it", "no header found")
             }
             let longName = "A workspace with quite a long name that truncates"
             if let longM = headerMetrics(for: longName) {
-                let nameAligned = abs(longM.nameRect.minX - searchLeft) <= 4 && longM.inkMinX >= searchLeft - 2 && longM.inkMinX <= searchLeft + 6
-                let chevronAfter = longM.chevronRect.width > 0 && longM.chevronRect.minX >= longM.nameRect.maxX - 1 && longM.chevronRect.maxX <= longM.sidebarWidth - searchLeft + 1
+                let nameAligned = abs(longM.nameRect.minX - longM.capsuleLeft) <= 4 && longM.inkMinX >= longM.capsuleLeft - 2 && longM.inkMinX <= longM.capsuleLeft + 6
+                let chevronAfter = longM.chevronRect.width > 0 && longM.chevronRect.minX >= longM.nameRect.maxX - 1 && longM.chevronRect.maxX <= longM.capsuleRight + 2
                 expect(nameAligned && chevronAfter && longM.label == "Workspace, \(longName)",
                        "a long workspace name starts at the search field's left edge and keeps its chevron after it",
-                       "label=\(String(describing: longM.label)), name=\(longM.nameRect), chevron=\(longM.chevronRect), ink=\(longM.inkMinX)...\(longM.inkMaxX), sidebar=\(longM.sidebarWidth)")
+                       "label=\(String(describing: longM.label)), name=\(longM.nameRect), chevron=\(longM.chevronRect), ink=\(longM.inkMinX)...\(longM.inkMaxX), capsule=\(longM.capsuleLeft)...\(longM.capsuleRight)")
             } else {
                 expect(false, "a long workspace name starts at the search field's left edge and keeps its chevron after it", "no header found")
             }
+
+            // Clicking the header's padding opens the menu without stealing first responder (the caret) from the page.
+            let panel = NSPanel(contentRect: NSRect(x: -10000, y: -10000, width: 320, height: 200),
+                                styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+            let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 140))
+            let header = WorkspaceHeaderButton()
+            header.title = "Beta"
+            header.frame = NSRect(x: 6, y: 160, width: header.preferredWidth, height: WorkspaceHeaderButton.height)
+            header.layoutSubtreeIfNeeded()
+            var menuOpened = 0
+            header.presentMenu = { _, _, _ in menuOpened += 1 }
+            container.addSubview(editor)
+            container.addSubview(header)
+            panel.contentView = container
+            defer { panel.orderOut(nil); panel.contentView = nil; panel.close() }
+            panel.orderFrontRegardless()
+            panel.makeKey()
+            panel.makeFirstResponder(editor)
+            // Land the click on the header's leading 4pt padding (outside titleLabel and chevronView).
+            let padPoint = header.convert(NSPoint(x: 1, y: 2), to: nil)
+            if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: padPoint, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+                NSApp.sendEvent(down)
+            }
+            expect(menuOpened == 1 && panel.firstResponder === editor,
+                   "clicking the workspace header's padding opens its menu without taking the caret from the page",
+                   "menuOpened=\(menuOpened), responder=\(String(describing: panel.firstResponder))")
         }
         autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 
