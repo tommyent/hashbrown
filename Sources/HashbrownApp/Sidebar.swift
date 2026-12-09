@@ -609,6 +609,29 @@ enum SidebarOpen {
         }
     }
 
+    /// Opens a file as a new document window (`NSDocumentController.shared.openDocument` in the app;
+    /// the checks substitute an off-screen document).
+    static var openDocument: (URL, @escaping (NSDocument?, Error?) -> Void) -> Void = { url, done in
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { document, _, error in
+            done(document, error)
+        }
+    }
+
+    /// Whether a newly created file should open in a tab of its own instead of taking `window`'s tab:
+    /// yes whenever that tab holds a file or has anything typed in it; a blank Untitled tab is taken instead.
+    static func opensNewFileInNewTab(window: NSWindow?, current: URL? = nil, hasText: Bool = false) -> Bool {
+        if current != nil || hasText { return true }
+        guard let window, let old = NSDocumentController.shared.document(for: window) else { return true }
+        return old.fileURL != nil || old.isDocumentEdited
+    }
+
+    /// Opens a file just made in the sidebar: in a tab after this one when this tab holds a file or has
+    /// anything in it, otherwise in this blank Untitled tab.
+    @discardableResult
+    static func openNewFile(_ url: URL, from window: NSWindow?, current: URL? = nil, hasText: Bool = false) -> Bool {
+        open(url, from: window, newTab: opensNewFileInNewTab(window: window, current: current, hasText: hasText))
+    }
+
     /// Shows the file in this tab, unless the tab's page has unsaved edits or a new tab was asked for: then in
     /// a tab after it, with the window's sidebar. A file that's already open is brought forward instead.
     /// True when the file is now the tab's own.
@@ -632,7 +655,7 @@ enum SidebarOpen {
         }
         let scrollY = SidebarScroll.offset(in: window)
         handoff[url] = WindowTabs.sidebar(of: window)
-        controller.openDocument(withContentsOf: url, display: true) { document, _, error in
+        openDocument(url) { document, error in
             guard let document else {
                 handoff[url] = nil
                 if let error { NSApp.presentError(error) }
@@ -720,10 +743,13 @@ struct FolderSidebar: View {
     var current: URL?
     /// Bumped by Edit → Find in Sidebar, to put the caret in the search field.
     var searchRequests: Int
+    /// Whether this tab's page has any text in it (for New File… deciding whether to take a blank Untitled tab).
+    var pageHasText: () -> Bool = { false }
 
     var body: some View {
         // This workspace's folders as it lists them: with their JSON files or without, less what it hides.
         FolderList(workspace: $workspace, query: $query, current: current, searchRequests: searchRequests,
+                   pageHasText: pageHasText,
                    trees: FolderTrees.listing(json: workspace.includeJSON, html: workspace.includeHTML, hidden: workspace.hidden))
     }
 }
@@ -733,6 +759,7 @@ private struct FolderList: View {
     @Binding var query: String
     var current: URL?
     var searchRequests: Int
+    var pageHasText: () -> Bool
     @ObservedObject var trees: FolderTrees
     @State private var held = SidebarHold()
     /// The highlighted row. It follows the click, then goes back to this window's file, since a click that opens
@@ -1033,11 +1060,18 @@ private struct FolderList: View {
         selection.flatMap { row in shown.lazy.compactMap { $0.path(to: row) }.first?.last { $0.children != nil }?.url } ?? workspace.folders.first
     }
 
-    /// New File…: makes the file, unfolds the folders on the way to it, and shows it in this tab.
+    /// New File…: makes the file, unfolds the folders on the way to it, and opens it in a new tab unless this
+    /// tab is a blank Untitled page.
     private func newFile(in folder: URL) {
         guard let file = Workspace.newFile(in: folder) else { return }
+        openCreated(file, in: folder)
+    }
+
+    private func openCreated(_ file: URL, in folder: URL) {
         unfold(from: folder, to: file.deletingLastPathComponent())
-        open(file, newTab: false)
+        if SidebarOpen.openNewFile(file, from: window, current: current, hasText: pageHasText()) {
+            selection = file
+        }
     }
 
     /// New Folder…: makes the folder and unfolds the folders on the way to it.

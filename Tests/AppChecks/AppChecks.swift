@@ -5084,6 +5084,97 @@ import WebKit
         expect(!MadeFolders.all.contains { $0.lastPathComponent == "spring" }, "and one that has gone is forgotten")
     }
 
+    /// A file made in the sidebar opens in a tab after the open one when that tab holds a file or has anything
+    /// typed in it, and takes a blank Untitled tab in place; the window's sidebar stays as it was.
+    static func checkNewFileOpensInOwnTab() {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("hashbrown-new-tab-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let existing = folder.appendingPathComponent("existing.md")
+        let first = folder.appendingPathComponent("first.md")
+        let second = folder.appendingPathComponent("second.md")
+        let third = folder.appendingPathComponent("third.md")
+        try? Data("# Existing\n".utf8).write(to: existing)
+        for file in [first, second, third] { try? Data().write(to: file) }
+
+        var space = Workspace()
+        space.folders = [folder]
+        let expectedSidebar = WindowTabs.Sidebar(shown: true, workspace: space, query: "notes", width: 260)
+
+        var createdWindows: [NSWindow] = []
+        var createdDocs: [NSDocument] = []
+        var handedSidebars: [URL: WindowTabs.Sidebar] = [:]
+        let oldOpen = SidebarOpen.openDocument
+        defer {
+            SidebarOpen.openDocument = oldOpen
+            for doc in createdDocs { NSDocumentController.shared.removeDocument(doc) }
+            for win in createdWindows { win.close() }
+        }
+        SidebarOpen.openDocument = { url, done in
+            let doc = ReadingDocument()
+            doc.fileURL = url
+            let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            doc.addWindowController(NSWindowController(window: win))
+            NSDocumentController.shared.addDocument(doc)
+            createdDocs.append(doc)
+            createdWindows.append(win)
+            if let handed = SidebarOpen.take(url) { handedSidebars[url] = handed }
+            done(doc, nil)
+        }
+
+        func makeWindow(file: URL?) -> (NSWindow, ReadingDocument, WindowTabs) {
+            let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            let doc = ReadingDocument()
+            doc.fileURL = file
+            doc.addWindowController(NSWindowController(window: win))
+            NSDocumentController.shared.addDocument(doc)
+            let tabs = WindowTabs()
+            tabs.attach(win)
+            var kept = expectedSidebar
+            tabs.sidebar = (get: { kept }, set: { kept = $0 })
+            createdDocs.append(doc)
+            createdWindows.append(win)
+            return (win, doc, tabs)
+        }
+
+        // Case 1: current tab holds a file -> opens in a tab right after it, keeping the sidebar.
+        let (win1, doc1, tabs1) = makeWindow(file: existing)
+        let (tail, _, tabsTail) = makeWindow(file: nil)
+        win1.addTabbedWindow(tail, ordered: .above)
+        win1.tabGroup?.selectedWindow = win1
+        _ = (tabs1, tabsTail)
+        let reusedForFile = SidebarOpen.openNewFile(first, from: win1, current: existing, hasText: false)
+        let group1 = win1.tabGroup?.windows ?? []
+        expect(!reusedForFile && doc1.fileURL == existing && group1.count == 3 && group1[0] === win1 && group1[2] === tail
+               && win1.tabGroup?.selectedWindow === group1[1] && handedSidebars[first] == expectedSidebar && WindowTabs.sidebar(of: win1) == expectedSidebar,
+               "New File… from a tab holding a file opens in a tab after it and keeps the sidebar",
+               "reused \(reusedForFile), doc1 \(doc1.fileURL?.lastPathComponent ?? "nil"), tabs \(group1.count), handed \(handedSidebars[first] == expectedSidebar)")
+
+        // Case 2: current tab is Untitled with text typed in it -> opens in a tab after it, keeping the sidebar.
+        let (win2, doc2, tabs2) = makeWindow(file: nil)
+        let (tail2, _, tabsTail2) = makeWindow(file: nil)
+        win2.addTabbedWindow(tail2, ordered: .above)
+        win2.tabGroup?.selectedWindow = win2
+        _ = (tabs2, tabsTail2)
+        let reusedForDraft = SidebarOpen.openNewFile(second, from: win2, current: nil, hasText: true)
+        let group2 = win2.tabGroup?.windows ?? []
+        expect(!reusedForDraft && doc2.fileURL == nil && group2.count == 3 && group2[0] === win2 && group2[2] === tail2
+               && win2.tabGroup?.selectedWindow === group2[1] && handedSidebars[second] == expectedSidebar && WindowTabs.sidebar(of: win2) == expectedSidebar,
+               "New File… from an Untitled tab with text opens in a tab after it and keeps the sidebar",
+               "reused \(reusedForDraft), doc2 \(doc2.fileURL?.lastPathComponent ?? "nil"), tabs \(group2.count)")
+
+        // Case 3: blank Untitled tab -> takes this tab in place, keeping the sidebar.
+        let (win3, doc3, tabs3) = makeWindow(file: nil)
+        _ = tabs3
+        let reusedForBlank = SidebarOpen.openNewFile(third, from: win3, current: nil, hasText: false)
+        expect(reusedForBlank && doc3.fileURL == third && handedSidebars[third] == nil && WindowTabs.sidebar(of: win3) == expectedSidebar,
+               "New File… from a blank Untitled tab takes that tab in place and keeps the sidebar",
+               "reused \(reusedForBlank), doc3 \(doc3.fileURL?.lastPathComponent ?? "nil")")
+    }
+
     /// A document that reads its file as the app's does (`HashbrownDocument.init(configuration:)`).
     final class ReadingDocument: NSDocument {
         var read = Data()
@@ -8085,6 +8176,7 @@ import WebKit
             checkALinkOpensItsFile()
             checkTabsInSidebar()
             checkNewFile()
+            checkNewFileOpensInOwnTab()
             checkTheTabsScroll()
             exit(failures == 0 ? 0 : 1)
         }
@@ -8387,6 +8479,7 @@ import WebKit
         checkALinkOpensItsFile()
         checkTabsInSidebar()
         checkNewFile()
+        checkNewFileOpensInOwnTab()
         checkTableCells()
         checkFactSheetTableSource()
         checkCopyMarkdown()
