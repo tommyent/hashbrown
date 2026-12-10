@@ -2312,6 +2312,28 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(plainGit(repo, ["commit", "-qam", "Second"]).status, 0)
     }
 
+    /// Many git commands at once, each from a task of its own, as the sidebar scans a workspace's folders: each one
+    /// answers, and soon. Twenty folders took every thread of the pool, git's output was never read, and each command
+    /// ended at its timeout with nothing: 44 seconds before the sidebar listed them (the owner's Air, 2026-12-09).
+    func testManyGitCommandsAtOnceEachAnswer() async throws {
+        try XCTSkipUnless(GitTool.available, "needs git")
+        let fm = FileManager.default
+        let repo = fm.temporaryDirectory.appendingPathComponent("hb-many-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: repo, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: repo) }
+        try Data("one\n".utf8).write(to: repo.appendingPathComponent("note.md"))
+        plainGit(repo, ["init", "-q"])
+        let started = Date()
+        let answers = await withTaskGroup(of: Data?.self) { group in
+            for _ in 0..<(ProcessInfo.processInfo.activeProcessorCount * 3) {
+                group.addTask { await Task.detached { GitTool.run(["status", "--porcelain=v1", "-z", "--", "*.md"], in: repo, timeout: 5) }.value }
+            }
+            return await group.reduce(into: []) { $0.append($1) }
+        }
+        XCTAssertEqual(Set(answers.map { $0.map { String(decoding: $0, as: UTF8.self) } }), ["?? note.md\0"], "every command answers")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 4, "and none waits for its timeout")
+    }
+
     /// The one program the sandbox lets start is git itself, found as `xcrun` finds it and by its real path: with the
     /// full Xcode, with the Command Line Tools, and through a symlinked developer folder with a space in its name.
     /// In each, Hashbrown's reads work, and another program (even a developer tool beside git) can't start.

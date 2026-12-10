@@ -188,9 +188,14 @@ final class AppState: ObservableObject {
         return true
     }
 
+    /// Deletes a saved workspace, and closes the windows showing it: each tab as its Close does, so unsaved edits ask
+    /// first (the owner, 2026-12-09: the window stayed open after Delete…). Its folders and files are left alone.
     func deleteWorkspace(named name: String) {
+        // Found first: a tab that closes lets the others take the deletion in, and they no longer show it by name.
+        let showing = NSApp.windows.filter { WindowTabs.sidebar(of: $0)?.workspace.name == name }
         if lastWorkspaceRename?.from == name || lastWorkspaceRename?.to == name { lastWorkspaceRename = nil }
         workspaces.removeAll { $0.name == name }
+        showing.forEach { $0.performClose(nil) }
     }
 
     func rememberOpenApp(_ path: String) { defaults.set(path, forKey: "lastOpenApp") }

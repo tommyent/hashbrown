@@ -105,13 +105,15 @@ public enum GitTool {
         process.terminationHandler = { _ in exited.signal() }
         guard (try? process.run()) != nil else { return nil }
         let deadline = DispatchTime.now() + timeout
-        // Read while it writes, or a long output fills the pipe and it waits on it.
+        // Read while it writes, or a long output fills the pipe and it waits on it. On a thread of its own: callers
+        // wait here from many tasks at once (a workspace's folders scanned together), and a reader queued behind
+        // them on the shared pool never ran, so each command ended at its timeout with nothing (2026-12-09).
         let output = Output()
         let read = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
+        Thread {
             output.data = pipe.fileHandleForReading.readDataToEndOfFile()
             read.signal()
-        }
+        }.start()
         guard read.wait(timeout: deadline) == .success, exited.wait(timeout: deadline) == .success else {
             // It leads a process group of its own (Process starts it so): this stops what it started too, which
             // could otherwise keep the pipe open.

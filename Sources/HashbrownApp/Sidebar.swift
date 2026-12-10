@@ -1241,7 +1241,7 @@ private struct FolderList: View {
             }
         case .delete(let name):
             guard Workspace.confirm("Delete the workspace “\(name)”?",
-                                    "Only the saved list goes. Its folders and files stay where they are, and open windows keep showing them.",
+                                    "Any window showing it closes. Its folders and files stay where they are.",
                                     button: "Delete") else { return }
             app.deleteWorkspace(named: name)
         }

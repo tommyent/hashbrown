@@ -5713,12 +5713,7 @@ import WebKit
                    "renaming the open workspace updates the saved list and keeps the window linked under the new name",
                    "renamed=\(renamed), open=\(String(describing: tabs1.sidebar?.get().workspace.name))")
 
-            // Delete Beta 2: window keeps folders, becomes unnamed ("Folders").
-            AppState.shared.deleteWorkspace(named: "Beta 2")
-            settle([win1, win2]) { tabs1.sidebar?.get().workspace.name == nil }
-            expect(tabs1.sidebar?.get().workspace.name == nil && tabs1.sidebar?.get().workspace.folders == [folderB],
-                   "deleting the open workspace removes it from the saved list while keeping this window’s folders",
-                   "name=\(String(describing: tabs1.sidebar?.get().workspace.name)), folders=\(tabs1.sidebar?.get().workspace.folders.count ?? 0)")
+            // Deleting Beta 2 closes this window: at the end, once the window's other checks are done.
 
             // Item 9: workspace header name aligns with the search field's left edge, chevron after it, for short and long names.
             @MainActor func headerMetrics(for name: String) -> (label: String?, nameRect: NSRect, chevronRect: NSRect, inkMinX: CGFloat, inkMaxX: CGFloat, capsuleLeft: CGFloat, capsuleRight: CGFloat, sidebarWidth: CGFloat)? {
@@ -5815,6 +5810,19 @@ import WebKit
             expect(menuOpened == 1 && panel.firstResponder === editor,
                    "clicking the workspace header's padding opens its menu without taking the caret from the page",
                    "menuOpened=\(menuOpened), responder=\(String(describing: panel.firstResponder))")
+
+            // Delete the workspace the window shows: both its tabs close, as each one's Close would. It stayed open,
+            // as "Folders" (the owner, 2026-12-09).
+            if let beta2 = AppState.shared.workspaces.first(where: { $0.name == "Beta 2" }) { tabs1.switchWorkspace?(beta2) }
+            settle([win1, win2]) { tabs1.sidebar?.get().workspace.name == "Beta 2" && tabs2.sidebar?.get().workspace.name == "Beta 2" }
+            let closing = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)
+            var closed: [NSWindow] = []
+            let watch = closing.sink { note in if let window = note.object as? NSWindow, window === win1 || window === win2 { closed.append(window) } }
+            AppState.shared.deleteWorkspace(named: "Beta 2")
+            settle([win1, win2]) { closed.count == 2 }
+            watch.cancel()
+            expect(closed.count == 2 && !AppState.shared.workspaces.contains { $0.name == "Beta 2" },
+                   "deleting the open workspace takes it from the saved list and closes both tabs of its window", "closed \(closed.count) of 2")
         }
         autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 

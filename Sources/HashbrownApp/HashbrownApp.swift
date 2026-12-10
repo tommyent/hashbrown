@@ -450,7 +450,7 @@ struct HashbrownCommands: Commands {
     }
 
     private func deleteWorkspace(_ name: String) {
-        guard Workspace.confirm("Delete the workspace “\(name)”?", "Only the saved list goes. Its folders and files stay where they are, and open windows keep showing them.", button: "Delete") else { return }
+        guard Workspace.confirm("Delete the workspace “\(name)”?", "Any window showing it closes. Its folders and files stay where they are.", button: "Delete") else { return }
         app.deleteWorkspace(named: name)
     }
 
