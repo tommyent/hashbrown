@@ -2326,7 +2326,7 @@ final class CoreTests: XCTestCase {
         let started = Date()
         let answers = await withTaskGroup(of: Data?.self) { group in
             for _ in 0..<(ProcessInfo.processInfo.activeProcessorCount * 3) {
-                group.addTask { await Task.detached { GitTool.run(["status", "--porcelain=v1", "-z", "--", "*.md"], in: repo, timeout: 5) }.value }
+                group.addTask { await Task.detached { GitTool.run(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "*.md"], in: repo, timeout: 5) }.value }
             }
             return await group.reduce(into: []) { $0.append($1) }
         }
