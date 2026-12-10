@@ -3522,6 +3522,14 @@ import WebKit
         NotificationCenter.default.post(name: FileWatch.look, object: page.controller)
         expect(place(document.fileURL) == place(again.appendingPathComponent("note.md")),
                "and when its page commits an edit, before the save that follows", place(document.fileURL))
+        // With edits not yet saved, the folder renamed, and nothing typed since: ⌘S came before either of those,
+        // and the document still had the old place (the second review, 2026-12-09). Nothing is posted here.
+        document.updateChangeCount(.changeDone)
+        let third = folder.appendingPathComponent("third", isDirectory: true)
+        try? FileManager.default.moveItem(at: again, to: third)
+        wait(2)
+        expect(place(document.fileURL) == place(third.appendingPathComponent("note.md")),
+               "and by itself, soon after the folder is renamed, with Hashbrown in front and nothing typed", place(document.fileURL))
         follower.stop()
     }
 
@@ -4728,6 +4736,11 @@ import WebKit
         let short = SlashList.share(title: 60, detail: 300, room: 290)
         expect(short.title == 60 && short.detail == 222, "and a short name leaves its folder all the rest", "\(short)")
         expect(SlashList.share(title: 362, detail: nil, room: 290) == (290, 0), "a row with no folder is all name")
+        // The folder's room came out of names that fit: two that differ only at their end, "… - V1.md" and
+        // "… - V2.md" in one folder, were cut before it and read the same (the second review, 2026-12-09).
+        let fits = [SlashList.share(title: 250, detail: 120, room: 290), SlashList.share(title: 280, detail: 120, room: 290)]
+        expect(fits[0].title == 250 && fits[1].title == 280 && fits.allSatisfy { $0.title + ($0.detail > 0 ? 8 + $0.detail : 0) <= 290 },
+               "a name that fits its row is never cut to make room for its folder", "\(fits)")
         page.controller.load(text: "Before.\n\n```\nlet a = 1\n```\n\nTry `this` out.\n", filename: "notes.md", url: notes)
         page.controller.setEditing(true)
         keys(" @", after: "let a = 1")
@@ -5360,6 +5373,19 @@ import WebKit
         upward.add([inside])
         expect(upward.folders == [elsewhere, inside] && upward.expanded.contains(drafts) && upward.expanded.contains(inside),
                "a folder added that holds a listed one takes its place, with that one unfolded inside it", "\(upward.folders.map(\.path))")
+        // Unless the sidebar wouldn't list it from there: under a folder the walk never enters, a folder added on
+        // purpose went from the sidebar and from search once its parent was added (the second review, 2026-12-09).
+        let tucked = inside.appendingPathComponent(".notes/review", isDirectory: true)
+        let vendored = inside.appendingPathComponent("node_modules/pkg/docs", isDirectory: true)
+        for folder in [tucked, vendored] {
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? "# Kept\n".write(to: folder.appendingPathComponent("kept.md"), atomically: true, encoding: .utf8)
+        }
+        var reached = Workspace()
+        reached.add([tucked, vendored, drafts])
+        reached.add([inside])
+        expect(reached.folders == [tucked, vendored, inside],
+               "a listed folder its parent's list wouldn't reach stays listed when the parent is added", "\(reached.folders.map(\.lastPathComponent))")
         expect((try? Workspace.create("settings.json", in: inside)) == nil && !fm.fileExists(atPath: inside.appendingPathComponent("settings.json").path)
                && (try? Workspace.create("page.html", in: inside)) == nil,
                "New File… makes no JSON or HTML file: the page couldn't write in it")

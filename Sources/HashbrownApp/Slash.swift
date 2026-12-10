@@ -88,12 +88,17 @@ final class SlashList: NSView {
     static let maxRows = 9
     override var isFlipped: Bool { true }
 
-    /// How a row's room is shared between a file's name and its folder, each as wide as it would draw whole. The
-    /// folder keeps up to a third of the row: a long name took it all, and two files of that name in different
-    /// folders read the same (the review, 2026-12-09).
+    /// How a row's room is shared between a file's name and its folder, each as wide as it would draw whole. A
+    /// name that fits is never cut for its folder: two that differ only at their end read the same (the second
+    /// review, 2026-12-09). A name too long for the row is cut anyway, so the folder keeps up to a third of it:
+    /// such a name took it all, and two files of that name in different folders read the same (the first review).
+    // shortcut: a name that fits with 40 points or less to spare shows no folder, as before; cut the name in its
+    // middle if two such names in different folders are ever mixed up.
     static func share(title: CGFloat, detail: CGFloat?, room: CGFloat) -> (title: CGFloat, detail: CGFloat) {
-        guard let detail else { return (min(ceil(title), room), 0) }
-        let width = min(ceil(title), room - 8 - min(ceil(detail), floor(room / 3)))
+        let whole = ceil(title)
+        guard let detail else { return (min(whole, room), 0) }
+        if whole <= room { return room - whole > 40 ? (whole, room - whole - 8) : (whole, 0) }
+        let width = room - 8 - min(ceil(detail), floor(room / 3))
         return (width, room - width - 8)
     }
 

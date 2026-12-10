@@ -1700,12 +1700,12 @@ struct FileWatch: NSViewRepresentable {
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) { coordinator.stop() }
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    /// Where the open file went when it was renamed or moved and nothing took its place; nil for a save that
-    /// swapped a new file in. A plain `mv` isn't told to the document as Finder's rename is: the tab kept the old
-    /// name, and the next keystroke saved the page there, a second copy (seen on macOS 26.7).
     /// Posted with a page as its object when that page commits an edit: its watch then asks where the file is.
     static let look = Notification.Name("hbFileWatchLook")
 
+    /// Where the open file went when it was renamed or moved and nothing took its place; nil for a save that
+    /// swapped a new file in. A plain `mv` isn't told to the document as Finder's rename is: the tab kept the old
+    /// name, and the next keystroke saved the page there, a second copy (seen on macOS 26.7).
     static func moved(_ url: URL, fd: Int32) -> URL? {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(fd, F_GETPATH, &buffer) == 0 else { return nil }
@@ -1727,10 +1727,12 @@ struct FileWatch: NSViewRepresentable {
         weak var page: PageController?
         var onChange: (String) -> Void = { _ in }
         private var asks: [NSObjectProtocol] = []
+        private var folder: FolderWatcher?
 
         /// A folder renamed above the file tells the file's own watch nothing, and the tab kept the old path for
-        /// its next save. So the watch is asked where its file is when Hashbrown comes to the front and when its
-        /// page commits an edit (`FileWatch.look`).
+        /// its next save. So the file's folder is watched too, for its own moves and those of the folders above it.
+        /// That word takes up to a second, so the watch is also asked where its file is when Hashbrown comes to
+        /// the front and when its page commits an edit (`FileWatch.look`).
         init() {
             let center = NotificationCenter.default
             asks = [
@@ -1761,6 +1763,12 @@ struct FileWatch: NSViewRepresentable {
         func watch(_ url: URL?) {
             guard url != self.url else { return }
             self.url = url
+            folder = url.flatMap {
+                FolderWatcher($0.deletingLastPathComponent(), movesOnly: true) { [weak self] in
+                    // A turn later: following the file replaces this watcher, which is still making this call.
+                    DispatchQueue.main.async { self?.follow() }
+                }
+            }
             start()
         }
 

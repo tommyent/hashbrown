@@ -58,6 +58,20 @@ public enum FolderScan {
         return real.map { String(cString: $0) } ?? folder.path
     }
 
+    /// Whether a listing of the folder at `root` goes down to the folder at `path`, both as `real` names them:
+    /// every folder on the way is one the walk enters. The walk's own tests, so the two can't disagree. A folder
+    /// reached only through a link is elsewhere by its real path, and isn't under `root` at all.
+    public static func reaches(_ path: String, from root: String, hidden: Set<URL> = []) -> Bool {
+        guard path.hasPrefix(root + "/") else { return false }
+        let scan = Scan(json: false, html: false, hidden: Set(hidden.map(\.path)), keep: [])
+        var way = root
+        for part in path.dropFirst(root.count + 1).split(separator: "/").map(String.init) {
+            way += "/" + part
+            if part == "node_modules" || (part.hasPrefix(".") && !agentFolders.contains(part)) || scan.skips(way, name: part) { return false }
+        }
+        return true
+    }
+
     public static func listing(_ folder: URL, json: Bool = false, html: Bool = false, hidden: Set<URL> = [], keep: Set<URL> = []) -> FolderListing {
         let scan = Scan(json: json, html: html, hidden: Set(hidden.map(\.path)), keep: Set(keep.map(real)))
         // What's in the folder is named by where it really is, as the system names it (`contentsOfDirectory`
@@ -248,7 +262,7 @@ public enum FolderScan {
         }
 
         /// A folder the walk doesn't go into: one the workspace hides, one hidden in the Finder, or a package.
-        private func skips(_ path: String, name: String) -> Bool {
+        fileprivate func skips(_ path: String, name: String) -> Bool {
             if hidden.contains(path) || isHidden(path) { return true }
             // shortcut: a package is told by its name's extension (.app, .xcodeproj), so only folders with a
             // dot in their name are asked about; one marked as a package without an extension is walked.
