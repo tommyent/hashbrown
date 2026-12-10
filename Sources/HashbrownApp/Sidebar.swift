@@ -82,22 +82,37 @@ extension Workspace {
         for url in urls where !folders.contains(url) {
             let real = url.realPath
             func under(_ folder: URL) -> Bool { real.hasPrefix(folder.realPath + "/") }
+            /// Unfolds the folders from `root` down to the one at `path`, and gives that one as the sidebar lists it.
+            func unfold(_ root: URL, to path: String) -> URL? {
+                expanded.insert(root)
+                let parts = path.dropFirst(root.realPath.count).split(separator: "/").map(String.init)
+                var last: URL?
+                // From the folder as it was added and as it really is: its rows are named by where they really are.
+                for base in [root, URL(fileURLWithPath: root.realPath, isDirectory: true)] {
+                    var way = base
+                    for part in parts {
+                        way.appendPathComponent(part, isDirectory: true)
+                        expanded.insert(way)
+                    }
+                    last = way
+                }
+                return last
+            }
             guard let root = folders.first(where: under), !hidden.contains(where: { real == $0.realPath || under($0) }) else {
-                folders.append(url)
+                // The other way round: a folder that holds listed ones takes their place, each unfolded inside
+                // it. Listed beside it, their files showed twice (the review, 2026-12-09).
+                let held = folders.filter { $0.realPath.hasPrefix(real + "/") }
+                if let first = held.first.flatMap(folders.firstIndex(of:)) {
+                    folders.removeAll(where: held.contains)
+                    folders.insert(url, at: first)
+                    for folder in held { _ = unfold(url, to: folder.realPath) }
+                } else {
+                    folders.append(url)
+                }
                 expanded.insert(url)
                 continue
             }
-            expanded.insert(root)
-            let parts = real.dropFirst(root.realPath.count).split(separator: "/").map(String.init)
-            // From the folder as it was added and as it really is: its rows are named by where they really are.
-            for base in [root, URL(fileURLWithPath: root.realPath, isDirectory: true)] {
-                var way = base
-                for part in parts {
-                    way.appendPathComponent(part, isDirectory: true)
-                    expanded.insert(way)
-                }
-                shown = way
-            }
+            shown = unfold(root, to: real)
             if let shown { MadeFolders.add(shown) }
         }
         // The sidebar brings its row into view, whichever command added it (`FolderList`).
@@ -120,12 +135,21 @@ extension Workspace {
         return panel.runModal() == .OK ? panel.urls : []
     }
 
+    /// What New File… says to a name whose file the page would only show.
+    struct ReadOnlyKind: LocalizedError {
+        var errorDescription: String? { "Hashbrown opens JSON and HTML files for reading only. Give the file another ending, such as .md." }
+    }
+
     /// New File…'s file: `typed` in `folder`, with the folders its name goes through ("drafts/idea.md") made
-    /// on the way and `.md` for a name with no ending. Never over a file that's there, never outside the folder.
+    /// on the way and `.md` for a name with no ending. Never over a file that's there, never outside the folder,
+    /// never a JSON or HTML file.
     static func create(_ typed: String, in folder: URL, contents: Data = Data()) throws -> URL {
         let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = (name.isEmpty ? "Untitled" : name).split(separator: "/").map(String.init)
         guard let last = parts.last, !parts.contains(where: { $0 == ".." || $0 == "." }) else { throw CocoaError(.fileWriteInvalidFileName) }
+        // An empty file of a kind the page only shows (`PageController.canToggleEditing`) could never be written in.
+        let kind = FilePrep.detect(filename: last)
+        guard kind != .json, kind != .html else { throw ReadOnlyKind() }
         let file = parts.dropLast().reduce(folder) { $0.appendingPathComponent($1, isDirectory: true) }
             .appendingPathComponent((last as NSString).pathExtension.isEmpty ? last + ".md" : last, isDirectory: false)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

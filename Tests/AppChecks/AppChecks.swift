@@ -3490,6 +3490,39 @@ import WebKit
         watcher.stop()
         wait(0.5); write("H"); wait(0.3)
         expect(!seen.contains("H"), "a stopped watcher stays stopped", "\(seen)")
+
+        // A folder renamed above an open file tells the file's own watch nothing (the review, 2026-12-09), so the
+        // tab asks where its file is when Hashbrown comes to the front.
+        let inner = folder.appendingPathComponent("inner", isDirectory: true)
+        try? FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        let note = inner.appendingPathComponent("note.md")
+        try? "N".write(to: note, atomically: false, encoding: .utf8)
+        let page = Page("N")
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = page.view
+        let document = NSDocument()
+        document.fileURL = note
+        document.addWindowController(NSWindowController(window: window))
+        NSDocumentController.shared.addDocument(document)
+        defer { NSDocumentController.shared.removeDocument(document); window.contentView = nil }
+        let follower = FileWatch.Coordinator()
+        follower.page = page.controller
+        follower.watch(note)
+        func place(_ url: URL?) -> String { url?.resolvingSymlinksInPath().path ?? "nowhere" }
+        let outer = folder.appendingPathComponent("outer", isDirectory: true)
+        try? FileManager.default.moveItem(at: inner, to: outer)
+        wait(0.4)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        wait(0.3)
+        expect(place(document.fileURL) == place(outer.appendingPathComponent("note.md")),
+               "an open file follows a folder renamed above it once Hashbrown comes to the front", place(document.fileURL))
+        let again = folder.appendingPathComponent("again", isDirectory: true)
+        try? FileManager.default.moveItem(at: outer, to: again)
+        wait(0.2)
+        NotificationCenter.default.post(name: FileWatch.look, object: page.controller)
+        expect(place(document.fileURL) == place(again.appendingPathComponent("note.md")),
+               "and when its page commits an edit, before the save that follows", place(document.fileURL))
+        follower.stop()
     }
 
     /// The sidebar's scan and marks, and the history panel, on a repository whose own config names an fsmonitor,
@@ -4682,6 +4715,19 @@ import WebKit
         let ranked = page.controller.slashList?.commands.map(\.title) ?? []
         expect(ranked.first == "zdocs.md" && ranked.last == "Create “docs.md”" && Set(ranked.dropLast()) == ["zdocs.md", "deep.md", "set up.md"], "a name with what was typed comes before a path with it", "\(ranked)")
         _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
+        // A name or a folder with a space in it: the list closed at the space (the review, 2026-12-09).
+        keys(" @set u", after: "@docs")
+        expect(page.controller.slashList?.isHidden == false && page.controller.slashList?.commands.map(\.title).contains("set up.md") == true,
+               "a space doesn't close the @ list while a file still has what's typed", "\(page.controller.slashList?.commands.map(\.title) ?? [])")
+        keys("x")
+        expect(page.controller.slashStart == nil, "and the list closes once nothing has it: the words are only words")
+        keys(" @zdocs then", after: "@set ux")
+        expect(page.controller.slashStart == nil, "as it does after a name that no longer matches with the space")
+        let long = SlashList.share(title: 362, detail: 120, room: 290)
+        expect(long.detail >= 90 && long.title + 8 + long.detail <= 290, "a long name leaves its folder room in the @ list: two of one name in different folders read the same", "\(long)")
+        let short = SlashList.share(title: 60, detail: 300, room: 290)
+        expect(short.title == 60 && short.detail == 222, "and a short name leaves its folder all the rest", "\(short)")
+        expect(SlashList.share(title: 362, detail: nil, room: 290) == (290, 0), "a row with no folder is all name")
         page.controller.load(text: "Before.\n\n```\nlet a = 1\n```\n\nTry `this` out.\n", filename: "notes.md", url: notes)
         page.controller.setEditing(true)
         keys(" @", after: "let a = 1")
@@ -5308,6 +5354,15 @@ import WebKit
         listing.hidden = [drafts]
         listing.folders = [inside]
         expect(listing.add([drafts]) == nil && listing.folders == [inside, drafts], "and so is one that's hidden where it is")
+        // The other way round: the folder that holds a listed one is added (the review, 2026-12-09).
+        var upward = Workspace()
+        upward.add([elsewhere, drafts])
+        upward.add([inside])
+        expect(upward.folders == [elsewhere, inside] && upward.expanded.contains(drafts) && upward.expanded.contains(inside),
+               "a folder added that holds a listed one takes its place, with that one unfolded inside it", "\(upward.folders.map(\.path))")
+        expect((try? Workspace.create("settings.json", in: inside)) == nil && !fm.fileExists(atPath: inside.appendingPathComponent("settings.json").path)
+               && (try? Workspace.create("page.html", in: inside)) == nil,
+               "New File… makes no JSON or HTML file: the page couldn't write in it")
         let watched = open(idea.path, O_EVTONLY)
         defer { close(watched) }
         expect(FileWatch.moved(idea, fd: watched) == nil, "an open file that's where it was hasn't moved")

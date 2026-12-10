@@ -88,6 +88,15 @@ final class SlashList: NSView {
     static let maxRows = 9
     override var isFlipped: Bool { true }
 
+    /// How a row's room is shared between a file's name and its folder, each as wide as it would draw whole. The
+    /// folder keeps up to a third of the row: a long name took it all, and two files of that name in different
+    /// folders read the same (the review, 2026-12-09).
+    static func share(title: CGFloat, detail: CGFloat?, room: CGFloat) -> (title: CGFloat, detail: CGFloat) {
+        guard let detail else { return (min(ceil(title), room), 0) }
+        let width = min(ceil(title), room - 8 - min(ceil(detail), floor(room / 3)))
+        return (width, room - width - 8)
+    }
+
     /// Rows in view: all of them up to nine; past that nine and a half, so the half row says there are more.
     private var rowsInView: CGFloat {
         commands.count > Self.maxRows ? CGFloat(Self.maxRows) + 0.5 : CGFloat(commands.count)
@@ -155,11 +164,11 @@ final class SlashList: NSView {
             let title = text(commands[index].title, ink, cut: .byTruncatingTail)
             let height = title.size().height
             let room = frame.maxX - 8 - (frame.minX + 34)
-            let width = min(ceil(title.size().width), room)
-            title.draw(in: NSRect(x: frame.minX + 34, y: frame.midY - height / 2, width: width, height: height))
-            if let detail = commands[index].detail, room - width > 40 {
-                text(detail, on ? ink.withAlphaComponent(0.75) : theme.muted, cut: .byTruncatingHead)
-                    .draw(in: NSRect(x: frame.minX + 34 + width + 8, y: frame.midY - height / 2, width: room - width - 8, height: height))
+            let detail = commands[index].detail.map { text($0, on ? ink.withAlphaComponent(0.75) : theme.muted, cut: .byTruncatingHead) }
+            let share = Self.share(title: title.size().width, detail: detail?.size().width, room: room)
+            title.draw(in: NSRect(x: frame.minX + 34, y: frame.midY - height / 2, width: share.title, height: height))
+            if let detail, share.detail > 0 {
+                detail.draw(in: NSRect(x: frame.minX + 34 + share.title + 8, y: frame.midY - height / 2, width: share.detail, height: height))
             }
         }
         // A fade where rows go on past the edge.
@@ -294,7 +303,10 @@ extension PageController {
         guard editing, selection.length == 0, selection.location > start, selection.location <= storage.length else { return nil }
         let typed = (storage.string as NSString).substring(with: NSRange(location: start, length: selection.location - start))
         // A path after an @ runs long: at 40 the list went as the owner typed one (2026-12-09).
-        guard typed.first == slashTrigger, !typed.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\u{FFFC}" }),
+        // A space may be part of a file's or a folder's name after an @, though not the first thing after it:
+        // `updateSlash` closes the list once no heading or file has what's typed.
+        let spaces = slashTrigger == "@" && typed.dropFirst().first != " "
+        guard typed.first == slashTrigger, !typed.contains(where: { ($0.isWhitespace && !(spaces && $0 == " ")) || $0.isNewline || $0 == "\u{FFFC}" }),
               typed.count <= (slashTrigger == "@" ? 200 : 40) else { return nil }
         return String(typed.dropFirst())
     }
@@ -307,6 +319,12 @@ extension PageController {
             return
         }
         let matches = slashTrigger == "@" ? atRows(query) : SlashCommand.matching(query)
+        // "@Meeting notes" finds its file (the list closed at the space: the review, 2026-12-09); "@sam said" is
+        // only words, so a space with no heading or file left to pick ends the @, Create or not.
+        if query.contains(" "), matches.allSatisfy(\.explicitPick) {
+            endSlash()
+            return
+        }
         guard !matches.isEmpty else {
             // Nothing by that name: the text is just text, but a Backspace may bring matches back.
             slashList?.isHidden = true

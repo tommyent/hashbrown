@@ -817,7 +817,11 @@ private struct DocumentChrome: ViewModifier {
     /// Edits on the page go to this window's document.
     private func wire() {
         let contents = document.contents
-        page.onCommit = { contents.edited($0) }
+        page.onCommit = { [weak page] in
+            contents.edited($0)
+            // Before the save this edit leads to: see `FileWatch.Coordinator.follow`.
+            if let page { NotificationCenter.default.post(name: FileWatch.look, object: page) }
+        }
     }
 
     private func appear() {
@@ -1699,6 +1703,9 @@ struct FileWatch: NSViewRepresentable {
     /// Where the open file went when it was renamed or moved and nothing took its place; nil for a save that
     /// swapped a new file in. A plain `mv` isn't told to the document as Finder's rename is: the tab kept the old
     /// name, and the next keystroke saved the page there, a second copy (seen on macOS 26.7).
+    /// Posted with a page as its object when that page commits an edit: its watch then asks where the file is.
+    static let look = Notification.Name("hbFileWatchLook")
+
     static func moved(_ url: URL, fd: Int32) -> URL? {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(fd, F_GETPATH, &buffer) == 0 else { return nil }
@@ -1712,11 +1719,44 @@ struct FileWatch: NSViewRepresentable {
     final class Coordinator {
         private var source: DispatchSourceFileSystemObject?
         private var url: URL?
+        /// The watched file's descriptor while a watch is on, which knows where the file is now.
+        private var fd: Int32 = -1
         /// Bumped by every start and stop, so a retry scheduled before either does nothing.
         private var generation = 0
         var text = ""
         weak var page: PageController?
         var onChange: (String) -> Void = { _ in }
+        private var asks: [NSObjectProtocol] = []
+
+        /// A folder renamed above the file tells the file's own watch nothing, and the tab kept the old path for
+        /// its next save. So the watch is asked where its file is when Hashbrown comes to the front and when its
+        /// page commits an edit (`FileWatch.look`).
+        init() {
+            let center = NotificationCenter.default
+            asks = [
+                center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { _ = self?.follow() }
+                },
+                center.addObserver(forName: FileWatch.look, object: nil, queue: .main) { [weak self] note in
+                    MainActor.assumeIsolated {
+                        guard let self, note.object as AnyObject? === self.page else { return }
+                        self.follow()
+                    }
+                },
+            ]
+        }
+
+        deinit { asks.forEach(NotificationCenter.default.removeObserver) }
+
+        /// Points the document at where its file went, and watches it there. False when it went nowhere.
+        @discardableResult
+        func follow() -> Bool {
+            guard let url, fd >= 0, let moved = FileWatch.moved(url, fd: fd), let document = page?.windowDocument,
+                  document.fileURL?.path == url.path else { return false }
+            document.fileURL = moved
+            watch(moved)
+            return true
+        }
 
         func watch(_ url: URL?) {
             guard url != self.url else { return }
@@ -1744,15 +1784,8 @@ struct FileWatch: NSViewRepresentable {
                         self.reload()
                     } else {
                         self.later(0.2, token) {
-                            // Still this watch, so `fd` is open.
-                            if let moved = FileWatch.moved(url, fd: fd), let document = $0.page?.windowDocument,
-                               document.fileURL?.path == url.path {
-                                document.fileURL = moved
-                                $0.watch(moved)
-                            } else {
-                                // Most apps save by swapping in a new file, which ends this watch. Watch the new one.
-                                $0.start(); $0.reload()
-                            }
+                            // Most apps save by swapping in a new file, which ends this watch. Watch the new one.
+                            if !$0.follow() { $0.start(); $0.reload() }
                         }
                     }
                 }
@@ -1760,6 +1793,7 @@ struct FileWatch: NSViewRepresentable {
             source.setCancelHandler { close(fd) }
             source.resume()
             self.source = source
+            self.fd = fd
         }
 
         private func later(_ delay: Double, _ token: Int, _ work: @escaping (Coordinator) -> Void) {
@@ -1775,6 +1809,7 @@ struct FileWatch: NSViewRepresentable {
             generation += 1
             source?.cancel()
             source = nil
+            fd = -1
         }
 
         private func reload() {
