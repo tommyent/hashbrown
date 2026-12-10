@@ -43,6 +43,9 @@ enum HBKey {
     static let strong = NSAttributedString.Key("HBStrong")
     /// On typing attributes set for an empty line by a style command, so they wait for the first character.
     static let chosen = NSAttributedString.Key("HBChosen")
+    /// On typing attributes when Bold or Italic was picked with nothing selected: the caret's place, where they
+    /// wait for the next character.
+    static let armed = NSAttributedString.Key("HBArmed")
     /// An `InlineTagMark`, on the characters of an HTML tag in a sentence (`<kbd>`, `</kbd>`, `<br>`). The tag is
     /// in the page's text exactly as written and is saved from there; the layout leaves it out unless the
     /// caret is at its element (HBTextView.showTags).

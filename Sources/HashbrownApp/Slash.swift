@@ -9,6 +9,8 @@ struct SlashCommand {
     let keywords: [String]
     /// Drawn in the symbol's place, in a size of its own: the headings' H1 to H4, largest first.
     var badge: (text: String, size: CGFloat)? = nil
+    /// Said after the title, quieter: the folder an `@` row's file is in.
+    var detail: String? = nil
     let run: @MainActor (PageController) -> Void
 
     static let all: [SlashCommand] = {
@@ -104,7 +106,7 @@ final class SlashList: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func accessibilityValue() -> Any? {
-        commands.indices.contains(selected) ? commands[selected].title : nil
+        commands.indices.contains(selected) ? [commands[selected].title, commands[selected].detail].compactMap { $0 }.joined(separator: ", ") : nil
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -137,8 +139,22 @@ final class SlashList: NSView {
                     icon.draw(in: NSRect(x: frame.minX + 8 + (18 - icon.size.width) / 2, y: frame.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height))
                 }
             }
-            let title = NSAttributedString(string: commands[index].title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: ink])
-            title.draw(at: NSPoint(x: frame.minX + 34, y: frame.midY - title.size().height / 2))
+            // A name too long for the row loses its end; the folder after it loses its start, so the nearest
+            // folders show (whole paths as titles were all cut before the file's name: the owner, 2026-12-09).
+            func text(_ string: String, _ color: NSColor, cut: NSLineBreakMode) -> NSAttributedString {
+                let style = NSMutableParagraphStyle()
+                style.lineBreakMode = cut
+                return NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: color, .paragraphStyle: style])
+            }
+            let title = text(commands[index].title, ink, cut: .byTruncatingTail)
+            let height = title.size().height
+            let room = frame.maxX - 8 - (frame.minX + 34)
+            let width = min(ceil(title.size().width), room)
+            title.draw(in: NSRect(x: frame.minX + 34, y: frame.midY - height / 2, width: width, height: height))
+            if let detail = commands[index].detail, room - width > 40 {
+                text(detail, on ? ink.withAlphaComponent(0.75) : theme.muted, cut: .byTruncatingHead)
+                    .draw(in: NSRect(x: frame.minX + 34 + width + 8, y: frame.midY - height / 2, width: room - width - 8, height: height))
+            }
         }
         // A fade where rows go on past the edge.
         let fade: CGFloat = 14
@@ -170,6 +186,9 @@ final class SlashList: NSView {
 extension PageController {
     /// A `/` was typed on an empty line, at `start`. What's typed after it narrows the list: `/h2`, `/table`.
     func beginSlash(at start: Int, trigger: Character = "/") {
+        // Code is typed as it is: an @ in a code block listed the files, and Return put a link in the code.
+        if case .code = currentStyle { return }
+        if let storage = textView?.textStorage, start < storage.length, storage.attribute(HBKey.code, at: start, effectiveRange: nil) != nil { return }
         slashStart = start
         slashTrigger = trigger
         updateSlash()
@@ -190,13 +209,19 @@ extension PageController {
         var rows = headings.filter { hit($0.title) }.map { heading in
             SlashCommand(title: heading.title, symbol: "number", keywords: []) { $0.insertLink(text: heading.title, target: "#" + LinkCheck.slug(heading.title)) }
         }
+        // A file's row is its name, then its folder: files whose name has what was typed, then those whose path has.
+        var inPath: [SlashCommand] = []
         for file in linkTargets() where file != fileURL?.standardizedFileURL && rows.count < 60 {
             let path = linkPath(to: file)
             let shown = path.removingPercentEncoding ?? path
-            guard hit(shown) else { continue }
-            rows.append(SlashCommand(title: shown, symbol: "doc.text", keywords: []) { $0.insertLink(text: file.deletingPathExtension().lastPathComponent, target: path) })
+            // The whole path counts too: someone who types it from the root finds the file on a saved page as well.
+            guard hit(shown) || hit(file.path) else { continue }
+            let name = (shown as NSString).lastPathComponent
+            let folder = (shown as NSString).deletingLastPathComponent
+            let row = SlashCommand(title: name, symbol: "doc.text", keywords: [], detail: folder.isEmpty ? nil : folder) { $0.insertLink(text: file.deletingPathExtension().lastPathComponent, target: path) }
+            if hit(name) { rows.append(row) } else if inPath.count < 60 { inPath.append(row) }
         }
-        return rows
+        return rows + inPath.prefix(max(60 - rows.count, 0))
     }
 
     /// What's typed after the slash so far, or nil once the caret has left it or a space has ended it.
@@ -205,7 +230,9 @@ extension PageController {
         let selection = textView.selectedRange()
         guard editing, selection.length == 0, selection.location > start, selection.location <= storage.length else { return nil }
         let typed = (storage.string as NSString).substring(with: NSRange(location: start, length: selection.location - start))
-        guard typed.first == slashTrigger, !typed.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\u{FFFC}" }), typed.count <= 40 else { return nil }
+        // A path after an @ runs long: at 40 the list went as the owner typed one (2026-12-09).
+        guard typed.first == slashTrigger, !typed.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\u{FFFC}" }),
+              typed.count <= (slashTrigger == "@" ? 200 : 40) else { return nil }
         return String(typed.dropFirst())
     }
 
@@ -239,7 +266,11 @@ extension PageController {
         let line = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: NSRange(location: start, length: 1), actualCharacterRange: nil), in: container)
             .offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
         let size = list.listSize
-        let below = line.maxY + 4
+        // Under the last line of what's typed: a long path after an @ wraps, and the list lay over its second line
+        // (seen on the test Mac, 2026-12-09).
+        let typed = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: NSRange(location: start, length: max(textView.selectedRange().location - start, 1)), actualCharacterRange: nil), in: container)
+            .offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
+        let below = typed.maxY + 4
         let fits = below + size.height <= textView.visibleRect.maxY
         list.frame = NSRect(x: min(line.minX, max(8, textView.bounds.width - size.width - 8)), y: fits ? below : line.minY - 4 - size.height, width: size.width, height: size.height)
     }

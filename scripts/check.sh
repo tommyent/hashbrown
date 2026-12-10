@@ -18,6 +18,3 @@ if ! swiftc -parse-as-library -module-name Hashbrown -target arm64-apple-macosx1
   exit 1
 fi
 "$OUT/app-checks"
-# In a process of its own: AppKit ties every live toolbar of the document's name into one family, so toolbars and
-# sidebars the other checks leave behind would change what it tests, and its windows would change theirs.
-"$OUT/app-checks" --toolbar-family

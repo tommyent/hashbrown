@@ -159,11 +159,22 @@ final class PageController: ObservableObject {
     /// The window's sidebar folders, and the top of the repository this file is in.
     var workspaceFolders: [URL] = []
     var repoRoot: URL?
-    /// Whether the file has a committed version to compare with.
-    @Published var tracked = false
+    /// Whether the file has a committed version to compare with. Without one Compare closes: the menu can't
+    /// leave it there, and a file picked for the tab may be one Git doesn't track.
+    @Published var tracked = false { didSet { if !tracked, showDiff { toggleDiff() } } }
     /// Gives a link's file or address to the app that opens it. (The checks put their own here: nothing they
     /// open may reach this Mac's apps.)
     var handOff: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// A link to a file that isn't there says so: handed to the system, a click on it did nothing at all. After
+    /// the click is over, since a panel raised inside one left the window deaf to clicks.
+    var sayMissing: (URL) -> Void = { url in
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = "“\(url.lastPathComponent)” isn’t there"
+            alert.informativeText = "This link points to \(url.path). The file may have been moved or renamed. Edit › Check Links… lists every link like it."
+            if let window = NSApp.keyWindow { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        }
+    }
     /// Opens another Markdown file from a link: the file, its `#section` or line, and whether in a new tab.
     var openFile: ((URL, Anchor?, Bool) -> Void)?
     var highlight = true
@@ -632,6 +643,10 @@ final class PageController: ObservableObject {
             openFile(url, anchor, NSApp.currentEvent?.modifierFlags.contains(.command) == true)
             return true
         }
+        if url.isFileURL, !FileManager.default.fileExists(atPath: url.path) {
+            sayMissing(url)
+            return true
+        }
         handOff(url)
         return true
     }
@@ -916,6 +931,19 @@ final class PageController: ObservableObject {
 
     func toggleTrait(_ trait: NSFontTraitMask) {
         let range = selection
+        // With nothing selected the words typed next take it, as ⌘B before typing does in any other editor.
+        if range.length == 0 {
+            guard editing, kind == .markdown, let textView else { return }
+            if case .code? = currentStyle { return }
+            var attrs = textView.typingAttributes
+            let font = (attrs[.font] as? NSFont) ?? NSFont.systemFont(ofSize: HBMetrics.body(zoom))
+            attrs[.font] = NSFontManager.shared.traits(of: font).contains(trait)
+                ? NSFontManager.shared.convert(font, toNotHaveTrait: trait)
+                : NSFontManager.shared.convert(font, toHaveTrait: trait)
+            attrs[HBKey.armed] = range.location
+            textView.typingAttributes = attrs
+            return
+        }
         restyle(range) { storage in
             storage.enumerateAttribute(.font, in: range) { value, sub, _ in
                 let font = (value as? NSFont) ?? NSFont.systemFont(ofSize: HBMetrics.body(zoom))
@@ -1154,6 +1182,8 @@ final class PageController: ObservableObject {
         fresh[HBKey.kind] = "paragraph"
         // A style picked for an empty line (Heading 2, say) waits there for the first character.
         if (proposed[HBKey.chosen] as? Bool) == true, caretOnEmptyLine { return proposed }
+        // Bold or Italic picked with nothing selected waits at the caret, and no further.
+        if (proposed[HBKey.armed] as? Int) == textView.selectedRange().location, textView.selectedRange().length == 0 { return proposed }
         // Text typed onto an emptied page is a paragraph, whatever was deleted to empty it.
         if storage.length == 0 || storage.string == "\n" { return fresh }
         let at = min(textView.selectedRange().location, storage.length)

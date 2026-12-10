@@ -27,13 +27,42 @@ extension Workspace {
         file.flatMap { $0.isFileURL ? $0.deletingLastPathComponent() : nil }
     }
 
-    mutating func add(_ urls: [URL]) {
+    /// Adds folders to the sidebar. One that's already inside a listed folder isn't listed a second time (it was,
+    /// and search then found each of its files twice): the folders on the way to it are unfolded, it's kept
+    /// listed if it's empty (`MadeFolders`), and it's returned, as the sidebar lists it, to be shown. A folder
+    /// hidden there is added as before, on its own.
+    @discardableResult
+    mutating func add(_ urls: [URL]) -> URL? {
         RecentFolders.record(urls)
+        var shown: URL?
         for url in urls where !folders.contains(url) {
-            folders.append(url)
-            expanded.insert(url)
+            let real = url.realPath
+            func under(_ folder: URL) -> Bool { real.hasPrefix(folder.realPath + "/") }
+            guard let root = folders.first(where: under), !hidden.contains(where: { real == $0.realPath || under($0) }) else {
+                folders.append(url)
+                expanded.insert(url)
+                continue
+            }
+            expanded.insert(root)
+            let parts = real.dropFirst(root.realPath.count).split(separator: "/").map(String.init)
+            // From the folder as it was added and as it really is: its rows are named by where they really are.
+            for base in [root, URL(fileURLWithPath: root.realPath, isDirectory: true)] {
+                var way = base
+                for part in parts {
+                    way.appendPathComponent(part, isDirectory: true)
+                    expanded.insert(way)
+                }
+                shown = way
+            }
+            if let shown { MadeFolders.add(shown) }
         }
+        // The sidebar brings its row into view, whichever command added it (`FolderList`).
+        if let shown { NotificationCenter.default.post(name: Workspace.alreadyListed, object: shown) }
+        return shown
     }
+
+    /// A folder was added that a listed folder already holds: the notification's object is that folder.
+    static let alreadyListed = Notification.Name("hbFolderAlreadyListed")
 
     /// Asks before touching a workspace, so one that changes while the panel is up isn't written back stale.
     @MainActor
@@ -45,6 +74,73 @@ extension Workspace {
         panel.prompt = "Add"
         panel.message = "Choose folders to list in the sidebar. Their Markdown files and subfolders appear there."
         return panel.runModal() == .OK ? panel.urls : []
+    }
+
+    /// New File…'s file: `typed` in `folder`, with the folders its name goes through ("drafts/idea.md") made
+    /// on the way and `.md` for a name with no ending. Never over a file that's there, never outside the folder.
+    static func create(_ typed: String, in folder: URL) throws -> URL {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = (name.isEmpty ? "Untitled" : name).split(separator: "/").map(String.init)
+        guard let last = parts.last, !parts.contains(where: { $0 == ".." || $0 == "." }) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let file = parts.dropLast().reduce(folder) { $0.appendingPathComponent($1, isDirectory: true) }
+            .appendingPathComponent((last as NSString).pathExtension.isEmpty ? last + ".md" : last, isDirectory: false)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: file, options: .withoutOverwriting)
+        return file
+    }
+
+    /// New Folder…'s folder: `typed` in `folder`, with the folders its name goes through made on the way.
+    /// Never one that's there already, never outside the folder.
+    static func createFolder(_ typed: String, in folder: URL) throws -> URL {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = (name.isEmpty ? "Untitled Folder" : name).split(separator: "/").map(String.init)
+        guard !parts.isEmpty, !parts.contains(where: { $0 == ".." || $0 == "." }) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let made = parts.reduce(folder) { $0.appendingPathComponent($1, isDirectory: true) }
+        try FileManager.default.createDirectory(at: made.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: false)
+        return made
+    }
+
+    /// Asks for a name until `make` takes it or the person cancels (nil). A name that can't be used is said in
+    /// the dialog, with the name still there to change: an alert of its own closed the dialog, and the next try
+    /// started from the menu again.
+    @MainActor
+    private static func askName(_ title: String, hint: String, placeholder: String, label: String, make: (String) throws -> URL) -> URL? {
+        var typed = "", problem: String?
+        while true {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = problem ?? hint
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+            field.placeholderString = placeholder
+            field.stringValue = typed
+            field.setAccessibilityLabel(label)
+            alert.accessoryView = field
+            alert.addButton(withTitle: "Create")
+            alert.addButton(withTitle: "Cancel")
+            alert.window.initialFirstResponder = field
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            typed = field.stringValue
+            do { return try make(typed) } catch { problem = error.localizedDescription }
+        }
+    }
+
+    /// New File… asks for the name. Nil when it's cancelled.
+    @MainActor
+    static func newFile(in folder: URL) -> URL? {
+        askName("New file in “\(folder.lastPathComponent)”", hint: "A name like drafts/idea.md makes the folder too.",
+                placeholder: "Untitled.md", label: "File name") { try create($0, in: folder) }
+    }
+
+    /// New Folder… asks for the name, and has the sidebar list the folder while it's empty (`MadeFolders`).
+    @MainActor
+    static func newFolder(in folder: URL) -> URL? {
+        askName("New folder in “\(folder.lastPathComponent)”", hint: "A name like plans/spring makes both folders.",
+                placeholder: "Untitled Folder", label: "Folder name") {
+            let made = try createFolder($0, in: folder)
+            MadeFolders.add(made)
+            return made
+        }
     }
 
     /// Save Workspace's name field, filled with the name it has or its first folder's. Named for VoiceOver,
@@ -89,6 +185,28 @@ struct WorkspaceKey: FocusedValueKey { typealias Value = Binding<Workspace> }
 
 struct SidebarSearchKey: FocusedValueKey { typealias Value = () -> Void }
 
+struct SidebarShownKey: FocusedValueKey { typealias Value = Binding<Bool> }
+
+/// View → Show Sidebar (⌃⌘S), in the system command's place: the sidebar is the app's own column, which the
+/// system's command doesn't know.
+struct SidebarToggle: Commands {
+    @FocusedBinding(\.sidebarShown) private var shown
+    @AppStorage(WindowTabs.inSidebar, store: .hashbrown) private var tabsInSidebar = false
+
+    var body: some Commands {
+        CommandGroup(replacing: .sidebar) {
+            Button(shown == true ? "Hide Sidebar" : "Show Sidebar") { shown?.toggle() }
+                .keyboardShortcut("s", modifiers: [.control, .command])
+                .disabled(shown == nil)
+            // Turned on, it shows the sidebar too: the tabs are listed only while it's open.
+            Toggle("Tabs in Sidebar", isOn: Binding(get: { tabsInSidebar }, set: { on in
+                tabsInSidebar = on
+                if on { shown = true }
+            }))
+        }
+    }
+}
+
 struct SaveWorkspaceKey: FocusedValueKey { typealias Value = () -> Void }
 
 enum SidebarSearch {
@@ -100,6 +218,12 @@ extension FocusedValues {
     var workspace: Binding<Workspace>? {
         get { self[WorkspaceKey.self] }
         set { self[WorkspaceKey.self] = newValue }
+    }
+
+    /// Whether the front window's sidebar is showing.
+    var sidebarShown: Binding<Bool>? {
+        get { self[SidebarShownKey.self] }
+        set { self[SidebarShownKey.self] = newValue }
     }
 
     /// Shows the window's sidebar and puts the caret in its search field.
@@ -300,11 +424,11 @@ final class FolderTrees: ObservableObject {
         guard scanning.insert(url).inserted else { return }
         scans[url, default: 0] += 1
         let started = Date()
-        let json = json, html = html, hidden = hidden
+        let json = json, html = html, hidden = hidden, keep = MadeFolders.all
         Task {
             let (tree, changed) = await Task.detached { () -> (FolderNode, [String: Character]) in
                 // The scan says which repositories it met, so they aren't looked for a second time.
-                let listing = FolderScan.listing(url, json: json, html: html, hidden: hidden)
+                let listing = FolderScan.listing(url, json: json, html: html, hidden: hidden, keep: keep)
                 // A file in a hidden folder has no row to mark, and mustn't put a dot on the folders above it.
                 // (Marks go by a file's standardized path, so the folders are put the same way.)
                 let inside = hidden.map { $0.standardizedFileURL.path + "/" }
@@ -463,15 +587,15 @@ enum SidebarRecord {
 enum SidebarOpen {
     /// The sidebar for a window being opened, by its file; nil is a new blank page. The window takes it as it appears.
     /// (Not private: the checks open windows with their folders this way.)
-    static var handoff: [URL?: (workspace: Workspace, query: String)] = [:]
+    static var handoff: [URL?: WindowTabs.Sidebar] = [:]
 
-    static func take(_ url: URL?) -> (workspace: Workspace, query: String)? {
+    static func take(_ url: URL?) -> WindowTabs.Sidebar? {
         handoff.removeValue(forKey: url)
     }
 
     /// A new window with the workspace's folders and a blank page, which the first file picked replaces.
     static func openWorkspace(_ workspace: Workspace) {
-        handoff[nil] = (workspace, "")
+        handoff[nil] = WindowTabs.Sidebar(shown: true, workspace: workspace)
         // New pages open as tabs here; a workspace gets a window of its own. Moving the tab out afterwards closed
         // the sidebar it had just opened.
         let tabbing = NSWindow.allowsAutomaticWindowTabbing
@@ -485,18 +609,29 @@ enum SidebarOpen {
         }
     }
 
-    /// Shows the file in place of this window's, unless that one has unsaved edits or a new tab was asked for.
-    /// A file that's already open is brought forward instead. The new window keeps the sidebar's search.
-    static func open(_ url: URL, from window: NSWindow?, workspace: Workspace, query: String, newTab: Bool) {
+    /// Shows the file in this tab, unless the tab's page has unsaved edits or a new tab was asked for: then in
+    /// a tab after it, with the window's sidebar. A file that's already open is brought forward instead.
+    /// True when the file is now the tab's own.
+    @discardableResult
+    static func open(_ url: URL, from window: NSWindow?, newTab: Bool) -> Bool {
+        // A link to a file is opened as its file: AppKit hands a document the link itself, which can't be read.
+        let url = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true ? url.resolvingSymlinksInPath() : url
         let controller = NSDocumentController.shared
         if let open = controller.document(for: url) {
             open.showWindows()
-            return
+            return false
         }
-        let old = window.flatMap { controller.document(for: $0) }
-        let replace = !newTab && old?.isDocumentEdited == false
+        if !newTab, let old = window.flatMap({ controller.document(for: $0) }), !old.isDocumentEdited {
+            do {
+                try show(url, in: old)
+                return true
+            } catch {
+                NSApp.presentError(error)
+                return false
+            }
+        }
         let scrollY = SidebarScroll.offset(in: window)
-        handoff[url] = (workspace, query)
+        handoff[url] = WindowTabs.sidebar(of: window)
         controller.openDocument(withContentsOf: url, display: true) { document, _, error in
             guard let document else {
                 handoff[url] = nil
@@ -506,14 +641,34 @@ enum SidebarOpen {
             guard let new = document.windowControllers.first?.window else { return }
             DispatchQueue.main.async { SidebarScroll.restore(scrollY, in: new) }
             guard let window, let group = window.tabGroup else { return }
-            // The new window moves next to this tab: into its place when it replaces it, otherwise just after it.
-            // If the Mac's "prefer tabs" setting already tabbed it, it's taken out of the tab bar first.
+            // The new window is the tab just after this one. If the Mac's "prefer tabs" setting already tabbed
+            // it, it's taken out of the tab bar first.
             if new.tabGroup === group { group.removeWindow(new) }
             guard let index = group.windows.firstIndex(of: window) else { return }
-            group.insertWindow(new, at: replace ? index : index + 1)
+            group.insertWindow(new, at: index + 1)
             group.selectedWindow = new
-            if replace { old?.close() }
         }
+        return false
+    }
+
+    /// Files just picked for a tab, until their page has taken them (`DocumentChrome`): a picked file opens for
+    /// reading, as it did in a window of its own, while a page saved under a name stays as it is.
+    static var picked: Set<URL> = []
+
+    /// Points a window's document at another file, so the window, its tab and its sidebar stay as they are and
+    /// only the page changes. (A new window in the old one's place was a tab too many for a moment, and a
+    /// sidebar that closed and opened: the tabs jumped and the sidebar jittered at every file picked.)
+    /// The page follows the document: `DocumentChrome` loads it when the document's file or contents change.
+    private static func show(_ url: URL, in document: NSDocument) throws {
+        let type = try NSDocumentController.shared.typeForContents(of: url)
+        try document.revert(toContentsOf: url, ofType: type)
+        picked.insert(url)
+        document.fileURL = url
+        document.fileType = type
+        document.fileModificationDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        // A blank page that became a file is no draft to ask about at closing.
+        document.isDraft = false
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
 }
 
@@ -583,10 +738,19 @@ private struct FolderList: View {
     /// The highlighted row. It follows the click, then goes back to this window's file, since a click that opens
     /// another tab would otherwise leave that row highlighted here, and clicking it again would do nothing.
     @State private var selection: URL?
+    /// A folder to bring into view and select: see `Workspace.add`.
+    @State private var reveal: URL?
     /// Folders closed while searching. Every match starts open, and the folders' own open state is left alone.
     @State private var closedWhileSearching: Set<URL> = []
     @FocusState private var fieldFocused: Bool
     @FocusState private var listFocused: Bool
+    /// The window this list is in, which is where what it opens goes. Not the key window: after New File…'s
+    /// dialog there was none, and the file opened in a window of its own with no sidebar (seen on the test Mac,
+    /// 2026-12-09); a right-click in a window behind leaves another window the key one.
+    @State private var here = InWindow()
+    private var window: NSWindow? { here.view?.window ?? NSApp.keyWindow }
+    /// The window's Save Workspace sheet, for the + menu.
+    @FocusedValue(\.saveWorkspace) private var saveWorkspace
 
     var body: some View {
         VStack(spacing: 0) {
@@ -599,23 +763,26 @@ private struct FolderList: View {
                     // opens and closes it by its own tap (FolderRow), which still works once it's highlighted.
                     guard NSApp.currentEvent?.type != .keyDown else { return }
                     // The click's own modifiers: ⌘-click opens a new tab.
-                    if let url, !isFolder(url) { open(url, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true) }
+                    // Opened in this tab, the row keeps the highlight: `shownCurrent` here is still the file before.
+                    if let url, !isFolder(url), open(url, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true) { return }
                     DispatchQueue.main.async { selection = shownCurrent }
                 })) {
                     if inFiles, searching {
                         results
                     } else if let name = workspace.name {
-                        Section(name) { roots }
+                        // Not one that folds: a click on the name took every folder away, with no arrow to say so.
+                        Section(name) { roots }.collapsible(false)
                     } else {
                         roots
                     }
                 }
                 .listStyle(.sidebar)
+                .background(NoListHighlight(row: selection, here: here))
                 .focused($listFocused)
                 .onKeyPress(keys: [.return]) { press in
-                    open(selection, newTab: press.modifiers.contains(.command))
-                    // A folder keeps the highlight, so Return can close it again.
-                    if let selection, !isFolder(selection) { DispatchQueue.main.async { self.selection = shownCurrent } }
+                    let here = open(selection, newTab: press.modifiers.contains(.command))
+                    // A folder keeps the highlight, so Return can close it again; so does a file now in this tab.
+                    if !here, let selection, !isFolder(selection) { DispatchQueue.main.async { self.selection = shownCurrent } }
                     return .handled
                 }
                 .onChange(of: listFocused) { _, focused in if !focused { selection = shownCurrent } }
@@ -625,6 +792,24 @@ private struct FolderList: View {
                     if let current { proxy.scrollTo(current) }
                 }
                 .onChange(of: current) { _, _ in selection = shownCurrent }
+                // A folder added that was already listed inside another: its row, in view and selected. The list
+                // takes the keyboard, or the selection goes back to the open file. Next turn, once its row is there.
+                .onReceive(NotificationCenter.default.publisher(for: Workspace.alreadyListed)) { reveal = $0.object as? URL }
+                .onChange(of: reveal) { _, folder in
+                    guard let folder else { return }
+                    DispatchQueue.main.async {
+                        reveal = nil
+                        // Only where it was added: that workspace has it unfolded by now.
+                        guard workspace.expanded.contains(folder) else { return }
+                        for root in workspace.folders where folder.isInside(root) { trees.scan(root) }
+                        listFocused = true
+                        selection = folder
+                        proxy.scrollTo(folder, anchor: .center)
+                    }
+                }
+                // The list can appear before its folders are read (the sidebar shown again, a folder just added):
+                // the open file's row is highlighted once it's there.
+                .onChange(of: shownCurrent) { _, now in if selection == nil { selection = now } }
                 // A highlighted row stays on screen even inside a folder that just closed.
                 .onChange(of: workspace.expanded) { _, _ in keepHighlightInView() }
                 .onChange(of: closedWhileSearching) { _, _ in keepHighlightInView() }
@@ -735,6 +920,25 @@ private struct FolderList: View {
             .fixedSize()
             .foregroundStyle(.secondary)
             .help("List JSON or HTML files too")
+            // The plus the owner looked for (2026-12-09): the File menu's Add Folder and Save Workspace are here
+            // too, where the folders are.
+            Menu {
+                Button("New File…") { newFileFolder.map(newFile(in:)) }
+                Button("New Folder…") { newFileFolder.map(newFolder(in:)) }
+                Divider()
+                Button("Add Folder…") { workspace.add(Workspace.chooseFolders()) }
+                Button("Save Workspace…") { saveWorkspace?() }
+                    .disabled(saveWorkspace == nil)
+            } label: {
+                Label("Add", systemImage: "plus")
+            }
+            .labelStyle(.iconOnly)
+            .accessibilityLabel("Add")
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .foregroundStyle(.secondary)
+            .help("New file or folder, another folder for the sidebar, or save these folders as a workspace")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -787,7 +991,7 @@ private struct FolderList: View {
     private func open(_ url: URL, line: Int) {
         Anchors.pending[url.standardizedFileURL] = .line(line)
         if url != current {
-            SidebarOpen.open(url, from: NSApp.keyWindow, workspace: workspace, query: query, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
+            SidebarOpen.open(url, from: window, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
         }
         NotificationCenter.default.post(name: Anchors.arrived, object: nil)
     }
@@ -819,19 +1023,52 @@ private struct FolderList: View {
     private var roots: some View {
         ForEach(shown) { node in
             FolderRow(node: node, trees: trees, opened: searching ? $closedWhileSearching : $workspace.expanded, listsClosed: searching,
-                      open: { open($0, newTab: $1) }, hide: { workspace.hidden.insert($0) }, remove: { workspace.remove(node.url) },
-                      hiddenInside: workspace.hiddenByName.filter { $0.url.isInside(node.url) }, show: { workspace.hidden.subtract($0) })
+                      open: { open($0, newTab: $1) }, hide: { workspace.hidden.insert($0) }, newFile: { newFile(in: $0) }, newFolder: { newFolder(in: $0) }, remove: { workspace.remove(node.url) },
+                      hiddenInside: workspace.hiddenByName.filter { $0.url.isInside(node.url) }, show: { workspace.hidden.subtract($0) }, selected: selection)
         }
     }
 
+    /// Where the +'s New File… goes: the highlighted folder or the highlighted file's, else the first one added.
+    private var newFileFolder: URL? {
+        selection.flatMap { row in shown.lazy.compactMap { $0.path(to: row) }.first?.last { $0.children != nil }?.url } ?? workspace.folders.first
+    }
+
+    /// New File…: makes the file, unfolds the folders on the way to it, and shows it in this tab.
+    private func newFile(in folder: URL) {
+        guard let file = Workspace.newFile(in: folder) else { return }
+        unfold(from: folder, to: file.deletingLastPathComponent())
+        open(file, newTab: false)
+    }
+
+    /// New Folder…: makes the folder and unfolds the folders on the way to it.
+    private func newFolder(in folder: URL) {
+        guard let made = Workspace.newFolder(in: folder) else { return }
+        unfold(from: folder, to: made.deletingLastPathComponent())
+    }
+
+    /// Unfolds `folder` and the folders from it down to `last`, and lists them again now: the watch would,
+    /// but only once the wait after the last scan is over, seconds in a big folder.
+    private func unfold(from folder: URL, to last: URL) {
+        var way = folder
+        workspace.expanded.insert(way)
+        for part in last.pathComponents.dropFirst(folder.pathComponents.count) {
+            way.appendPathComponent(part, isDirectory: true)
+            workspace.expanded.insert(way)
+        }
+        for root in workspace.folders where folder.path == root.path || folder.isInside(root) { trees.scan(root) }
+    }
+
     /// Opens a file. A folder's row opens and closes the folder instead.
-    private func open(_ url: URL?, newTab: Bool) {
-        guard let url else { return }
+    /// Whether the file is now this tab's: then its row keeps the highlight.
+    @discardableResult
+    private func open(_ url: URL?, newTab: Bool) -> Bool {
+        guard let url else { return false }
         if isFolder(url) {
             if searching { closedWhileSearching.formSymmetricDifference([url]) } else { workspace.expanded.formSymmetricDifference([url]) }
         } else if url != current {
-            SidebarOpen.open(url, from: NSApp.keyWindow, workspace: workspace, query: query, newTab: newTab)
+            return SidebarOpen.open(url, from: window, newTab: newTab)
         }
+        return false
     }
 
     private func isFolder(_ url: URL) -> Bool {
@@ -858,6 +1095,58 @@ private struct FolderList: View {
     }
 }
 
+private struct RowTint: EnvironmentKey { static let defaultValue = Color.accentColor }
+extension EnvironmentValues {
+    /// The colour of the pill behind the sidebar's highlighted row: the theme's primary.
+    var rowTint: Color { get { self[RowTint.self] } set { self[RowTint.self] = newValue } }
+}
+
+/// The folders made with New Folder…, which the sidebar lists while they're empty (`FolderScan`'s `keep`): any
+/// other folder without a page stays out. One with a page in it is listed anyway, and one that has gone is
+/// forgotten at the next folder made.
+enum MadeFolders {
+    private static let key = "madeFolders"
+
+    static var all: Set<URL> {
+        Set((UserDefaults.hashbrown.stringArray(forKey: key) ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) })
+    }
+
+    static func add(_ folder: URL) {
+        let there = (UserDefaults.hashbrown.stringArray(forKey: key) ?? []).filter { FileManager.default.fileExists(atPath: $0) }
+        UserDefaults.hashbrown.set(Set(there + [FolderScan.real(folder)]).sorted(), forKey: key)
+    }
+}
+
+/// A view of the sidebar's, for the window the sidebar is in.
+private final class InWindow { weak var view: NSView? }
+
+/// Turns off the list's own highlight, so the pill behind the highlighted row (`FolderRow`) is all that marks it.
+private struct NoListHighlight: NSViewRepresentable {
+    /// The highlighted row, so this is done again at each highlight: the list of a tab that was behind the
+    /// others is built after this view, and its first highlighted row was the system's blue (seen on macOS 26.7).
+    var row: URL?
+    /// Told which view this is, so the list knows the window it's in.
+    var here: InWindow
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        here.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {
+        // The list's table is beside this view, not above it: the nearest one, once both are in the window.
+        DispatchQueue.main.async {
+            var up: NSView? = view
+            while let here = up {
+                if let table = Self.table(in: here) { return table.selectionHighlightStyle = .none }
+                up = here.superview
+            }
+        }
+    }
+    private static func table(in view: NSView) -> NSTableView? {
+        (view as? NSTableView) ?? view.subviews.lazy.compactMap(table).first
+    }
+}
+
 private struct FolderRow: View {
     let node: FolderNode
     /// The listing this row is from, for its marks.
@@ -868,11 +1157,19 @@ private struct FolderRow: View {
     let open: (URL, Bool) -> Void
     /// Hides a folder inside an added one, for this workspace.
     let hide: (URL) -> Void
+    /// New File… and New Folder… in a folder.
+    let newFile: (URL) -> Void
+    let newFolder: (URL) -> Void
+    /// The pointer is over this folder's row, which then shows its +.
+    @State private var pointed = false
     /// Only for the folders added to the sidebar, not the ones inside them.
     var remove: (() -> Void)?
     /// For an added folder: the folders hidden inside it, and what shows them again.
     var hiddenInside: [(url: URL, name: String)] = []
     var show: ([URL]) -> Void = { _ in }
+    /// The highlighted row, which gets a pill in the theme's colour.
+    var selected: URL?
+    @Environment(\.rowTint) private var tint
 
     /// Git names files by their real path, which a folder reached through a link doesn't share.
     private var path: String { node.url.resolvingSymlinksInPath().path }
@@ -883,22 +1180,64 @@ private struct FolderRow: View {
         return trees.status.keys.contains { $0.hasPrefix(prefix) }
     }
 
+    /// What marks the highlighted row: a pill in the theme's colour, in place of the list's own highlight.
+    private var pill: some View {
+        let on = selected == node.url
+        return Capsule().fill(tint.opacity(on ? 0.2 : 0))
+            .overlay(Capsule().strokeBorder(tint.opacity(on ? 0.4 : 0)))
+            .padding(.horizontal, 10)
+    }
+
     var body: some View {
         if let children = node.children {
             DisclosureGroup(isExpanded: Binding(get: { opened.contains(node.url) != listsClosed }, set: { open in
                 if open != listsClosed { opened.insert(node.url) } else { opened.remove(node.url) }
             })) {
-                ForEach(children) { FolderRow(node: $0, trees: trees, opened: $opened, listsClosed: listsClosed, open: open, hide: hide) }
+                ForEach(children) { FolderRow(node: $0, trees: trees, opened: $opened, listsClosed: listsClosed, open: open, hide: hide, newFile: newFile, newFolder: newFolder, selected: selected) }
             } label: {
-                Label(node.name, systemImage: "folder")
-                    .accessibilityLabel(node.name)
+                HStack(spacing: 4) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(node.name)
+                            // Where an added folder is, under its name (the owner, 2026-12-09): two projects'
+                            // `docs` read the same, and one may be on another Mac. Cut in the middle, so the
+                            // start (the disk) and the end (the project) both stay.
+                            if remove != nil {
+                                Text((node.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "folder")
+                    }
+                        .accessibilityLabel(node.name)
+                    Spacer(minLength: 0)
+                    // The + the owner asked for on each folder (2026-12-09): a file in this folder, named and
+                    // nothing else. There for the pointer only, so the rows stay quiet; the folder's own menu
+                    // has the same.
+                    if pointed {
+                        Button { newFile(node.url) } label: { Image(systemName: "plus") }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("New File in \(node.name)")
+                            .help("New file in this folder")
+                    }
+                }
                     .badge(changedInside ? Text("●").foregroundColor(.orange) : nil)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // The row's whole height too: the label alone is half of it, and a click above or below the
+                    // name did nothing (seen on macOS 26.7).
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
+                    .onHover { pointed = $0 }
                     // A click anywhere on the row opens or closes the folder, highlighted or not.
                     .onTapGesture { opened.formSymmetricDifference([node.url]) }
                     .help(node.url.path)
                     .contextMenu {
+                        Button("New File…") { newFile(node.url) }
+                        Button("New Folder…") { newFolder(node.url) }
                         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
                         if let remove {
                             Button("Remove from Sidebar", action: remove)
@@ -910,6 +1249,7 @@ private struct FolderRow: View {
                         }
                     }
             }
+            .listRowBackground(pill)
         } else {
             Label(node.name, systemImage: FilePrep.detect(filename: node.name) == .json ? "curlybraces" : FilePrep.detect(filename: node.name) == .html ? "chevron.left.slash.chevron.right" : "doc.text")
                 // Named for VoiceOver, which read the rows with no name (B8.3).
@@ -923,6 +1263,7 @@ private struct FolderRow: View {
                 .accessibilityValue([unread ? "Changed since you last read it" : nil,
                                      change.map { $0 == "M" ? "Changed since the last commit" : "New since the last commit" }].compactMap { $0 }.joined(separator: ", "))
                 .tag(node.url)
+                .listRowBackground(pill)
                 // Onto the page, a file becomes a link to it.
                 .draggable(node.url)
                 .contextMenu {

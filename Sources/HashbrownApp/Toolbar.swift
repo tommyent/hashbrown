@@ -8,11 +8,8 @@ struct ZoomButton: View {
     @State private var open = false
 
     var body: some View {
-        Button { open.toggle() } label: {
-            Label("Zoom", systemImage: "plus.magnifyingglass")
-                .foregroundStyle(page.zoomPercent == 100 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-        }
-        .help("Zoom: \(page.zoomPercent)%")
+        BarButton(symbol: "plus.magnifyingglass", name: "Zoom", help: "Zoom: \(page.zoomPercent)%", theme: page.theme,
+                  dimmed: page.zoomPercent == 100) { open.toggle() }
         .accessibilityValue("\(page.zoomPercent) percent")
         .popover(isPresented: $open, arrowEdge: .bottom) { ZoomPopover(page: page) }
     }
@@ -53,9 +50,9 @@ struct ZoomPopover: View {
     }
 }
 
-/// Edit, Markdown Beside the Page and Changes in one capsule. AppKit buttons in one AppKit view, because a
-/// second SwiftUI control in a toolbar item is read out with the first one's name (see `InfoButton`), and an
-/// AppKit button's name is its own. Whatever is on is filled with the theme's primary.
+/// Edit, Markdown Beside the Page and Changes in one capsule. AppKit buttons in one AppKit view: made so for
+/// the system's toolbar, where a second SwiftUI control in an item was read out with the first one's name (see
+/// `InfoButton`). Whatever is on has its icon in the theme's accent: only the icon's colour changes.
 final class ViewPill: NSView {
     struct Shown: Equatable {
         var editing = false
@@ -66,8 +63,8 @@ final class ViewPill: NSView {
         var changes = false
         var changeCount = 0
         var tracked = false
-        var fill: NSColor = .controlAccentColor
-        var ink: NSColor = .white
+        /// The colour of an icon that's on.
+        var ink: NSColor = .controlAccentColor
     }
 
     let edit = PillButton(), source = PillButton(), changes = PillButton()
@@ -169,23 +166,21 @@ final class PillButton: NSButton {
         isBordered = false
         imageHugsTitle = true
         setButtonType(.toggle)
-        wantsLayer = true
     }
 
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
     var width: CGFloat { title.isEmpty ? 38 : ceil(attributedTitle.size().width) + 44 }
 
-    /// The bar's own black or white, whatever look the glass gives the view.
+    /// The bar's own black or white, whatever look the toolbar gives the view.
     static let ink = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.9) : NSColor(white: 0, alpha: 0.85)
     }
 
     func show(symbol: String, title: String?, name: String, lit: Bool, _ shown: ViewPill.Shown) {
         self.lit = lit
-        // The theme's ink on its primary: the system's white read at 2.0 to 2.5:1 there in dark themes.
         let ink: NSColor = lit ? shown.ink : (isEnabled ? Self.ink : Self.ink.withAlphaComponent(0.3))
-        // In its own colour, not a template, and not the system's label colour: in the toolbar's glass both came
+        // In its own colour, not a template, and not the system's label colour: in the toolbar both came
         // out the grey of a dimmed control (seen on m1), and the pill looked switched off beside the zoom button.
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .regular).applying(.init(paletteColors: [ink])))
@@ -194,12 +189,6 @@ final class PillButton: NSButton {
         attributedTitle = NSAttributedString(string: title ?? "", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink])
         state = lit ? .on : .off
         setAccessibilityLabel(name)
-        layer?.backgroundColor = lit ? shown.fill.cgColor : nil
-    }
-
-    override func layout() {
-        super.layout()
-        layer?.cornerRadius = bounds.height / 2
     }
 }
 
@@ -223,6 +212,6 @@ extension ViewPill.Shown {
     @MainActor init(_ page: PageController) {
         self.init(editing: page.editing, readOnly: page.readOnlyReason, source: page.showSource, sourceAllowed: page.kind == .markdown,
                   changes: page.showingChanges, changeCount: page.changeCount, tracked: page.tracked,
-                  fill: page.theme.primary, ink: page.theme.accentInk)
+                  ink: BarWash.lit(page.theme))
     }
 }

@@ -2056,6 +2056,41 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(FolderScan.scan(root.appendingPathComponent("missing")).children, [])
     }
 
+    /// A folder made with New Folder… is listed while there's no file of any kind under it, waiting for its
+    /// first page. Other empty folders stay out, as a build's would otherwise fill the sidebar.
+    func testAFolderMadeHereIsListedWhileItIsEmpty() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("hb-empty-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        for path in ["README.md", "notes/a.md", "code/main.c", "drafts/.DS_Store"] {
+            let file = root.appendingPathComponent(path)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: file)
+        }
+        for path in ["notes/later", "plans/2027/spring", "code/out", "code/build/cache", "pictures/raw"] {
+            try fm.createDirectory(at: root.appendingPathComponent(path), withIntermediateDirectories: true)
+        }
+        try Data("x".utf8).write(to: root.appendingPathComponent("pictures/one.png"))
+
+        func names(_ node: FolderNode) -> [String] {
+            (node.children ?? []).flatMap { child in
+                child.children == nil ? [child.name] : ["\(child.name)/"] + names(child).map { "\(child.name)/\($0)" }
+            }
+        }
+        XCTAssertEqual(names(FolderScan.scan(root)), ["notes/", "notes/a.md", "README.md"])
+        // Made here: `drafts` (a `.DS_Store` doesn't count as a file), a folder in a folder of pages, the last
+        // of three one inside the other, and one under a folder that otherwise has nothing to list. Not
+        // `pictures/raw`, never asked for, nor `pictures`, which was but holds a file of another kind.
+        let made = Set(["drafts", "notes/later", "plans/2027/spring", "code/out", "pictures"].map { root.appendingPathComponent($0, isDirectory: true) })
+        let tree = FolderScan.scan(root, keep: made)
+        XCTAssertEqual(names(tree), ["code/", "code/out/", "drafts/", "notes/", "notes/later/", "notes/a.md", "plans/", "plans/2027/", "plans/2027/spring/", "README.md"])
+        XCTAssertEqual(tree.files.map(\.lastPathComponent), ["a.md", "README.md"])
+        // Search is for files: an empty folder never matches.
+        XCTAssertNil(FolderScan.filter(tree, query: "later"))
+        // A folder added to the sidebar with nothing in it but the folders made there shows them.
+        XCTAssertEqual(names(FolderScan.scan(root.appendingPathComponent("plans"), keep: made)), ["2027/", "2027/spring/"])
+    }
+
     /// The sidebar lists Markdown whether Git ignores it or not (notes kept out of a public repository are
     /// what it's for), and never reads a folder the workspace hides.
     func testFolderScanListsWhatGitIgnoresAndLeavesHiddenFoldersUnread() throws {
@@ -2430,8 +2465,8 @@ final class CoreTests: XCTestCase {
 
     /// The top bar's wash and the spot's tint, worked out for every theme as the design's contrast script
     /// works them out for three (plain compositing, the glass's blur left out): the spot's small words read
-    /// at least as well as on the plain glass of before, its name stays above 7:1, and the pencil on the Edit
-    /// button reads at 3:1 or better on the primary. White on the old accent was 2.0 to 2.5:1 in dark themes.
+    /// at least as well as on the plain glass of before, its name stays above 7:1, and the pencil of an Edit
+    /// button that's on, drawn in `BarWash.lit`, reads at 3:1 or better on the wash under it.
     func testTheBarsWashKeepsItsWordsReadable() {
         func parts(_ color: NSColor) -> [CGFloat] {
             let c = color.usingColorSpace(.sRGB) ?? color
@@ -2462,16 +2497,16 @@ final class CoreTests: XCTestCase {
             spot = over(Array(parts(theme.primary).prefix(3)) + [BarWash.spotTint(theme)], spot)
             let small = ratio(over(label + [BarWash.smallWords(theme)], spot), spot)
             let name = ratio(over(label + [BarWash.name(theme)], spot), spot)
-            let pencil = HBTheme.contrast(theme.accentInk, theme.primary)
+            // The buttons are at the bar's trailing end: the accent on the wash there.
+            let pencil = [0.7, 0.8, 0.9, 1].map { ratio(parts(BarWash.lit(theme)), over(wash(theme, at: $0), paper)) }.min()!
             measured["\(theme.id) \(theme.isDark)"] = (small, before, name, pencil)
             XCTAssertGreaterThanOrEqual(small, before, "\(theme.name): the spot's small words, against \(before) on plain glass")
             XCTAssertGreaterThanOrEqual(name, 7, "\(theme.name): the spot's name")
-            XCTAssertGreaterThanOrEqual(pencil, 3, "\(theme.name): the pencil on the Edit button")
+            XCTAssertGreaterThanOrEqual(pencil, 3, "\(theme.name): the pencil of an Edit button that's on")
         }
-        // The three themes the design drew, against its own table (small words, then the pencil).
-        for (key, small, pencil) in [("synthwave-84 true", 6.2, 6.7), ("github false", 4.4, 5.4), ("tokyo-night true", 6.2, 6.4)] {
+        // The three themes the design drew, against its own table (the small words).
+        for (key, small) in [("synthwave-84 true", 6.2), ("github false", 4.4), ("tokyo-night true", 6.2)] {
             XCTAssertEqual(Double(measured[key]?.small ?? 0), small, accuracy: 0.15, key)
-            XCTAssertEqual(Double(measured[key]?.pencil ?? 0), pencil, accuracy: 0.15, key)
         }
     }
 

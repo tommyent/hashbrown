@@ -44,7 +44,7 @@ struct WordCountOverlay: View {
     }
 }
 
-/// Floating glass capsule showing live word count and reading time, or the selection against the page.
+/// Floating capsule showing live word count and reading time, or the selection against the page.
 /// Not private: the checks draw it.
 struct WordCountPill: View {
     @ObservedObject var page: PageController

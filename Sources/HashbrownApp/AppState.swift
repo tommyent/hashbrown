@@ -28,6 +28,8 @@ final class AppState: ObservableObject {
     /// Whether the Mac is in Dark Mode. Match System gives windows this look by name: SwiftUI's
     /// `preferredColorScheme(nil)` kept the look picked before it (seen on m1, macOS 26.5).
     @Published private(set) var macIsDark = false
+    /// Whether pages show their dark theme: the setting's answer, or the Mac's under Match System.
+    var showsDark: Bool { appearance == .dark || (appearance == .system && macIsDark) }
     private var macLook: NSKeyValueObservation?
 
     /// Follows the Mac's look from launch on (`NSApp` is there by then).

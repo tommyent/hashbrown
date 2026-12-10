@@ -67,6 +67,7 @@ struct PaintBox: View {
     @State private var typed = ""
     @State private var typedAt = Date.distantPast
     @FocusState private var trayFocused: Bool
+    @AppStorage(TopBar.wash, store: .hashbrown) private var barWash = true
     static let perRow = 13
 
     /// Whether the page shows its dark look now.
@@ -91,9 +92,8 @@ struct PaintBox: View {
         let (own, other) = ThemePair.forPage(dark: forDark)
         VStack(spacing: 12) {
             Picker("Page appearance", selection: $app.appearance) {
-                Text("Match System").tag(AppState.Appearance.system)
-                Text("Always Light").tag(AppState.Appearance.paper)
-                Text("Always Dark").tag(AppState.Appearance.dark)
+                // The names the View menu uses; "Always Light" read oddly to the owner (2026-12-09).
+                ForEach(AppState.Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -122,6 +122,10 @@ struct PaintBox: View {
             .onKeyPress(phases: .down) { key($0) }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(forDark ? "Themes for the dark page" : "Themes for the light page")
+            Toggle("Gradient in the top bar", isOn: $barWash)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .help("The theme’s colours behind the tabs. Off, the tabs sit on the window.")
             Text("Pick a page above, then a paint. A split paint is a theme with a light look and a dark one. Hover to try it on the page; type a name to jump to it. Print and PDF use \(HBTheme.light.name).")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

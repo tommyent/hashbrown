@@ -41,22 +41,29 @@ public struct FolderListing: Sendable {
 public enum FolderScan {
     /// The folder and every Markdown file under it (and JSON file, if asked), whether Git ignores it or not:
     /// notes kept out of a public repository on purpose are what the sidebar is for. Folders without any are
-    /// left out. Hidden items, packages (an app's own files) and node_modules are skipped, and so is every
-    /// folder in `hidden` (a workspace's Hide Folder), which isn't read at all. A symlink is never followed
-    /// into a folder, so a link back up the tree can't loop. A folder that can't be read comes back empty.
+    /// left out, except the ones in `keep` while there's no file of any kind under them: folders made with
+    /// New Folder…, waiting for their first page. Hidden items, packages (an app's own files) and node_modules
+    /// are skipped, and so is every folder in `hidden` (a workspace's Hide Folder), which isn't read at all.
+    /// A symlink is never followed into a folder, so a link back up the tree can't loop. A folder that can't
+    /// be read comes back empty.
     // shortcut: no limit on how many files it lists; cap it if people add whole disks.
-    public static func scan(_ folder: URL, json: Bool = false, html: Bool = false, hidden: Set<URL> = []) -> FolderNode {
-        listing(folder, json: json, html: html, hidden: hidden).tree
+    public static func scan(_ folder: URL, json: Bool = false, html: Bool = false, hidden: Set<URL> = [], keep: Set<URL> = []) -> FolderNode {
+        listing(folder, json: json, html: html, hidden: hidden, keep: keep).tree
     }
 
-    public static func listing(_ folder: URL, json: Bool = false, html: Bool = false, hidden: Set<URL> = []) -> FolderListing {
-        let scan = Scan(json: json, html: html, hidden: Set(hidden.map(\.path)))
+    /// Where a folder really is, as the system names it: what a scan calls the folders it lists.
+    public static func real(_ folder: URL) -> String {
+        let real = realpath(folder.path, nil)
+        defer { free(real) }
+        return real.map { String(cString: $0) } ?? folder.path
+    }
+
+    public static func listing(_ folder: URL, json: Bool = false, html: Bool = false, hidden: Set<URL> = [], keep: Set<URL> = []) -> FolderListing {
+        let scan = Scan(json: json, html: html, hidden: Set(hidden.map(\.path)), keep: Set(keep.map(real)))
         // What's in the folder is named by where it really is, as the system names it (`contentsOfDirectory`
         // does the same for a folder reached through a link): open and hidden folders are remembered by
         // these addresses, and Git names files that way too.
-        let real = realpath(folder.path, nil)
-        defer { free(real) }
-        let path = real.map { String(cString: $0) } ?? folder.path
+        let path = real(folder)
         guard !scan.hidden.contains(path), !scan.hidden.contains(folder.path) else { return FolderListing(tree: FolderNode(url: folder, children: []), repositories: []) }
         let found = scan.walk(path, depth: 0)
         // A folder inside a repository has no `.git` of its own to be seen by.
@@ -145,13 +152,16 @@ public enum FolderScan {
         let html: Bool
         /// The paths of the folders a workspace hides.
         let hidden: Set<String>
+        /// The paths of the folders to list while they're empty.
+        let keep: Set<String>
         private let lock = NSLock()
         private var roots: [URL] = []
 
-        init(json: Bool, html: Bool, hidden: Set<String>) {
+        init(json: Bool, html: Bool, hidden: Set<String>, keep: Set<String>) {
             self.json = json
             self.html = html
             self.hidden = hidden
+            self.keep = keep
         }
 
         var repositories: [URL] { lock.withLock { roots } }
@@ -176,10 +186,18 @@ public enum FolderScan {
         /// seconds over a folder of projects with 188,000 entries; that is what listing through Git was a way
         /// round, at the price of leaving out what Git ignores. Only folders and the files wanted are looked
         /// at any closer, and the first two levels are read several folders at a time.
-        func walk(_ path: String, depth: Int) -> [Found] {
-            guard let directory = opendir(path) else { return [] }
+        func walk(_ path: String, depth: Int) -> [Found] { walked(path, depth: depth).found }
+
+        /// `vacant`: no file of any kind anywhere under the folder, only folders (names that start with a dot
+        /// aside). One of those is listed when it's in `keep` or holds a folder that is, and `found` is then
+        /// the folders in it. Not every vacant folder: listing them all put some 640 rows of a vendor tree's
+        /// empty folders into a sidebar of projects (measured 2026-12-09).
+        private func walked(_ path: String, depth: Int) -> (found: [Found], vacant: Bool) {
+            guard let directory = opendir(path) else { return ([], false) }
             var files: [Found] = []
             var folders: [String] = []
+            // A file that isn't listed, or a folder that isn't walked.
+            var other = false
             while let entry = readdir(directory) {
                 let name = withUnsafePointer(to: &entry.pointee.d_name) {
                     $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
@@ -196,23 +214,31 @@ public enum FolderScan {
                     type = lstat(path + "/" + name, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR ? DT_DIR : DT_REG
                 }
                 if type == DT_DIR {
-                    if name != "node_modules" { folders.append(name) }
+                    if name != "node_modules" { folders.append(name) } else { other = true }
                 } else if wants(name), !isHidden(path + "/" + name) {
                     files.append(.file(name))
+                } else {
+                    other = true
                 }
             }
             closedir(directory)
+            let count = folders.count
             folders.removeAll { skips(path + "/" + $0, name: $0) }
-            var inside = [[Found]](repeating: [], count: folders.count)
+            if folders.count < count { other = true }
+            var inside = [(found: [Found], vacant: Bool)](repeating: ([], false), count: folders.count)
             if depth < 3, folders.count > 1 {
                 DispatchQueue.concurrentPerform(iterations: folders.count) { index in
-                    let found = walk(path + "/" + folders[index], depth: depth + 1)
+                    let found = walked(path + "/" + folders[index], depth: depth + 1)
                     lock.withLock { inside[index] = found }
                 }
             } else {
-                for index in folders.indices { inside[index] = walk(path + "/" + folders[index], depth: depth + 1) }
+                for index in folders.indices { inside[index] = walked(path + "/" + folders[index], depth: depth + 1) }
             }
-            return zip(folders, inside).compactMap { $1.isEmpty ? nil : .folder($0, $1) } + files
+            let vacant = !other && files.isEmpty && inside.allSatisfy(\.vacant)
+            let kept = zip(folders, inside).compactMap { name, folder in
+                !folder.found.isEmpty || (folder.vacant && keep.contains(path + "/" + name)) ? Found.folder(name, folder.found) : nil
+            }
+            return (kept + files, vacant)
         }
 
         /// Hidden in the Finder by its flag, as `~/Library` is. (Names that start with a dot never get here.)

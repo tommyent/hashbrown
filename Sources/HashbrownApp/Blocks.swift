@@ -474,7 +474,11 @@ extension PageController {
         case .note, .tip, .important, .warning, .caution:
             guard let kind = CalloutKind(rawValue: item.rawValue) else { return }
             let body = MDBlock.paragraph(id: UUID(), inlines: [.text("Write here.")])
-            if insert([.callout(id: UUID(), kind: kind, title: kind.title, blocks: [body])]) != nil { lineAfter() }
+            let id = UUID()
+            guard insert([.callout(id: id, kind: kind, title: kind.title, blocks: [body])]) != nil else { return }
+            lineAfter()
+            textView?.displayIfNeeded()
+            widgets.liveViews.compactMap { $0 as? CalloutBlockView }.first { $0.blockID == id }?.focusBody()
         case .html, .centered, .sizedPicture, .folding, .pictureGrid:
             // Ready-made, and open in its editor with the part to type over selected.
             guard let template = item.template else { return }

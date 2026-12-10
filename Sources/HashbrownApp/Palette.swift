@@ -208,6 +208,14 @@ final class Palette: ObservableObject {
         rows.append(Row(id: "find", symbol: "magnifyingglass", title: "Find in This File…", key: "⌘F", run: closing { page.showFindBar() }))
         rows.append(Row(id: "stats", symbol: "textformat.123", title: "Word Count & Statistics", detail: page.statsPillText, key: "⌥⌘I", run: closing { page.showStats = true }))
         rows.append(Row(id: "wordCount", symbol: "character.textbox", title: AppState.shared.showWordCount ? "Hide Word Count" : "Show Word Count", run: closing { AppState.shared.showWordCount.toggle() }))
+        // The menus' workspace commands, so "workspace" typed here finds more than Save: each saved one by its name.
+        let workspace = workspace
+        rows.append(Row(id: "addFolder", symbol: "folder.badge.plus", title: "Add Folder…", run: closing { workspace.wrappedValue.add(Workspace.chooseFolders()) }))
+        rows.append(Row(id: "newWorkspace", symbol: "square.stack.3d.up", title: "New Workspace…", run: closing { AppDelegate.open(Workspace.chooseFolders()) }))
+        for saved in AppState.shared.workspaces {
+            guard let name = saved.name else { continue }
+            rows.append(Row(id: "workspace " + name, symbol: "square.stack.3d.up", title: "Open Workspace “\(name)”", run: closing { SidebarOpen.openWorkspace(saved) }))
+        }
         return rows
     }
 
@@ -475,6 +483,7 @@ struct PaletteView: View {
 /// The palette over the page's top, with its model for as long as it shows.
 struct PaletteHost: View {
     @StateObject private var palette: Palette
+    @State private var escape: Any?
 
     init(page: PageController, workspace: Binding<Workspace>, start: Palette.Step) {
         _palette = StateObject(wrappedValue: Palette(page: page, workspace: workspace, start: start))
@@ -488,9 +497,23 @@ struct PaletteHost: View {
                 .padding(.top, 14)
                 .frame(maxWidth: .infinity)
         }
+        // A click beside the palette closes it. Esc is the field's, so without this a palette whose field had
+        // lost the keys couldn't be closed at all.
+        .background(Color.clear.contentShape(Rectangle()).onTapGesture { palette.close() })
         .onAppear {
             let page = palette.page
             palette.onClose = { page.palette = nil }
+            // Esc goes back whatever in the palette's window has the keys, not only when its field does.
+            escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [palette] event in
+                guard event.keyCode == 53, let window = event.window, window === page.textView?.window,
+                      (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return event }
+                palette.back()
+                return nil
+            }
+        }
+        .onDisappear {
+            if let escape { NSEvent.removeMonitor(escape) }
+            escape = nil
         }
     }
 }

@@ -38,10 +38,11 @@ struct SettingsView: View {
     /// draw off screen to see that nothing is cut off (`AppChecks.checkSettings`, `--settings`).
     var only: SettingsTab?
 
-    /// Every tab is this size, so the tallest (General) decides it. Each tab is a grouped form, which keeps
+    /// Every tab is this size, so the tallest (Appearance, with its switch under the paints) decides it. Each
+    /// other tab is a grouped form, which keeps
     /// its rows inside the window whatever their words: a plain form grows as wide as its longest caption,
     /// and in a window narrower than that it was cut off at both sides.
-    static let size = CGSize(width: 520, height: 480)
+    static let size = CGSize(width: 520, height: 516)
 
     var body: some View {
         Group {

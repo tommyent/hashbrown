@@ -168,7 +168,7 @@ public struct HBTheme: Equatable, Sendable, Identifiable {
     }
 }
 
-/// The colour the top bar takes from the theme: a soft wash behind the system's own glass, and the tint of
+/// The colour the top bar takes from the theme: a soft wash behind its plain icons, and the tint of
 /// the supporter's spot, the one coloured capsule. The strengths are the design's, the same for every
 /// theme, and `testTheBarsWashKeepsItsWordsReadable` works out what they do to the bar's words.
 public enum BarWash {
@@ -179,8 +179,6 @@ public enum BarWash {
                 (0.68, theme.second.withAlphaComponent(middle)), (1, theme.focus.withAlphaComponent(trail))]
     }
 
-    /// How far below the bar the wash fades into the page.
-    public static let fade: CGFloat = 34
     /// The primary laid over the spot's glass, and its rim.
     public static func spotTint(_ theme: HBTheme) -> CGFloat { theme.isDark ? 0.18 : 0.10 }
     public static func spotRim(_ theme: HBTheme) -> CGFloat { theme.isDark ? 0.55 : 0.45 }
@@ -200,6 +198,12 @@ public enum BarWash {
         return min(strength, 1)
     }
 
+    /// The window's own colour, which the sidebar sits on and the page's panel is set into: the paper, a step
+    /// darker.
+    public static func ground(_ theme: HBTheme) -> NSColor {
+        lay(HBTheme.hex(0x000000), theme.isDark ? 0.3 : 0.05, over: theme.paper)
+    }
+
     /// One opaque colour laid over another at a strength, in sRGB, as the screen composites them.
     /// (`NSColor.blended` mixes in another colour space, and comes out a little different.)
     static func lay(_ top: NSColor, _ strength: CGFloat, over under: NSColor) -> NSColor {
@@ -208,8 +212,26 @@ public enum BarWash {
         return NSColor(srgbRed: mix(t.redComponent, u.redComponent), green: mix(t.greenComponent, u.greenComponent), blue: mix(t.blueComponent, u.blueComponent), alpha: 1)
     }
 
-    /// The system's glass over a colour, flattened, as measured on the built bar: 30% black on a dark page,
-    /// 50% white on a light one. Its blur and what it picks up from around it are left out.
+    /// What the spot's capsule lays over the bar, under its tint: 30% black on a dark page, 50% white on a
+    /// light one. (What the system's glass measured on the built bar, when the spot was glass.)
+    public static func veil(_ theme: HBTheme) -> NSColor {
+        (theme.isDark ? HBTheme.hex(0x000000) : HBTheme.hex(0xFFFFFF)).withAlphaComponent(theme.isDark ? 0.30 : 0.50)
+    }
+
+    /// The colour of a toolbar icon that's on: the theme's accent, moved toward the bar's black or white in
+    /// the few themes where the wash at the bar's trailing end leaves the accent under 3:1.
+    public static func lit(_ theme: HBTheme) -> NSColor {
+        let label = theme.isDark ? HBTheme.hex(0xFFFFFF) : HBTheme.hex(0x000000)
+        let under = stops(theme).suffix(2).map { lay($0.color.withAlphaComponent(1), $0.color.alphaComponent, over: theme.paper) }
+        var strength: CGFloat = 0, ink = theme.accent
+        while strength < 1, under.contains(where: { HBTheme.contrast(ink, $0) < 3.2 }) {
+            strength += 0.05
+            ink = lay(label, strength, over: theme.accent)
+        }
+        return ink
+    }
+
+    /// The veil over a colour, flattened.
     static func glass(over color: NSColor, dark: Bool) -> NSColor {
         lay(dark ? HBTheme.hex(0x000000) : HBTheme.hex(0xFFFFFF), dark ? 0.30 : 0.50, over: color)
     }

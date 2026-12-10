@@ -482,6 +482,18 @@ import WebKit
         page.view.undoManager!.undo()
         expectSaved(page, html, "and undo brings the HTML back as it was written")
 
+        page = Page("Intro\n\nNext\n")
+        caret(page, "Intro", offset: 5)
+        page.type(" ")
+        let unarmed = page.saved
+        page.controller.toggleTrait(.boldFontMask)
+        expect(page.saved == unarmed, "Bold with nothing selected changes nothing yet")
+        page.type("big")
+        expectSaved(page, "Intro **big**\n\nNext\n", "and the words typed next are bold")
+        page.controller.toggleTrait(.boldFontMask)
+        page.type(" again")
+        expectSaved(page, "Intro **big** again\n\nNext\n", "until Bold is picked again")
+
         page = Page("Intro\n")
         caret(page, "Intro", offset: 5)
         page.controller.insert(.divider)
@@ -490,6 +502,11 @@ import WebKit
         page.type("x = 1")
         page.controller.insert(.note)
         expectSaved(page, "Intro\n\n---\n\nNext\n\n```\nx = 1\n```\n\n> [!NOTE]\n> Write here.\n", "a divider, a code block and a callout go in under the caret")
+        if let window = page.view.window {
+            let editor = window.firstResponder as? NSTextView
+            expect(editor?.isFieldEditor == true && editor?.selectedRange().length == "Write here.".count,
+                   "and the caret is in the new callout, its starter words selected", "\(String(describing: window.firstResponder))")
+        }
         if case .callout(let id, let kind, let title, _)? = page.controller.document.blocks.last {
             page.controller.replace(.callout(id: id, kind: kind, title: title, blocks: MarkdownParser.parse("Mind the **gap**.")), name: "Edit Callout")
         }
@@ -1046,7 +1063,6 @@ import WebKit
             window.contentView = nil
             window.close()
         }
-        UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
         expect(Set(identifiers) == [DocumentTabbing.identifier], "Markdown, JSON and HTML windows tab alike", "\(identifiers)")
     }
 
@@ -2136,7 +2152,6 @@ import WebKit
             AppState.shared.appearance = saved
             window.contentView = nil
             window.close()
-            UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
         }
         func settle() { for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.03)); window.layoutIfNeeded() } }
         func look() -> NSAppearance.Name? { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) }
@@ -2501,6 +2516,12 @@ import WebKit
         opened = []
         expect(page.open("tool.swift:1") && handed.map(\.standardizedFileURL) == [tool.standardizedFileURL] && opened.isEmpty,
                "a line of a file that isn't Markdown hands over the file, without its line", "\(handed)")
+        var missing: [URL] = []
+        page.sayMissing = { missing.append($0) }
+        handed = []
+        expect(page.open("gone.md") && page.open("gone.pdf") && missing.map(\.lastPathComponent) == ["gone.md", "gone.pdf"] && handed.isEmpty,
+               "a link to a file that isn't there says so, and is handed to nothing", "\(missing) \(handed)")
+        expect(page.open("https://example.com/gone.md") && missing.count == 2 && handed.count == 1, "a web address is still handed over")
         guard let text = page.textView else { return expect(false, "the page for the line links has its text view") }
         let before = text.visibleRect.minY
         expect(page.open("#L47") && text.visibleRect.minY > before + 100, "#L47 scrolls this page to its line",
@@ -2640,7 +2661,8 @@ import WebKit
     }
 
     /// The same in the window the owner uses: a document window, its page beside the sidebar and scrolled too.
-    /// A pick opens the file in a new window (`SidebarOpen.open`), which takes the old one's file list offset.
+    /// A file opened in a new tab is a new window (`SidebarOpen.open`), which takes the old one's file list
+    /// offset, and so does a tab that comes to the front (`WindowTabs.join`).
     /// The page has a scroll view of its own, and the Outline another: only the file list's offset may travel.
     static func checkSidebarScrollInDocumentWindow() {
         let fm = FileManager.default
@@ -2658,7 +2680,7 @@ import WebKit
         workspace.folders = [folder]
         workspace.expanded = [folder]
         func open(_ url: URL) -> NSWindow {
-            SidebarOpen.handoff[url] = (workspace, "")
+            SidebarOpen.handoff[url] = WindowTabs.Sidebar(shown: true, workspace: workspace)
             let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: page)), fileURL: url))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1000, height: 640),
                                   styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -2711,8 +2733,6 @@ import WebKit
             window.contentView = nil
             window.close()
         }
-        // The windows' toolbar saved its arrangement in the standard settings, as `checkToolbarSettles` notes.
-        UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
     }
 
     /// A narrow page (Fable F23, Astra F9): its margins shrink with it, so a 240-point page keeps most of its width for
@@ -2732,7 +2752,7 @@ import WebKit
         }
         var workspace = Workspace()
         workspace.folders = [folder]
-        SidebarOpen.handoff[file] = (workspace, "")
+        SidebarOpen.handoff[file] = WindowTabs.Sidebar(shown: true, workspace: workspace)
         let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: file))
         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
                               styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -2741,7 +2761,6 @@ import WebKit
         defer {
             window.contentView = nil
             window.close()
-            UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
         }
         func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
             guard let view else { return [] }
@@ -2791,9 +2810,10 @@ import WebKit
                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         }
         let grabbed = divider.convert(NSPoint(x: divider.bounds.midX, y: 0), to: nil).x
+        // The divider follows the drag in a loop of its own, so the rest of the drag is waiting for it.
+        window.postEvent(mouse(.leftMouseDragged, x: grabbed + 100), atStart: false)
+        window.postEvent(mouse(.leftMouseUp, x: grabbed + 100), atStart: false)
         divider.mouseDown(with: mouse(.leftMouseDown, x: grabbed))
-        divider.mouseDragged(with: mouse(.leftMouseDragged, x: grabbed + 100))
-        divider.mouseUp(with: mouse(.leftMouseUp, x: grabbed + 100))
         settle { abs(markdownWidth() - markdown - 100) <= 2 }
         expect(abs(markdownWidth() - markdown - 100) <= 2, "dragging the divider 100 points makes the Markdown 100 points wider",
                "\(markdownWidth()) from \(markdown)")
@@ -2802,6 +2822,136 @@ import WebKit
         page.toggleSource()
         settle { abs(markdownWidth() - markdown) <= 2 }
         expect(abs(markdownWidth() - markdown) <= 2, "and opened again, the Markdown has half the window once more", "\(markdownWidth())")
+    }
+
+    /// Hashbrown's own row of tabs reads macOS's tab group: three windows made tabs, off screen.
+    static func checkTabRow() {
+        func tab(_ title: String, selected: Bool = false) -> WindowTabs.Tab { .init(id: title.hashValue, title: title, selected: selected) }
+        let three = [tab("a"), tab("b", selected: true), tab("c")]
+        let five = [tab("a"), tab("b"), tab("c"), tab("d"), tab("e", selected: true)]
+        expect((0..<3).map { WindowTabs.divides(after: $0, in: three) } == [false, false, false], "three tabs with the middle one open have no line between them")
+        expect((0..<5).map { WindowTabs.divides(after: $0, in: five) } == [true, true, true, false, false],
+               "five tabs with the last one open have a line between the others, and none beside the open one")
+        expect(WindowTabs.landing(from: 0, dragged: 260, step: 100, count: 3) == 2 && WindowTabs.landing(from: 2, dragged: -40, step: 100, count: 3) == 2
+               && WindowTabs.landing(from: 1, dragged: -900, step: 100, count: 3) == 0, "a dragged tab lands at the nearest place in the row, never past its ends")
+        expect(!WindowTabs.leaves(40, letGo: false) && WindowTabs.leaves(40, letGo: true) && WindowTabs.leaves(90, letGo: false) && !WindowTabs.leaves(10, letGo: true),
+               "a lifted tab is a pill near the row, its window further off or once let go, and a tab again let go back on the row")
+        // A window held by its tab joins the window whose top bar it's over: the frontmost one there, in its bar only.
+        let (behind, ahead) = (NSWindow(), NSWindow())
+        let stack = [(window: ahead, frame: NSRect(x: 100, y: 100, width: 400, height: 300)), (window: behind, frame: NSRect(x: 0, y: 0, width: 800, height: 600))]
+        expect(WindowTabs.bar(under: NSPoint(x: 300, y: 380), of: stack, height: 52) === ahead && WindowTabs.bar(under: NSPoint(x: 300, y: 300), of: stack, height: 52) == nil
+               && WindowTabs.bar(under: NSPoint(x: 50, y: 580), of: stack, height: 52) === behind && WindowTabs.bar(under: NSPoint(x: 300, y: 580), of: stack, height: 52) === behind
+               && WindowTabs.bar(under: NSPoint(x: 900, y: 580), of: stack, height: 52) == nil,
+               "a held tab joins the window whose top bar the pointer is over, never one behind another window's page")
+
+        let windows = ["One", "Two", "Three"].map { title -> NSWindow in
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 600, height: 400), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = title
+            window.tabbingIdentifier = "hashbrown.checks.tabs"
+            return window
+        }
+        defer { windows.forEach { $0.close() } }
+        windows[0].addTabbedWindow(windows[1], ordered: .above)
+        windows[1].addTabbedWindow(windows[2], ordered: .above)
+        guard let group = windows[0].tabGroup, group.windows.count == 3 else {
+            return expect(false, "three windows off screen become tabs of one group", "\(windows[0].tabGroup?.windows.count ?? 0)")
+        }
+        group.selectedWindow = windows[0]
+        let tabs = WindowTabs()
+        tabs.attach(windows[0])
+        expect(tabs.tabs.map(\.title) == ["One", "Two", "Three"] && tabs.tabs.map(\.selected) == [true, false, false],
+               "the row lists the group's tabs in order, the open one marked", "\(tabs.tabs)")
+        tabs.select(windows[2].windowNumber)
+        tabs.read()
+        expect(group.selectedWindow === windows[2] && tabs.tabs.map(\.selected) == [false, false, true], "picking a tab in the row opens it", "\(tabs.tabs)")
+        tabs.move(windows[2].windowNumber, to: 0)
+        expect(group.windows.map(\.title) == ["Three", "One", "Two"] && group.selectedWindow === windows[2] && tabs.tabs.map(\.title) == ["Three", "One", "Two"],
+               "a tab moved to the front of the row is first in the group, and still the open one", "\(group.windows.map(\.title))")
+        tabs.move(windows[1].windowNumber, to: 1)
+        expect(group.windows.map(\.title) == ["Three", "Two", "One"] && group.selectedWindow === windows[2],
+               "and a tab that isn't open moves without the open one changing", "\(group.windows.map(\.title))")
+        tabs.move(windows[2].windowNumber, to: 2)
+        expect(group.windows.map(\.title) == ["Two", "One", "Three"] && group.selectedWindow === windows[2],
+               "the open tab moved to the end is last, the others in their order", "\(group.windows.map(\.title))")
+        windows[1].isDocumentEdited = true
+        tabs.read()
+        expect(tabs.tabs.map(\.edited) == [true, false, false], "a page with unsaved edits is marked in the row", "\(tabs.tabs)")
+        tabs.pullOut(windows[1].windowNumber)
+        expect(group.windows.map(\.title) == ["One", "Three"] && tabs.tabs.map(\.title) == ["One", "Three"], "a tab pulled out leaves the row", "\(group.windows.map(\.title))")
+    }
+
+    /// More tabs than the bar has room for: the row scrolls, the + stays in view, and the row is at the same
+    /// place in every tab of the window. (Seen on the test Mac, 2026-12-09: seven tabs in a 700-point window
+    /// showed five, without their names, and no +.)
+    static func checkTheTabsScroll() {
+        expect(WindowTabs.reveal(6, of: 7, step: 100, room: 300, from: 0) == 400 && WindowTabs.reveal(0, of: 7, step: 100, room: 300, from: 400) == 0
+               && WindowTabs.reveal(2, of: 7, step: 100, room: 300, from: 100) == 100 && WindowTabs.reveal(1, of: 3, step: 100, room: 300, from: 900) == 0,
+               "the row scrolls no further than brings the open tab into view, and never past its end")
+        let windows = (1...7).map { index -> NSWindow in
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 520, height: 300), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = "Page \(index)"
+            window.tabbingIdentifier = "hashbrown.checks.scroll"
+            return window
+        }
+        defer { windows.forEach { $0.contentView = nil; $0.close() } }
+        for index in 1..<7 { windows[index - 1].addTabbedWindow(windows[index], ordered: .above) }
+        guard let group = windows[0].tabGroup, group.windows.count == 7 else {
+            return expect(false, "seven windows off screen become tabs of one group", "\(windows[0].tabGroup?.windows.count ?? 0)")
+        }
+        group.selectedWindow = windows[0]
+        func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
+            guard let view else { return [] }
+            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        // The first tab's row and the last one's: each tab is a window with a row of its own.
+        let shown = [windows[0], windows[6]]
+        for window in shown { window.contentView = NSHostingView(rootView: TabStrip(theme: .paper, tabs: WindowTabs()).frame(height: 52)) }
+        func scroll(_ window: NSWindow) -> NSScrollView? { views(NSScrollView.self, in: window.contentView).first }
+        func place(_ window: NSWindow) -> CGFloat { scroll(window)?.contentView.bounds.minX ?? -1 }
+        func settle() {
+            for _ in 0..<6 {
+                windows.forEach { WindowTabs.models.object(forKey: $0)?.read() }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                shown.forEach { $0.layoutIfNeeded() }
+            }
+        }
+        settle()
+        guard let first = scroll(windows[0]), let row = views(TabsHook.self, in: windows[0].contentView).first(where: { $0.row }), let content = first.documentView else {
+            return expect(false, "the row of tabs is in a scroll view", "\(views(NSScrollView.self, in: windows[0].contentView).count) scroll views")
+        }
+        let end = row.convert(row.bounds, to: nil).maxX
+        // After the tabs' capsule: the gap, the + and the bar's padding.
+        expect(end + 8 + 30 + 12 <= 520.5, "with more tabs than fit, the + stays in view", "the tabs end at \(end) of 520")
+        expect(content.frame.width >= 7 * TabStrip.narrowest && first.contentView.bounds.width < content.frame.width,
+               "and the tabs keep the width their names need, the row scrolling", "\(content.frame.width) in \(first.contentView.bounds.width)")
+        let most = content.frame.width - first.contentView.bounds.width
+
+        group.selectedWindow = windows[6]
+        settle()
+        expect(abs(place(windows[6]) - most) < 1 && abs(place(windows[0]) - most) < 1, "the row scrolls to the open tab, in every tab of the window alike",
+               "\(place(windows[6])) and \(place(windows[0])) of \(most)")
+        // Scrolled by hand in the tab in front.
+        if let front = scroll(windows[6]) {
+            front.contentView.scroll(to: NSPoint(x: 100, y: 0))
+            front.reflectScrolledClipView(front.contentView)
+        }
+        settle()
+        expect(abs(place(windows[6]) - 100) < 1 && abs(place(windows[0]) - 100) < 1, "a row scrolled in one tab is at the same place in the others",
+               "\(place(windows[6])) and \(place(windows[0]))")
+        group.selectedWindow = windows[0]
+        settle()
+        expect(abs(place(windows[0])) < 1 && abs(place(windows[6])) < 1, "and the first tab, opened, brings the row back to its start", "\(place(windows[0])) and \(place(windows[6]))")
+    }
+
+    /// The sidebar's column has the width it was dragged to, within its limits, and gives way to the page.
+    static func checkSidebarColumn() {
+        expect(SidebarColumn.width(240, row: 1200, pageLeast: 430) == 240, "the sidebar has the width it was dragged to where the window has room")
+        expect(SidebarColumn.width(900, row: 1200, pageLeast: 430) == SidebarColumn.widest && SidebarColumn.width(20) == SidebarColumn.narrowest,
+               "never wider than its widest or narrower than its narrowest")
+        expect(SidebarColumn.width(340, row: 700, pageLeast: 430) == 700 - PaneDivider.thickness - 430, "in a narrow window it gives way, so the page keeps its least width")
+        expect(SidebarColumn.width(340, row: 500, pageLeast: 430) == SidebarColumn.narrowest, "down to its narrowest and no further")
     }
 
     static func checkOutlineResize() {
@@ -4002,6 +4152,13 @@ import WebKit
                "Source Compare uses the selected version's line diff")
         expect((try? Data(contentsOf: file)) == bytes && page.controller.sourceText == working && page.saved.isEmpty,
                "viewing and navigating history leaves file bytes and editor source unchanged")
+        // Another file picked for the tab, one Git doesn't track: the menu can't leave Compare there, so it closes
+        // (seen on the test Mac, 2026-12-09: the pane stayed, every line added, with no way out of it).
+        let loose = folder.appendingPathComponent("loose.md")
+        try? Data("# Loose\n".utf8).write(to: loose)
+        page.controller.load(text: "# Loose\n", filename: "loose.md", url: loose)
+        awaitState { !page.controller.showDiff }
+        expect(!page.controller.tracked && !page.controller.showDiff, "a file Git doesn't track, picked while Compare shows, is shown as a page")
     }
 
     @MainActor final class Page {
@@ -4176,7 +4333,6 @@ import WebKit
         for (name, text, ext) in [("json-fields.png", json, "json"), ("blank-html.png", html, "html")] {
             let host = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: text)),
                                                         fileURL: URL(fileURLWithPath: "/private/tmp/polish.\(ext)")))
-            host.sceneBridgingOptions = [.toolbars]
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
                                   styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             window.contentView = host
@@ -4190,12 +4346,11 @@ import WebKit
         changed.view.layoutManager?.ensureLayout(for: changed.view.textContainer!)
         guard picture("next-change.png", changed.view) else { return false }
         let chrome = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: source)), fileURL: URL(fileURLWithPath: factSheet)))
-        chrome.sceneBridgingOptions = [.toolbars]
-        let toolbarWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
-                                     styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        toolbarWindow.contentView = chrome
-        guard picture("toolbar-820.png", chrome.superview ?? chrome) else { return false }
-        _ = toolbarWindow
+        let barWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
+                                 styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        barWindow.contentView = chrome
+        guard picture("top-bar-820.png", chrome) else { return false }
+        _ = barWindow
         return true
     }
 
@@ -4344,6 +4499,11 @@ import WebKit
         let source = "# Notes\n\n## Set up\n\nSee here.\n\nWrite to me.\n"
         try? source.write(to: notes, atomically: true, encoding: .utf8)
         try? "# Setup\n".write(to: folder.appendingPathComponent("docs/set up.md"), atomically: true, encoding: .utf8)
+        // Long enough to wrap on the page.
+        let deep = "docs/" + String(repeating: "a-folder-with-a-long-name-", count: 6) + "for-the-check"
+        try? fm.createDirectory(at: folder.appendingPathComponent(deep), withIntermediateDirectories: true)
+        try? "# Deep\n".write(to: folder.appendingPathComponent(deep + "/deep.md"), atomically: true, encoding: .utf8)
+        try? "# Last\n".write(to: folder.appendingPathComponent("zdocs.md"), atomically: true, encoding: .utf8)
         let page = Page(source)
         let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = page.view
@@ -4369,9 +4529,10 @@ import WebKit
         keys(" @", after: "See here.")
         let list = page.controller.slashList
         let titles = list?.commands.map(\.title) ?? []
-        expect(list?.isHidden == false && titles.contains("Set up") && titles.contains("docs/set up.md"), "@ at the start of a word lists the headings and the window's files", "\(titles)")
+        expect(list?.isHidden == false && titles.contains("Set up") && titles.contains("set up.md"), "@ at the start of a word lists the headings and the window's files", "\(titles)")
+        expect(list?.commands.first { $0.title == "set up.md" }?.detail == "docs", "a file's row is its name, then its folder: a long path cut the name off")
         keys("set")
-        expect(page.controller.slashList?.commands.map(\.title) == ["Set up", "docs/set up.md"], "typing narrows them", "\(page.controller.slashList?.commands.map(\.title) ?? [])")
+        expect(page.controller.slashList?.commands.map(\.title) == ["Set up", "set up.md"], "typing narrows them", "\(page.controller.slashList?.commands.map(\.title) ?? [])")
         page.controller.slashList?.selected = 1
         _ = page.controller.slashKey(#selector(NSResponder.insertNewline(_:)))
         undo.endUndoGrouping()
@@ -4386,6 +4547,39 @@ import WebKit
 
         keys(" me@example.com", after: "Write to me. [Set up](#set-up)")
         expect(page.controller.slashStart == nil && page.controller.slashList == nil, "an @ inside a word, as in an email address, opens nothing")
+
+        // The owner typed a path of 41 characters and the list went (2026-12-09).
+        keys(" @" + deep + "/de", after: "example.com")
+        expect(page.controller.slashList?.isHidden == false && page.controller.slashList?.commands.map(\.title) == ["deep.md"],
+               "a long path typed after the @ keeps the list open", "\(page.controller.slashList?.commands.map(\.title) ?? [])")
+        if let list = page.controller.slashList, let layout = page.view.layoutManager, let container = page.view.textContainer {
+            func line(of character: Int) -> NSRect {
+                layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: NSRange(location: character, length: 1), actualCharacterRange: nil), in: container)
+                    .offsetBy(dx: 0, dy: page.view.textContainerOrigin.y)
+            }
+            let caret = page.view.selectedRange().location
+            let (first, last) = (line(of: caret - deep.count - 4), line(of: caret - 1))
+            expect(last.minY > first.minY && list.frame.minY >= last.maxY, "and is under the last line of a path that wraps, not over it",
+                   "@ at \(first.minY), caret's line to \(last.maxY), list from \(list.frame.minY)")
+        }
+        _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
+        keys(" @" + folder.path + "/zd", after: deep + "/de")
+        expect(page.controller.slashList?.commands.map(\.title) == ["zdocs.md"], "a path typed from the root finds its file too",
+               "\(page.controller.slashList?.commands.map(\.title) ?? [])")
+        _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
+        keys(" @docs", after: folder.path + "/zd")
+        let ranked = page.controller.slashList?.commands.map(\.title) ?? []
+        expect(ranked.first == "zdocs.md" && Set(ranked) == ["zdocs.md", "deep.md", "set up.md"], "a name with what was typed comes before a path with it", "\(ranked)")
+        _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
+        page.controller.load(text: "Before.\n\n```\nlet a = 1\n```\n\nTry `this` out.\n", filename: "notes.md", url: notes)
+        page.controller.setEditing(true)
+        keys(" @", after: "let a = 1")
+        expect(page.controller.slashList?.isHidden != false, "an @ in a code block is only an @")
+        keys(" @", after: "thi")
+        expect(page.controller.slashList?.isHidden != false, "and so is one in code inside a sentence")
+        keys(" @", after: "Before.")
+        expect(page.controller.slashList?.isHidden == false, "while one in the words beside them still lists")
+        _ = page.controller.slashKey(#selector(NSResponder.cancelOperation(_:)))
     }
 
     /// The command palette, driven as its keys drive it: typing narrows the commands; a row with › opens its
@@ -4473,6 +4667,10 @@ import WebKit
         save.submit()
         expect(space.name == "Palette notes" && AppState.shared.workspaces.contains { $0.name == "Palette notes" },
                "Save Workspace… saves the window's folders under the name typed", "\(String(describing: space.name))")
+        let found = palette(.commands)
+        found.query = "workspace"
+        expect(Set(["Save Workspace…", "New Workspace…", "Open Workspace “Palette notes”"]).isSubset(of: found.rows.map(\.title)),
+               "\"workspace\" finds New Workspace… and each saved workspace by its name", "\(found.rows.map(\.title))")
         if !savedBefore.contains(where: { $0.name == "Palette notes" }) { AppState.shared.deleteWorkspace(named: "Palette notes") }
 
         let search = palette(.search)
@@ -4525,7 +4723,6 @@ import WebKit
         page.closeFind()
         window.contentView = nil
         window.toolbar = nil
-        UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
     }
 
     /// The toolbar's pill: Edit, Markdown Beside the Page and Changes, each by its own name, whatever is on
@@ -4541,9 +4738,10 @@ import WebKit
         func find(_ view: NSView) -> ViewPill? { (view as? ViewPill) ?? view.subviews.lazy.compactMap(find).first }
         guard let pill = find(hosting) else { return expect(false, "the toolbar's pill is an AppKit view of its own") }
         func names() -> [String] { accessibilityTree(pill).filter { $0.role == NSAccessibility.Role.checkBox.rawValue }.map(\.label) }
-        func lit() -> [Bool] { [pill.edit, pill.source, pill.changes].map { $0.state == .on && $0.layer?.backgroundColor == page.controller.theme.primary.cgColor } }
+        // On is the icon in the theme's colour and nothing behind it (the owner, 2026-12-08: "Only the icon color should change").
+        func lit() -> [Bool] { [pill.edit, pill.source, pill.changes].map { $0.state == .on && $0.contentTintColor == BarWash.lit(page.controller.theme) } }
         expect(names() == ["Edit", "Markdown Beside the Page", "Changes"], "the pill's three buttons are named for what they do", "\(accessibilityTree(pill))")
-        expect(lit() == [false, false, false], "with nothing on, nothing is filled", "\(lit())")
+        expect(lit() == [false, false, false], "with nothing on, no icon is in the theme's colour", "\(lit())")
         expect(pill.source.isEnabled && !pill.changes.isEnabled, "Changes is dimmed for a file with no committed version", "")
         // The symbols come coloured, not as templates: in the toolbar's glass a template was drawn the grey of a
         // dimmed control (seen on m1), so Edit and Beside the Page looked switched off.
@@ -4556,8 +4754,8 @@ import WebKit
         expect(page.controller.editing && page.controller.showSource, "pressing Edit and Beside the Page turns them on in the page")
         // Read out with its key, as the other two are (m1's accessibility tree had no help on Edit).
         expect(pill.edit.accessibilityHelp() == "Stop editing (⌘E)", "Edit's help says what it does and its key", "\(String(describing: pill.edit.accessibilityHelp()))")
-        expect(lit() == [true, true, false], "and fills both with the theme's primary", "\(lit())")
-        expect(pill.edit.contentTintColor == page.controller.theme.accentInk, "in the theme's ink on its primary")
+        expect(lit() == [true, true, false], "and draws both icons in the theme's colour", "\(lit())")
+        expect([pill.edit, pill.source, pill.changes].allSatisfy { $0.layer?.backgroundColor == nil }, "with nothing filled in behind them")
 
         page.controller.tracked = true
         page.controller.changeCount = 3
@@ -4623,183 +4821,406 @@ import WebKit
         expect(StartWindow.window == nil, "and a file opening closes it")
         document.contentView = nil
         document.toolbar = nil
-        UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
     }
 
-    /// A window's toolbar is laid out once and then left alone, at every width the window can take. On macOS
-    /// 27.3 it laid itself out at every frame at the edge of the » menu, for as long as the window stayed that
-    /// wide (see `ownCapsules`). A window that's never shown has no frames to lay out in, so the check lays
-    /// it out a few more times itself and counts the toolbar's items that move.
-    static func checkToolbarSettles() {
+    /// The top bar is the app's own, drawn in the strip of a system toolbar that holds nothing, with the page's
+    /// name on its tab. The pill of Edit, Markdown Beside the Page and Changes stays whole inside the window at
+    /// every width the window can take. An unconfigured supporter has no spot and no Supporter tab.
+    /// A closed tab's model, and with it the page its view holds, leaves memory: the model held the view's
+    /// state, which held the model, for as long as the app ran.
+    static func checkAClosedTabLetsGo() {
+        weak var model: WindowTabs?
+        autoreleasepool {
+            let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# A\n")), fileURL: nil))
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 820, height: 600),
+                                  styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            finishQueuedWork()
+            model = WindowTabs.models.object(forKey: window)
+            expect(model?.sidebar != nil, "a tab's model knows its page's sidebar")
+            window.close()
+            window.contentView = nil
+            window.toolbar = nil
+        }
+        let end = Date().addingTimeInterval(3)
+        while model != nil && Date() < end { autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } }
+        expect(model == nil, "a closed tab's model leaves memory, and its page with it")
+    }
+
+    static func checkTopBar() {
+        let prior = AppState.supporterReady
+        AppState.supporterReady = false
+        defer { AppState.supporterReady = prior }
+        expect(!AppState.shared.showsSupporter, "the unconfigured supporter switch hides the spot")
+        expect(SettingsTab.shown == [.general, .appearance, .quickLook, .commandLine], "and Settings has no Supporter tab", "\(SettingsTab.shown)")
+        AppState.supporterReady = true
+        expect(AppState.shared.showsSupporter, "one readiness switch restores the real supporter path")
+        expect(SettingsTab.shown.last == .supporter, "and Settings shows the Supporter tab", "\(SettingsTab.shown)")
+        AppState.supporterReady = false
+
         let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# A page\n\nWords.\n")), fileURL: nil))
-        hosting.sceneBridgingOptions = [.toolbars]
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 820, height: 600),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.contentView = hosting
         finishQueuedWork()
-        guard let toolbar = window.toolbar, toolbar.items.count > 2 else {
-            return expect(false, "the document window has its toolbar in a window that's never shown", "\(window.toolbar?.items.count ?? 0) items")
-        }
-        expect(!toolbar.items.contains { $0.itemIdentifier.rawValue == SpotGuard.item },
-               "an unconfigured supporter has no placeholder toolbar item")
-        var moves = 0
-        var watched = Set<ObjectIdentifier>()
-        var observers: [NSObjectProtocol] = []
-        var restless: [Int] = []
-        var visibleAt: [Int: [String]] = [:]
-        var overflowOrderFailures: [Int] = []
-        for width in 300...1400 {
+        defer { window.contentView = nil; window.toolbar = nil }
+        expect(window.toolbar?.items.isEmpty == true && window.titleVisibility == .hidden,
+               "the document window's own toolbar holds nothing, and its title is out of the top strip",
+               "\(window.toolbar?.items.count ?? -1) items, title \(window.titleVisibility == .hidden ? "hidden" : "showing")")
+        func find(_ view: NSView) -> ViewPill? { (view as? ViewPill) ?? view.subviews.lazy.compactMap(find).first }
+        guard let pill = find(hosting) else { return expect(false, "the top bar has the pill of Edit, Beside the Page and Changes") }
+        // The page's pane starts where the bar's strip ends.
+        func pageScroll(_ view: NSView) -> NSScrollView? { (view as? HBTextView)?.enclosingScrollView ?? view.subviews.lazy.compactMap(pageScroll).first }
+        let strip = window.frame.height - window.contentLayoutRect.maxY
+        let pageTop = pageScroll(hosting).map { window.frame.height - $0.convert($0.bounds, to: nil).maxY } ?? -1
+        expect(strip == TopBar.height && pageTop == TopBar.height, "the window's top strip is as tall as the bar, and the page starts right under it",
+               "strip \(strip), page from \(pageTop), bar \(TopBar.height)")
+        // A split view of the system's around the page reached up over the bar and took the pointer from the tabs.
+        func splits(_ view: NSView) -> [NSSplitView] { ((view as? NSSplitView).map { [$0] } ?? []) + view.subviews.flatMap(splits) }
+        let over = splits(hosting).filter { window.frame.height - $0.convert($0.bounds, to: nil).maxY < TopBar.height }
+        expect(over.isEmpty && window.titlebarAppearsTransparent, "no split view of the system's lies over the top bar, and the strip is clear, so a tab gets its hover and its drag", "\(over)")
+        let least = Int(hosting.fittingSize.width.rounded(.up))
+        expect(least <= 480, "a window with its top bar can be as narrow as 480 points", "\(least)")
+        var cut: [Int] = []
+        for width in stride(from: least, through: 1400, by: 20) {
             var frame = window.frame
             frame.size.width = CGFloat(width)
             window.setFrame(frame, display: false)
-            for _ in 0..<2 {
-                window.layoutIfNeeded()
-                RunLoop.main.run(mode: .default, before: Date())
-            }
-            // An item's view, and the one the toolbar holds it in: items in the » menu have them too.
-            for view in toolbar.items.flatMap({ [$0.view, $0.view?.superview] }).compactMap({ $0 }) where watched.insert(ObjectIdentifier(view)).inserted {
-                view.postsFrameChangedNotifications = true
-                observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: nil) { _ in moves += 1 })
-            }
-            moves = 0
-            for _ in 0..<4 {
-                window.layoutIfNeeded()
-                RunLoop.main.run(mode: .default, before: Date())
-            }
-            if moves > 0 { restless.append(width) }
-            let visible = Set(toolbar.visibleItems?.map { $0.itemIdentifier.rawValue } ?? [])
-            if width == 560 || width == 820 || width == 1100 { visibleAt[width] = Array(visible).sorted() }
-            if visible.contains("zoom") && !visible.contains("views") { overflowOrderFailures.append(width) }
+            window.layoutIfNeeded()
+            RunLoop.main.run(mode: .default, before: Date())
+            let at = pill.convert(pill.bounds, to: nil)
+            if at.minX < TopBar.lead || at.maxX > CGFloat(width) || at.width < 100 || abs(at.midY - (frame.height - TopBar.height / 2)) > 3 { cut.append(width) }
         }
-        expect(overflowOrderFailures.isEmpty, "the pill of Edit, Beside the Page and Changes outlasts the zoom button", "widths: \(overflowOrderFailures)")
-        // One zoom button and one pill; Share and Theme are in the File and View menus only.
-        let ids = toolbar.items.map(\.itemIdentifier.rawValue)
-        expect(!ids.contains { ["zoomOut", "zoomLevel", "zoomIn", "edit", "source", "changes", "appearance", "share"].contains($0) },
-               "the toolbar has no zoom trio, no separate view buttons, no Theme and no Share", "\(ids)")
-        let spacers = toolbar.items.filter { $0.itemIdentifier == .space }.count
-        expect(spacers <= 1, "and one gap at most, between the zoom button and the pill", "\(ids)")
-        for width in [560, 820, 1100] {
-            let visible = visibleAt[width] ?? []
-            expect(visible.contains("zoom") && visible.contains("views"),
-                   "the zoom button and the pill stay in the \(width)-point toolbar", "visible: \(visible)")
-        }
-        for width in [820, 1100] {
-            var frame = window.frame
-            frame.size.width = CGFloat(width)
-            window.setFrame(frame, display: false)
-            var cpuStart = timespec()
-            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpuStart)
-            let stop = Date().addingTimeInterval(0.35)
-            while Date() < stop { RunLoop.main.run(mode: .default, before: stop) }
-            var cpuEnd = timespec()
-            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpuEnd)
-            let cpu = Double(cpuEnd.tv_sec - cpuStart.tv_sec) + Double(cpuEnd.tv_nsec - cpuStart.tv_nsec) / 1_000_000_000
-            print(String(format: "toolbar idle at %d points: %.4f seconds CPU in 0.35 seconds", width, cpu))
-            expect(cpu < 0.16, "the offscreen toolbar idles below 46% CPU at \(width) points", "\(cpu) seconds CPU in 0.35 seconds")
-        }
-        observers.forEach(NotificationCenter.default.removeObserver)
-        window.contentView = nil
-        // The toolbar saves its arrangement in the standard settings, which in the app are the app's own.
-        UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
-        expect(restless.isEmpty, "the toolbar is laid out once and left alone, at every window width from 300 to 1,400 points",
-               "its items moved again with nothing changed at \(restless.count) widths: \(restless)")
+        expect(cut.isEmpty, "the pill is whole, in the top strip and inside the window at every width from the narrowest to 1,400 points", "\(cut)")
+        // The page is a pane with the window's ground all round it, and the bar a pane of its own above it.
+        let room = pageScroll(hosting).map { $0.convert($0.bounds, to: nil) } ?? .zero
+        expect(room.minX == DocumentView.edge && room.maxX == window.frame.width - DocumentView.edge,
+               "the page's pane stops an edge short of the window at both sides, with no sidebar showing too", "\(room.minX) to \(room.maxX) of \(window.frame.width)")
+        let paned = pill.convert(pill.bounds, to: nil).maxX
+        UserDefaults.hashbrown.set(false, forKey: TopBar.wash)
+        defer { UserDefaults.hashbrown.removeObject(forKey: TopBar.wash) }
+        finishQueuedWork()
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        window.layoutIfNeeded()
+        let plain = pill.convert(pill.bounds, to: nil).maxX
+        expect(plain == paned + DocumentView.edge, "with the gradient off (Settings → Appearance) the bar has no pane of its own: its icons go on to the window's edge",
+               "pill ends at \(paned) with the pane, \(plain) without")
     }
 
-    /// Every window's toolbar is one customizable family: AppKit copies an item put into one toolbar into all the
-    /// others, and throws when one of them already has it (the crash opening a JSON window, seen once in six).
-    /// Markdown, JSON and HTML windows opened one after another at 110%, 50 times, beside the ones still open,
-    /// with the zoom of a window changed between: every toolbar keeps the same items.
-    static func checkToolbarFamily() {
+    /// The version history beside the page has a divider of the app's own (the system's split view lay over the
+    /// top bar): the panel opens 300 points wide at the page's right, and the divider takes it from 260 to 380.
+    static func checkHistoryBeside() {
+        let repo = briefFixture()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let file = repo.appendingPathComponent("history.md")
+        try? briefWorking.write(to: file, atomically: true, encoding: .utf8)
+        let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: briefWorking)), fileURL: file))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 1000, height: 640),
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentView = hosting
+        finishQueuedWork()
+        defer { window.contentView = nil; window.toolbar = nil }
+        func pageText(_ view: NSView) -> HBTextView? { (view as? HBTextView) ?? view.subviews.lazy.compactMap(pageText).first }
+        guard let text = pageText(hosting), let page = (text.delegate as? PageRepresentable.Coordinator)?.page,
+              let scroll = text.enclosingScrollView else { return expect(false, "the document window has its page") }
+        let end = Date().addingTimeInterval(5)
+        while !page.tracked, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        page.toggleHistory()
+        func dividers(_ view: NSView) -> [PaneDividerView] { ((view as? PaneDividerView).map { [$0] } ?? []) + view.subviews.flatMap(dividers) }
+        func settle() { finishQueuedWork(); hosting.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)); hosting.layoutSubtreeIfNeeded() }
+        // The one at the page's right; the sidebar's, if it shows, is at its left.
+        func divider() -> PaneDividerView? { dividers(hosting).max { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX } }
+        // The page's pane ends an edge before the window does.
+        let paneEnd = 1000 - DocumentView.edge
+        func panel() -> CGFloat { divider().map { paneEnd - $0.convert($0.bounds, to: nil).maxX } ?? -1 }
+        settle()
+        let pageEnd = scroll.convert(scroll.bounds, to: nil).maxX
+        expect(page.showHistory && panel() == 300 && pageEnd == paneEnd - 300 - PaneDivider.thickness,
+               "the version history opens 300 points wide at the page's right, after a divider", "panel \(panel()), page ends at \(pageEnd)")
+        _ = divider()?.accessibilityPerformDecrement()
+        settle()
+        let wider = panel()
+        for _ in 0..<8 { _ = divider()?.accessibilityPerformDecrement(); settle() }
+        let widest = panel()
+        for _ in 0..<12 { _ = divider()?.accessibilityPerformIncrement(); settle() }
+        expect(wider == 320 && widest == 380 && panel() == 260, "the divider moved left widens the panel, to 380 points at most, and moved right narrows it to 260",
+               "\(wider), \(widest), \(panel())")
+    }
+
+    /// View → Tabs in Sidebar: while the sidebar is open the tabs are a list at its top and the top bar has no row
+    /// of them; with the sidebar gone they're back in the bar; and a new tab takes the window's folders.
+    /// A file picked in the sidebar loads into the same tab: the window's document is pointed at the other file
+    /// (`SidebarOpen.show`, seen with a real document on macOS 27), and the page follows its document. This
+    /// holds the page's half: another file and other contents in the same window show that file, scrolled to
+    /// the line the pick asked for, with the first file's history gone.
+    static func checkPageFollowsItsDocument() {
         let fm = FileManager.default
-        let folder = fm.temporaryDirectory.appendingPathComponent("hashbrown-family-\(UUID().uuidString)", isDirectory: true)
+        let folder = fm.temporaryDirectory.appendingPathComponent("hashbrown-follow-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: folder) }
-        let files = [("notes.md", "# Notes\n\nWords.\n"), ("data.json", "{\"a\": [1, 2]}\n"), ("page.html", "<!doctype html><h1>Page</h1><p>Words.</p>\n")]
-            .map { name, text -> (URL, String) in
-                let url = folder.appendingPathComponent(name)
-                try? text.write(to: url, atomically: true, encoding: .utf8)
-                return (url, text)
-            }
-        let zoom = UserDefaults.hashbrown.object(forKey: "zoom")
-        UserDefaults.hashbrown.set(1.1, forKey: "zoom")
-        defer { UserDefaults.hashbrown.set(zoom, forKey: "zoom") }
-        func open(_ url: URL, _ text: String, sidebar: Bool = false) -> NSWindow {
-            // As a pick in a sidebar opens the next file: with the window's folders, so with its sidebar showing.
-            if sidebar {
-                var workspace = Workspace()
-                workspace.folders = [folder]
-                SidebarOpen.handoff[url] = (workspace, "")
-            }
-            let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: url))
-            hosting.sceneBridgingOptions = [.toolbars]
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = hosting
-            window.layoutIfNeeded()
+        let (first, second) = (folder.appendingPathComponent("first.md"), folder.appendingPathComponent("second.md"))
+        let one = "# First\n\nWords.\n"
+        let two = "# Second\n\n" + (1...120).map { "Paragraph \($0).\n\n" }.joined() + "## Far down\n\nThe end.\n"
+        try? Data(one.utf8).write(to: first)
+        try? Data(two.utf8).write(to: second)
+        let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: one)), fileURL: first))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 500),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.contentView = nil; window.toolbar = nil; window.close() }
+        func texts(in view: NSView?) -> [HBTextView] {
+            guard let view else { return [] }
+            return ((view as? HBTextView).map { [$0] } ?? []) + view.subviews.flatMap { texts(in: $0) }
+        }
+        func settle(until done: () -> Bool) {
+            let end = Date().addingTimeInterval(5)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() } while !done() && Date() < end
             finishQueuedWork()
-            window.layoutIfNeeded()
-            return window
         }
-        func page(_ window: NSWindow) -> PageController? {
-            var views = [window.contentView].compactMap { $0 }
-            while let view = views.popLast() {
-                if let text = view as? HBTextView, let coordinator = text.delegate as? PageRepresentable.Coordinator { return coordinator.page }
-                views += view.subviews
-            }
-            return nil
+        settle { texts(in: hosting).first?.page?.fileURL == first }
+        guard let text = texts(in: hosting).first, let page = text.page else { return expect(false, "a document window opens with its page") }
+        page.showHistory = true
+        // Picked into a page that was being written on, as a blank new tab is.
+        page.setEditing(true)
+        SidebarOpen.picked.insert(second)
+        Anchors.pending[second.standardizedFileURL] = .heading("far-down")
+        hosting.rootView = DocumentView(document: .constant(HashbrownDocument(text: two)), fileURL: second)
+        settle { page.fileURL == second && Anchors.pending[second.standardizedFileURL] == nil && (text.enclosingScrollView?.contentView.bounds.minY ?? 0) > 0 }
+        expect(page.fileURL == second && page.rawText == two && window.title == "second.md", "another file picked for a tab is the tab's page, under its name",
+               "\(page.fileURL?.lastPathComponent ?? "none"), title \(window.title)")
+        expect(!page.showHistory, "without the history of the file before")
+        expect(!page.editing, "and for reading, as a file opens, though the page before was being written on")
+        expect(Anchors.pending[second.standardizedFileURL] == nil && (text.enclosingScrollView?.contentView.bounds.minY ?? 0) > 0,
+               "and scrolled to the heading the pick asked for", "at \(text.enclosingScrollView?.contentView.bounds.minY ?? -1)")
+        // A file picked with no place asked for opens at its top, not where the file before was scrolled to
+        // (seen on the test Mac, 2026-12-09: a file picked under a page scrolled to its end opened part-way down).
+        let third = folder.appendingPathComponent("third.md")
+        let three = "# Third\n\n" + (1...120).map { "Line \($0).\n\n" }.joined()
+        try? Data(three.utf8).write(to: third)
+        SidebarOpen.picked.insert(third)
+        hosting.rootView = DocumentView(document: .constant(HashbrownDocument(text: three)), fileURL: third)
+        settle { page.fileURL == third && (text.enclosingScrollView?.contentView.bounds.minY ?? 1) == 0 }
+        expect(page.fileURL == third && (text.enclosingScrollView?.contentView.bounds.minY ?? 1) == 0, "a file picked with no place asked for opens at its top",
+               "at \(text.enclosingScrollView?.contentView.bounds.minY ?? -1)")
+        // A file with nothing in it yet, as the sidebar's New File… makes one, is for writing.
+        let fourth = folder.appendingPathComponent("fourth.md")
+        try? Data().write(to: fourth)
+        SidebarOpen.picked.insert(fourth)
+        // An empty document made here is the welcome page until that's been shown once.
+        UserDefaults.hashbrown.set(true, forKey: "HBWelcomed")
+        hosting.rootView = DocumentView(document: .constant(HashbrownDocument(text: "")), fileURL: fourth)
+        settle { page.fileURL == fourth && page.editing }
+        expect(page.fileURL == fourth && page.editing, "a picked file with nothing in it opens for writing")
+    }
+
+    /// The sidebar's New File…: the file is made where its name says, `.md` unless the name has an ending, with
+    /// the folders in its name; never over a file that's there, and never outside the folder.
+    static func checkNewFile() {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("hashbrown-new-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        let inside = folder.appendingPathComponent("inside", isDirectory: true)
+        try? fm.createDirectory(at: inside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let idea = inside.appendingPathComponent("idea.md")
+        expect((try? Workspace.create(" idea ", in: inside))?.path == idea.path && (try? Data(contentsOf: idea))?.isEmpty == true,
+               "New File… makes an empty file, .md when its name has no ending")
+        let plan = inside.appendingPathComponent("drafts/plan.txt")
+        expect((try? Workspace.create("drafts/plan.txt", in: inside))?.path == plan.path && fm.fileExists(atPath: plan.path),
+               "a name with a folder in it makes the folder too, and an ending of its own is kept")
+        // Add Folder…: a folder inside a listed one is shown there; another folder of the same name is added.
+        let elsewhere = folder.appendingPathComponent("elsewhere/drafts", isDirectory: true)
+        try? fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        var listing = Workspace()
+        listing.add([inside])
+        let drafts = inside.appendingPathComponent("drafts", isDirectory: true)
+        let shown = listing.add([drafts])
+        expect(listing.folders == [inside] && shown?.resolvingSymlinksInPath().path == drafts.path && listing.expanded.contains(drafts),
+               "a folder added that's already inside a listed one isn't listed twice: it's unfolded and shown", "\(listing.folders.map(\.lastPathComponent)) \(String(describing: shown))")
+        expect(listing.add([elsewhere]) == nil && listing.folders == [inside, elsewhere], "a folder of the same name somewhere else is added as ever")
+        listing.hidden = [drafts]
+        listing.folders = [inside]
+        expect(listing.add([drafts]) == nil && listing.folders == [inside, drafts], "and so is one that's hidden where it is")
+        let watched = open(idea.path, O_EVTONLY)
+        defer { close(watched) }
+        expect(FileWatch.moved(idea, fd: watched) == nil, "an open file that's where it was hasn't moved")
+        let renamed = inside.appendingPathComponent("renamed.md")
+        try? fm.moveItem(at: idea, to: renamed)
+        // The system's own answer: under /private, where the temporary folder really is.
+        expect(FileWatch.moved(idea, fd: watched)?.resolvingSymlinksInPath().path == renamed.path, "one renamed by another program is found under its new name",
+               "\(String(describing: FileWatch.moved(idea, fd: watched)))")
+        try? Data("swapped in".utf8).write(to: idea)
+        expect(FileWatch.moved(idea, fd: watched) == nil, "unless a file took its place, as a save does")
+        try? fm.removeItem(at: renamed)
+        try? fm.removeItem(at: idea)
+        expect(FileWatch.moved(idea, fd: watched) == nil, "and a file that was deleted went nowhere")
+        try? Data("kept".utf8).write(to: idea)
+        expect((try? Workspace.create("idea", in: inside)) == nil && (try? Data(contentsOf: idea)) == Data("kept".utf8),
+               "a name that's taken makes nothing, and the file there keeps its words")
+        expect((try? Workspace.create("../out", in: inside)) == nil && !fm.fileExists(atPath: folder.appendingPathComponent("out.md").path),
+               "a name that leads out of the folder makes nothing")
+        expect((try? Workspace.create("", in: inside))?.lastPathComponent == "Untitled.md", "with no name it's Untitled.md")
+
+        // New Folder…: the folder, and the sidebar's list with it in while it's empty.
+        func names(_ node: FolderNode) -> [String] {
+            (node.children ?? []).flatMap { child in child.children == nil ? [child.name] : ["\(child.name)/"] + names(child).map { "\(child.name)/\($0)" } }
         }
-        func items(_ window: NSWindow) -> [String] { window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? [] }
-        // As when it crashed: four Markdown windows, one editing with the Markdown beside it, one with its sidebar
-        // and Find showing.
-        let (markdown, text) = files[0]
-        let base = [open(markdown, text), open(markdown, text), open(markdown, text, sidebar: true), open(markdown, text)]
-        page(base[1])?.setEditing(true)
-        page(base[1])?.toggleSource()
-        page(base[2])?.showFindBar()
-        finishQueuedWork()
-        // The set-up took: a window it can't reach would leave the check testing less than it says.
-        expect(page(base[1])?.editing == true && page(base[1])?.showSource == true && page(base[2])?.showFind == true,
-               "the stress check's windows are set up: one editing with the Markdown beside it, one with Find showing",
-               "editing \(String(describing: page(base[1])?.editing)), source \(String(describing: page(base[1])?.showSource)), find \(String(describing: page(base[2])?.showFind))")
-        var windows: [NSWindow] = []
-        var differing: [String] = []
-        var lost: [String] = []
-        var zoomed = 0
-        for round in 0..<50 {
-            for (index, (url, text)) in files.enumerated() {
-                windows.append(open(url, text, sidebar: (round + index) % 2 == 1))
-                // The zoom of a Markdown window back to 100% and up again, while the new one settles. Its zoom
-                // level going away mustn't take the others' with it (the family copies every removal).
-                let reset = base[round % base.count]
-                if let controller = page(reset) {
-                    controller.zoomReset()
-                    finishQueuedWork()
-                    let without = (base + windows).filter { !items($0).contains("zoom") || !items($0).contains("views") }
-                    if !without.isEmpty { lost.append("round \(round): \(without.count) windows without their zoom button or pill") }
-                    let atActualSize = controller.zoom == 1
-                    controller.zoom(by: 1.1, anchor: nil)
-                    finishQueuedWork()
-                    if atActualSize, abs(controller.zoom - 1.1) < 0.001 { zoomed += 1 }
-                }
-            }
-            while windows.count > 3 {
-                let old = windows.removeFirst()
-                old.contentView = nil
-                old.toolbar = nil
-                old.close()
-            }
-            let all = base + windows
-            let first = items(all[0])
-            if first.count < 3 { differing.append("round \(round): only \(first)") }
-            if let other = all.first(where: { items($0) != first }) { differing.append("round \(round): \(first) vs \(items(other))") }
+        let spring = inside.appendingPathComponent("plans/spring", isDirectory: true)
+        var isFolder: ObjCBool = false
+        let made = try? Workspace.createFolder(" plans/spring ", in: inside)
+        expect(made?.path == spring.path && fm.fileExists(atPath: spring.path, isDirectory: &isFolder) && isFolder.boolValue,
+               "New Folder… makes the folder, and the folders its name goes through")
+        expect((try? Workspace.createFolder("plans/spring", in: inside)) == nil, "a folder that's there isn't made again")
+        expect((try? Workspace.createFolder("../out", in: inside)) == nil && !fm.fileExists(atPath: folder.appendingPathComponent("out").path),
+               "nor one outside the folder")
+        expect(!names(FolderScan.scan(inside, keep: MadeFolders.all)).contains("plans/spring/"), "an empty folder isn't listed by itself")
+        made.map(MadeFolders.add)
+        expect(names(FolderScan.scan(inside, keep: MadeFolders.all)).contains("plans/spring/"), "one made with New Folder… is, while it's empty",
+               "\(names(FolderScan.scan(inside, keep: MadeFolders.all)))")
+        try? fm.removeItem(at: spring)
+        MadeFolders.add(inside)
+        expect(!MadeFolders.all.contains { $0.lastPathComponent == "spring" }, "and one that has gone is forgotten")
+    }
+
+    /// A document that reads its file as the app's does (`HashbrownDocument.init(configuration:)`).
+    final class ReadingDocument: NSDocument {
+        var read = Data()
+        override func read(from wrapper: FileWrapper, ofType typeName: String) throws {
+            guard wrapper.isRegularFile, let data = wrapper.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+            read = data
         }
-        expect(differing.isEmpty, "Markdown, JSON and HTML windows at 110% open beside each other 50 times with one set of toolbar items",
-               differing.prefix(3).joined(separator: "\n"))
-        expect(zoomed == 150, "and a window went to 100% and back to 110% each of the 150 times", "\(zoomed) times")
-        expect(lost.isEmpty, "a window going back to 100% leaves every window its zoom button and pill", lost.prefix(3).joined(separator: "\n"))
-        (base + windows).forEach { $0.contentView = nil; $0.toolbar = nil; $0.close() }
-        UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
+    }
+
+    /// A link to a file, picked in the sidebar, shows the file in the tab. (AppKit hands a document the link
+    /// itself, and reading that raised inside the click: the window then answered no click at all. Seen on the
+    /// owner's Mac, 2026-12-09, with an AGENTS.md that links to another file.)
+    static func checkALinkOpensItsFile() {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("hashbrown-link-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let (real, link) = (folder.appendingPathComponent("real.md"), folder.appendingPathComponent("link.md"))
+        try? Data("# Real\n".utf8).write(to: real)
+        try? fm.createSymbolicLink(at: link, withDestinationURL: real)
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let document = ReadingDocument()
+        document.addWindowController(NSWindowController(window: window))
+        NSDocumentController.shared.addDocument(document)
+        defer { NSDocumentController.shared.removeDocument(document); window.close() }
+        let here = SidebarOpen.open(link, from: window, newTab: false)
+        expect(here && document.fileURL == real && document.read == Data("# Real\n".utf8), "a link to a file, picked in the sidebar, shows the file in the tab",
+               "\(here), \(document.fileURL?.lastPathComponent ?? "none"), \(document.read.count) bytes")
+    }
+
+    static func checkTabsInSidebar() {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("hashbrown-tabs-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("page.md")
+        try? Data("# A page\n\nWords.\n".utf8).write(to: file)
+        defer {
+            UserDefaults.hashbrown.removeObject(forKey: WindowTabs.inSidebar)
+            FolderTrees.shared.forget(folder)
+            try? fm.removeItem(at: SidebarRecord.file(for: folder))
+            try? fm.removeItem(at: folder)
+        }
+        var workspace = Workspace()
+        workspace.folders = [folder]
+        SidebarOpen.handoff[file] = WindowTabs.Sidebar(shown: true, workspace: workspace)
+        let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# A page\n\nWords.\n")), fileURL: file))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.contentView = nil; window.toolbar = nil; window.close() }
+        func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
+            guard let view else { return [] }
+            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        func settle(until done: () -> Bool) {
+            let end = Date().addingTimeInterval(5)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() } while !done() && Date() < end
+            finishQueuedWork()
+        }
+        func list() -> NSOutlineView? { views(NSOutlineView.self, in: hosting).first { $0.window != nil && $0.visibleRect.width > 0 } }
+        /// How far under the window's top the folder list starts.
+        func listTop() -> CGFloat { list()?.enclosingScrollView.map { window.frame.height - $0.convert($0.bounds, to: nil).maxY } ?? -1 }
+        func rows() -> Int { views(TabsHook.self, in: hosting).filter { $0.row && $0.window != nil }.count }
+        settle { list() != nil && rows() == 1 }
+        guard let model = views(TabsHook.self, in: hosting).first?.tabs, let page = views(HBTextView.self, in: hosting).first?.page else {
+            return expect(false, "a document window opens with its tabs and its page")
+        }
+        let plain = listTop()
+        expect(rows() == 1, "as it comes, the tabs are a row in the top bar")
+        // A click on the sidebar's first rows reaches the list. (Seen on the test Mac, 2026-12-09: with the tabs
+        // in the bar, the folders at the top of the sidebar answered no click, and files further down did.)
+        func hit(row: Int) -> String {
+            guard let list = list(), let frame = window.contentView?.superview else { return "no list" }
+            let spot = list.convert(NSPoint(x: list.rect(ofRow: row).midX, y: list.rect(ofRow: row).midY), to: nil)
+            var view = frame.hitTest(frame.convert(spot, from: nil)), chain: [String] = []
+            while let now = view, now !== list, chain.count < 6 { chain.append(String(describing: type(of: now))); view = now.superview }
+            return view === list ? "list" : chain.joined(separator: " < ") + " at \(Int(spot.x)),\(Int(window.frame.height - spot.y))"
+        }
+        expect(hit(row: 0) == "list", "a click on the first row of the folders reaches the list", hit(row: 0))
+        // The sidebar's own divider is the one furthest left; the page's pane stands an edge in from the window's.
+        if let divider = views(PaneDividerView.self, in: hosting).min(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }) {
+            let drawn = divider.convert(divider.bounds, to: nil).minX
+            expect(abs(divider.width - drawn) < 0.5, "a drag of the sidebar's edge starts from the width the sidebar has", "from \(divider.width), drawn \(drawn)")
+        }
+
+        UserDefaults.hashbrown.set(true, forKey: WindowTabs.inSidebar)
+        settle { rows() == 0 }
+        model.read()
+        // By the height the sidebar counts for it, when it shares out the rest (`OpenTabs.height`).
+        expect(rows() == 0 && abs(listTop() - plain - OpenTabs.height(1)) < 1, "with Tabs in Sidebar on, the top bar has no row of tabs and the folders start under the list of them",
+               "rows \(rows()), folders at \(listTop()), were at \(plain)")
+        expect(window.isMovable, "and the bar, with no tabs in it, moves the window anywhere")
+        expect(WindowTabs.sidebar(of: window).map { $0.shown && $0.workspace.folders == [folder] } == true,
+               "a new tab takes the window's sidebar: open, with its folders", "\(String(describing: WindowTabs.sidebar(of: window)))")
+
+        // In an 820-point window Markdown Beside the Page hides the sidebar (`checkNarrowPage`).
+        page.toggleSource()
+        settle { list() == nil && rows() == 1 }
+        expect(list() == nil && rows() == 1 && model.sidebar?.get().shown == false, "with the sidebar hidden the tabs are back in the top bar", "rows \(rows())")
+        page.toggleSource()
+
+        // The sidebar is the window's, the same in every tab. A blank page that joins the window as a tab:
+        let bare = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "")), fileURL: nil))
+        let second = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        second.isReleasedWhenClosed = false
+        second.contentView = bare
+        defer { second.contentView = nil; second.toolbar = nil; second.close() }
+        settle { views(TabsHook.self, in: bare).first?.tabs.sidebar != nil }
+        guard let joined = views(TabsHook.self, in: bare).first?.tabs else { return expect(false, "a second window has its tabs") }
+        window.addTabbedWindow(second, ordered: .above)
+        settle { joined.read(); return joined.sidebar?.get() == model.sidebar?.get() }
+        expect(joined.sidebar?.get() == model.sidebar?.get() && joined.sidebar?.get().workspace.folders == [folder],
+               "a tab that joins a window takes the window's sidebar, closed as it is, with its folders",
+               "\(String(describing: joined.sidebar?.get())) in a group of \(window.tabGroup?.windows.count ?? 0)")
+        // What one tab does to the sidebar, the others take: opened in the new tab, it's open in the first.
+        var open = joined.sidebar?.get() ?? .init()
+        open.shown = true
+        open.width = 300
+        model.sidebar?.set(open)
+        settle { list() != nil && rows() == 0 }
+        expect(list() != nil && rows() == 0 && model.sidebar?.get() == open, "a sidebar another tab opened is open in this tab, at its width", "rows \(rows())")
+        // And hidden in this one (by the Markdown beside the page), it's hidden in the other.
+        page.toggleSource()
+        settle { joined.sidebar?.get().shown == false }
+        expect(joined.sidebar?.get().shown == false && joined.sidebar?.get().width == 300, "hidden in one tab, the sidebar is hidden in the other")
+        page.toggleSource()
+        open.shown = true
+        model.sidebar?.set(open)
+        settle { list() != nil && rows() == 0 }
+        window.tabGroup?.removeWindow(second)
+
+        UserDefaults.hashbrown.set(false, forKey: WindowTabs.inSidebar)
+        settle { rows() == 1 }
+        expect(rows() == 1 && listTop() == plain, "turned off, the tabs are a row in the bar again and the folders are where they were", "folders at \(listTop())")
     }
 
     /// Sol's review, 4: a Mac that turned automatic update checks off before Sparkle keeps them off, unless
@@ -4815,68 +5236,6 @@ import WebKit
         expect(Updates.carriedOver(defaults) == nil && defaults.object(forKey: "automaticUpdates") == nil,
                "a choice Sparkle already keeps wins over the old one")
         expect(Updates.carriedOver(defaults) == nil, "and with no old setting there's nothing to carry over")
-    }
-
-    /// A toolbar that hands out the two items the check asks it for, as the app's does.
-    private final class ToolbarItems: NSObject, NSToolbarDelegate {
-        let all = ["sidebar", SpotGuard.item, "edit"].map { NSToolbarItem.Identifier($0) }
-        func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { all }
-        func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { all }
-        func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-            NSToolbarItem(itemIdentifier: id)
-        }
-    }
-
-    /// The spot can't be taken out of the toolbar without a key: Remove Item, from the toolbar's own menu,
-    /// took it out for good. On a real toolbar, in a window that's never put on screen.
-    static func checkSpotGuard() {
-        SpotGuard.install()
-        let prior = AppState.supporterReady
-        AppState.supporterReady = false
-        defer { AppState.supporterReady = prior }
-        expect(!AppState.shared.showsSupporter, "the unconfigured supporter switch hides the spot")
-        expect(SettingsTab.shown == [.general, .appearance, .quickLook, .commandLine], "and Settings has no Supporter tab", "\(SettingsTab.shown)")
-        func names(_ toolbar: NSToolbar) -> [String] { toolbar.items.map(\.itemIdentifier.rawValue) }
-        let items = ToolbarItems()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
-        let toolbar = NSToolbar(identifier: SpotGuard.toolbar)
-        toolbar.delegate = items
-        toolbar.autosavesConfiguration = false
-        window.toolbar = toolbar
-        guard let at = names(toolbar).firstIndex(of: SpotGuard.item) else { return expect(false, "the spot is in the toolbar to take out", "\(names(toolbar))") }
-        toolbar.removeItem(at: at)
-        finishQueuedWork()
-        expect(!names(toolbar).contains(SpotGuard.item), "the placeholder spot stays removed while unconfigured")
-        AppState.supporterReady = true
-        SpotGuard.restore(in: toolbar)
-        expect(AppState.shared.showsSupporter, "one readiness switch restores the real supporter path")
-        expect(SettingsTab.shown.last == .supporter, "and Settings shows the Supporter tab", "\(SettingsTab.shown)")
-        guard let restored = names(toolbar).firstIndex(of: SpotGuard.item) else { return expect(false, "the configured spot can be restored") }
-        toolbar.removeItem(at: restored)
-        finishQueuedWork()
-        expect(names(toolbar).contains(SpotGuard.item), "the spot taken out of the toolbar without a key is put back", "\(names(toolbar))")
-        // The toolbar saves its arrangement, so the place matters: where it is by default, not the front.
-        expect(names(toolbar) == ["sidebar", SpotGuard.item, "edit"], "at the place it has by default", "\(names(toolbar))")
-        if let edit = names(toolbar).firstIndex(of: "edit") { toolbar.removeItem(at: edit) }
-        finishQueuedWork()
-        expect(names(toolbar) == ["sidebar", SpotGuard.item], "and anything else taken out stays out", "\(names(toolbar))")
-        // With what came before it gone as well, it goes to the front.
-        toolbar.removeItem(at: 0)
-        toolbar.removeItem(at: 0)
-        finishQueuedWork()
-        expect(names(toolbar) == [SpotGuard.item], "put back again with the items before it gone, it leads", "\(names(toolbar))")
-
-        // A toolbar of another name isn't the document's, and is left alone.
-        let other = NSToolbar(identifier: "other")
-        other.delegate = items
-        other.autosavesConfiguration = false
-        let second = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
-        second.toolbar = other
-        if let at = names(other).firstIndex(of: SpotGuard.item) { other.removeItem(at: at) }
-        finishQueuedWork()
-        expect(!names(other).contains(SpotGuard.item), "another toolbar is left as it is", "\(names(other))")
-        window.toolbar = nil
-        second.toolbar = nil
     }
 
     /// Editing a table's cell, with the keys a person uses. Return puts a break inside the cell, Tab adds a row
@@ -4931,6 +5290,13 @@ import WebKit
 
         // Typing a line too long for the column: it wraps, the row grows, and the text has that room to show in.
         let oneLine = editing()?.cell.frame.height ?? 0
+        // A word wider than its column: the column widens for it as it's typed (it broke across two lines until the cell was left).
+        if let now = editing() { now.editor.insertText("Wednesdays", replacementRange: now.editor.selectedRange()) }
+        finishQueuedWork()
+        expect(editing()?.cell.frame.height == oneLine, "a word wider than its column widens the column as it's typed, and stays on one line",
+               "\(editing()?.cell.frame.height ?? 0) for a line of \(oneLine)")
+        if let now = editing() { now.editor.insertText("", replacementRange: NSRange(location: 0, length: (now.editor.string as NSString).length)) }
+        finishQueuedWork()
         let tableBefore = table.fittingHeight
         let long = "a sentence that goes on for a good deal longer than any column of this table has room for on one line, and then goes on some more after that"
         if let now = editing() { now.editor.insertText(long, replacementRange: now.editor.selectedRange()) }
@@ -6752,7 +7118,6 @@ import WebKit
         defer {
             splitWindow.contentView = nil
             splitWindow.close()
-            UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
         }
         func findViews<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
             guard let view else { return [] }
@@ -7169,7 +7534,9 @@ import WebKit
                 layoutWindow.makeFirstResponder(cell)
                 if let editor = layoutWindow.firstResponder as? TableFieldEditor {
                     editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
-                    editor.insertText(" extra words forcing the narrow cell to wrap across multiple lines", replacementRange: editor.selectedRange())
+                    // A link's address, which is there only while the cell is edited: plain words no longer make
+                    // the table taller for the time they're typed, since the column widens for them.
+                    editor.insertText(" [more](https://example.com/" + String(repeating: "a-long-address/", count: 8) + ")", replacementRange: editor.selectedRange())
                 }
                 finishQueuedWork()
                 let yWhileTall = callout.frame.origin.y
@@ -7268,7 +7635,6 @@ import WebKit
             defer {
                 lsWindow.contentView = nil
                 lsWindow.close()
-                UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
             }
             let lsReady = waitUntil { !findViews(HBTextView.self, in: lsWindow.contentView).isEmpty }
             if lsReady, let lsTV = findViews(HBTextView.self, in: lsWindow.contentView).first, let lsPage = lsTV.page {
@@ -7441,7 +7807,6 @@ import WebKit
         let panelFrameKeys = ["NSWindow Frame NSSpellCheckerSpellingPanel", "NSWindow Frame NSSpellCheckerSubstitutionsPanel2"]
         let savedPanelFrames = Dictionary(uniqueKeysWithValues: panelFrameKeys.map { ($0, UserDefaults.standard.object(forKey: $0)) })
         defer {
-            UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration \(SpotGuard.toolbar)")
             for (key, value) in savedPanelFrames {
                 if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
             }
@@ -7705,14 +8070,22 @@ import WebKit
         if let flag = CommandLine.arguments.firstIndex(of: "--history-pictures"), CommandLine.arguments.count > flag + 1 {
             exit(historyPictures(to: CommandLine.arguments[flag + 1]) ? 0 : 2)
         }
-        // `--toolbar-family`: only the windows-opening stress check, to repeat it on its own.
-        if CommandLine.arguments.contains("--toolbar-family") {
-            checkToolbarFamily()
-            exit(failures == 0 ? 0 : 1)
-        }
         if CommandLine.arguments.contains("--html-checks") {
             checkHTMLFile()
             checkHTMLWebKit()
+            exit(failures == 0 ? 0 : 1)
+        }
+        // `--window-checks`: the checks of the window's bar, tabs and sidebar alone, and of a page that takes
+        // another file, which a change there runs first.
+        if CommandLine.arguments.contains("--window-checks") {
+            checkTopBar()
+            checkAClosedTabLetsGo()
+            checkVersionHistory()
+            checkPageFollowsItsDocument()
+            checkALinkOpensItsFile()
+            checkTabsInSidebar()
+            checkNewFile()
+            checkTheTabsScroll()
             exit(failures == 0 ? 0 : 1)
         }
         if CommandLine.arguments.contains("--cold-spell") {
@@ -7757,10 +8130,6 @@ import WebKit
 
         """
 
-        // First, before any check opens a document window: AppKit copies this check's toolbar's removals, by
-        // index, into every toolbar of the document's name still alive, whose items aren't its three (a closed
-        // window's linger), and a removal past their end throws.
-        checkSpotGuard()
         checkUpdateChoiceCarriesOver()
 
         var page = Page(rich)
@@ -8011,7 +8380,13 @@ import WebKit
         checkSpellChecking()
         checkAtLinks()
         checkFindFloats()
-        checkToolbarSettles()
+        checkTopBar()
+        checkAClosedTabLetsGo()
+        checkHistoryBeside()
+        checkPageFollowsItsDocument()
+        checkALinkOpensItsFile()
+        checkTabsInSidebar()
+        checkNewFile()
         checkTableCells()
         checkFactSheetTableSource()
         checkCopyMarkdown()
@@ -8037,6 +8412,9 @@ import WebKit
         checkSidebarKeepsFileScrollOnSelection()
         checkSidebarScrollInDocumentWindow()
         checkOutlineResize()
+        checkTabRow()
+        checkTheTabsScroll()
+        checkSidebarColumn()
         checkOutlineSplitsByContent()
         checkSidebarOffersFolderAndKinds()
         checkSearchInFiles()

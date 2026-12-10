@@ -68,6 +68,9 @@ struct HashbrownDocument: FileDocument {
     }
 
     init(configuration: ReadConfiguration) throws {
+        // Asking a link or a folder for its contents raises, and a raise inside a click left the window deaf to
+        // every click after it (the owner's Mac, 2026-12-09).
+        guard configuration.file.isRegularFile else { throw CocoaError(.fileReadCorruptFile) }
         let data = configuration.file.regularFileContents ?? Data()
         let ext = configuration.contentType.preferredFilenameExtension
         let prepared = FilePrep.prepare(data: data, filename: ext.map { "file.\($0)" } ?? "file.md")

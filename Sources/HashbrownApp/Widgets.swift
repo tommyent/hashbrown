@@ -97,6 +97,7 @@ final class WidgetFactory {
 
     func callout(id: UUID, kind: CalloutKind, title: String, blocks: [MDBlock], body: NSAttributedString, theme: HBTheme, zoom: CGFloat) -> NSAttributedString {
         let view = CalloutBlockView(kind: kind, title: title, body: body, theme: theme, zoom: zoom)
+        view.blockID = id
         view.openLink = { [weak self] link in self?.page?.open(link) ?? false }
         if editable {
             view.definitions = { [weak self] in self?.page?.document.definitions ?? [:] }
@@ -216,6 +217,15 @@ final class ViewCell: NSTextAttachmentCell {
 final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDelegate {
     private let kind: CalloutKind
     private var onChange: ((CalloutKind, String, [MDBlock]) -> Void)?
+    var blockID: UUID?
+
+    /// The caret goes into the body, its text selected: a new callout left the caret on the line under it, and
+    /// its "Write here." had to be clicked and selected before a word could be typed.
+    func focusBody() {
+        guard body.isEditable else { return }
+        window?.makeFirstResponder(body)
+        body.currentEditor()?.selectAll(nil)
+    }
 
     /// While editing, the body is a field that shows its Markdown, as a table cell does, and a right-click
     /// changes the kind of callout. Return finishes; Option-Return starts a new line.
@@ -1261,6 +1271,19 @@ final class TableBlockView: NSView, NSTextFieldDelegate, PageWidget, FindableWid
             field.source = text
             onType?(align, header, rows, typingIn != field.tag)
             typingIn = field.tag
+        }
+        // The columns keep still while a cell is typed in, but the cell's own grows for a word wider than it, up
+        // to what it gets when the cell is left: "Audit" under a one-letter heading broke across two lines.
+        let column = field.tag % 1000
+        if var kept = sizes, column < kept.natural.count {
+            let open = CGFloat.greatestFiniteMagnitude
+            let oneLine = field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: open, height: open)).width ?? 0
+            let wanted = min(360 * zoom, ceil(oneLine) + 12 * zoom * 2)
+            if wanted > kept.natural[column] {
+                kept.natural[column] = wanted
+                kept.minimum[column] = HBMetrics.columnFloor(natural: wanted, zoom: zoom)
+                sizes = kept
+            }
         }
         remeasure(keepColumns: true)
     }

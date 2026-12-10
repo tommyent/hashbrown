@@ -22,7 +22,7 @@ struct HashbrownApp: App {
         }
         .defaultSize(width: 820, height: 980)
         .commands {
-            SidebarCommands()
+            SidebarToggle()
             HashbrownCommands()
         }
         Settings {
@@ -38,7 +38,7 @@ struct HashbrownApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated { SpotGuard.install(); AppState.shared.watchMacLook() }
+        MainActor.assumeIsolated { AppState.shared.watchMacLook() }
         // Tabs unless the Mac's own setting says otherwise, set before any window opens: set once launching had
         // finished, the files opened with the app were windows and later ones tabs.
         NSWindow.allowsAutomaticWindowTabbing = true
@@ -237,6 +237,8 @@ struct HashbrownCommands: Commands {
         CommandGroup(after: .newItem) {
             Button("New Tab") { newTab() }
                 .keyboardShortcut("t")
+            // A window of its own with the folders picked, as a folder dropped on the app opens.
+            Button("New Workspace…") { AppDelegate.open(Workspace.chooseFolders()) }
             Button("Add Folder to Sidebar…") {
                 let urls = Workspace.chooseFolders()
                 workspace?.add(urls)
@@ -449,8 +451,10 @@ struct HashbrownCommands: Commands {
     }
 
     private func newTab() {
-        if let window = NSApp.keyWindow, window.responds(to: #selector(NSWindow.newWindowForTab(_:))) {
-            window.newWindowForTab(nil)
+        // With the app behind another (the menu pressed by an accessibility tool), no window is key: the front page then.
+        let front = NSApp.keyWindow ?? NSApp.orderedWindows.first { $0.isVisible && NSDocumentController.shared.document(for: $0) != nil }
+        if let window = front, NSDocumentController.shared.document(for: window) != nil {
+            WindowTabs.newTab(after: window)
         } else {
             NSDocumentController.shared.newDocument(nil)
         }

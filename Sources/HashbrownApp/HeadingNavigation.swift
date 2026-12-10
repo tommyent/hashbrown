@@ -49,20 +49,27 @@ struct DocumentSidebar: View {
     @ObservedObject var page: PageController
     @Binding var outlineHeight: CGFloat
     @Binding var outlineExpanded: Bool
+    /// The window's tabs, when they're listed here and not in the top bar (View → Tabs in Sidebar).
+    var tabs: WindowTabs?
     @State private var listHeight = FileListHeight.defaultValue
 
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
+                if let tabs { OpenTabs(tabs: tabs, theme: page.theme) }
                 FolderSidebar(workspace: $workspace, query: $query, current: current, searchRequests: searchRequests)
+                    .environment(\.rowTint, Color(nsColor: page.theme.primary))
                     .frame(maxHeight: .infinity)
                     .onPreferenceChange(FileListHeight.self) { listHeight = $0 }
                 if page.kind == .markdown && !page.headings.isEmpty {
+                    // What the list of tabs leaves is the folders' and the Outline's to share: counted with it,
+                    // the Outline left the folders two rows in a short window (seen on macOS 26.7).
+                    let room = geometry.size.height - (tabs.map { OpenTabs.height($0.tabs.count) } ?? 0)
                     let visibleHeight = outlineExpanded
-                        ? OutlineSplit.height(outlineHeight, in: geometry.size.height, list: listHeight, outline: OutlineSplit.outline(page.headings.count))
+                        ? OutlineSplit.height(outlineHeight, in: room, list: listHeight, outline: OutlineSplit.outline(page.headings.count))
                         : OutlineSplit.folded
                     if outlineExpanded {
-                        OutlineResizeDivider(height: $outlineHeight, shown: visibleHeight, available: geometry.size.height)
+                        OutlineResizeDivider(height: $outlineHeight, shown: visibleHeight, available: room)
                             .frame(height: OutlineSplit.divider)
                     } else { Divider() }
                     SidebarOutline(page: page, expanded: $outlineExpanded, height: visibleHeight)

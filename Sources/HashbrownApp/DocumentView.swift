@@ -6,12 +6,20 @@ struct DocumentView: View {
     var fileURL: URL?
     @StateObject private var page = PageController()
     @ObservedObject private var app = AppState.shared
-    @Environment(\.colorScheme) private var scheme
     @State private var width: CGFloat = 0
     @State private var workspace = Workspace()
     /// The window's folders survive a relaunch with the window. A new window starts with none.
     @SceneStorage("hbWorkspace") private var savedWorkspace = Data()
-    @State private var sidebar = NavigationSplitViewVisibility.detailOnly
+    @State private var showsSidebar = false
+    /// The window's tabs, for the top bar and for the sidebar's list of them.
+    @StateObject private var tabs = WindowTabs()
+    /// View → Tabs in Sidebar: with the sidebar showing, the tabs are a list at its top and not in the top bar.
+    @AppStorage(WindowTabs.inSidebar, store: .hashbrown) private var tabsInSidebar = false
+    @AppStorage(TopBar.wash, store: .hashbrown) private var barWash = true
+    private var tabsListed: Bool { tabsInSidebar && showsSidebar }
+    @State private var sidebarWidth = SidebarColumn.savedWidth()
+    /// The window's width; `width` is the page's column.
+    @State private var fullWidth: CGFloat = 0
     @State private var sidebarQuery = ""
     @State private var outlineHeight = OutlineSplit.savedHeight()
     @State private var outlineExpanded = true
@@ -19,31 +27,128 @@ struct DocumentView: View {
     @State private var savingWorkspace = false
     /// The share of the row the Markdown or Compare has beside the page.
     @State private var besideShare: CGFloat = 0.5
+    /// How wide the version history beside the page is, between 260 and 380 points.
+    @State private var historyWidth: CGFloat = 300
+    @State private var aboutSpot = false
+    /// What `take` has just set, so it isn't told back to the tab it came from, or taken for a folder added here.
+    @State private var taken = Taken()
+    final class Taken {
+        var sidebar: WindowTabs.Sidebar?
+        var workspace: Workspace?
+    }
+
+    init(document: Binding<HashbrownDocument>, fileURL: URL?) {
+        _document = document
+        self.fileURL = fileURL
+        // A tab opened from a window has that window's sidebar from its first frame (only the first value counts).
+        if let handed = SidebarOpen.handoff[fileURL] {
+            _showsSidebar = State(initialValue: handed.shown)
+            _workspace = State(initialValue: handed.workspace)
+            _sidebarQuery = State(initialValue: handed.query)
+            _sidebarWidth = State(initialValue: handed.width)
+            _outlineHeight = State(initialValue: handed.outlineHeight)
+            _outlineExpanded = State(initialValue: handed.outlineExpanded)
+        }
+    }
+
     /// The least room for the page and a pane beside it, each about 320 points.
     static let roomForTwoPanes: CGFloat = 640
+    static let pageLeast: CGFloat = 320
+
+    /// The sidebar beside the page. The window itself is the sidebar's ground, up to its top where the window's
+    /// buttons are, and two panes are set into it with a thin edge all round, the sidebar showing or not (the
+    /// owner, 2026-12-09): a small one for the top bar, with the theme's wash in it and nowhere else, and the
+    /// page's under it. Settings → Appearance turns the wash off (`TopBar.wash`), and the bar's pane with it:
+    /// the bar is then straight on the window. A split of the
+    /// app's own: the system's draws the sidebar as a glass panel floating on the page, the other way round.
+    /// All of it reaches the window's top: the system's toolbar is empty (`WindowTabbing`), and the top bar
+    /// is drawn in its strip.
+    private var split: some View {
+        SidebarSplit(sidebar: sidebarWidth) {
+            if showsSidebar {
+                HStack(spacing: 0) {
+                    DocumentSidebar(workspace: $workspace, query: $sidebarQuery, current: fileURL, searchRequests: searchRequests,
+                                    page: page, outlineHeight: $outlineHeight, outlineExpanded: $outlineExpanded, tabs: tabsListed ? tabs : nil)
+                        .scrollContentBackground(.hidden)
+                        .frame(maxWidth: .infinity)
+                        // Under the window's buttons and the sidebar's own.
+                        .padding(.top, TopBar.height)
+                    // A drag starts from the width the sidebar has, which a narrow window can make less than the one asked for.
+                    // (The page's pane stands an edge in from the window's right side.)
+                    PaneDivider(width: fullWidth - width - Self.edge - PaneDivider.thickness, theme: page.theme, ground: BarWash.ground(page.theme)) {
+                        sidebarWidth = SidebarColumn.width($0)
+                    }
+                    .frame(width: PaneDivider.thickness)
+                }
+            }
+            // Less round than the window's own corner, as Rex's panes are (the owner, 2026-12-09: 12 was too round).
+            let shape = RoundedRectangle(cornerRadius: 8)
+            VStack(spacing: 0) {
+                // Without the sidebar the bar starts after the window's buttons and the sidebar's, which are
+                // then inside its pane.
+                TopBar(page: page, tabs: tabs, tabsListed: tabsListed, paned: barWash, compactSupporter: fullWidth < 1180, onAbout: { aboutSpot = true })
+                    .padding(.leading, showsSidebar ? 0 : lead - (barWash ? Self.edge : 0))
+                    .background {
+                        if barWash { ZStack { shape.fill(Color(nsColor: page.theme.paper)); ThemeWash(theme: page.theme).clipShape(shape) }.padding(.vertical, Self.barInset) }
+                    }
+                    .overlay { if barWash { shape.strokeBorder(panelEdge).padding(.vertical, Self.barInset).allowsHitTesting(false) } }
+                    .padding(.leading, barWash && !showsSidebar ? Self.edge : 0)
+                    .padding(.trailing, barWash ? Self.edge : 0)
+                detailColumn
+                    // The shape, not the bare colour: a colour as a background reaches up into the top strip,
+                    // over the bar, and took every click on the tabs (seen on macOS 27).
+                    .background { shape.fill(Color(nsColor: page.theme.paper)) }
+                    .clipShape(shape)
+                    .overlay { shape.strokeBorder(panelEdge).allowsHitTesting(false) }
+                    .padding(.leading, showsSidebar ? 0 : Self.edge)
+                    .padding([.trailing, .bottom], Self.edge)
+                // The page's least width, where the top bar's own isn't more; the window's follows, and the
+                // sidebar narrows before the page does. (A least width on the stack itself would let the window
+                // go narrower than the bar.)
+                Color.clear.frame(width: Self.pageLeast, height: 0)
+            }
+        }
+        // The sidebar's button keeps its place beside the window's buttons, the sidebar showing or not.
+        .overlay(alignment: .topLeading) {
+            BarButton(symbol: "sidebar.leading", name: "Sidebar", help: "Show or hide this window’s folders (⌃⌘S)", theme: page.theme) { showsSidebar.toggle() }
+                .frame(height: TopBar.height)
+                .padding(.leading, lead - BarButton.side - 4)
+        }
+        .background(GeometryReader { geo in
+            Color.clear.onChange(of: geo.size.width, initial: true) { _, new in fullWidth = new }
+        })
+        .ignoresSafeArea(edges: .top)
+        .background(Color(nsColor: BarWash.ground(page.theme)).ignoresSafeArea())
+        // The page's name is on its tab.
+        .modifier(NoBarTitle())
+        .onChange(of: sidebarWidth) { _, width in UserDefaults.hashbrown.set(Double(width), forKey: SidebarColumn.key) }
+    }
+
+    /// Where the top bar starts without the sidebar: after the window's buttons and the sidebar's, and in full
+    /// screen, where the window has no buttons, after the sidebar's alone.
+    private var lead: CGFloat { tabs.fullScreen ? BarButton.side + 16 : TopBar.lead }
+
+    /// The window's ground showing round the panes, and above and below the top bar's.
+    static let edge: CGFloat = 7
+    private static let barInset: CGFloat = 6
+
+    private var panelEdge: Color { Color(nsColor: page.theme.ink).opacity(0.14) }
+
+    private var detailColumn: some View {
+        documentStack
+            .overlay(alignment: .bottom) { ReloadPill(page: page).padding(.bottom, 18) }
+            .overlay(alignment: .top) {
+                if let step = page.palette { PaletteHost(page: page, workspace: $workspace, start: step).id(step) }
+            }
+            .background(GeometryReader { geo in
+                Color.clear.onChange(of: geo.size.width, initial: true) { _, new in width = new }
+            })
+    }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $sidebar) {
-            DocumentSidebar(workspace: $workspace, query: $sidebarQuery, current: fileURL, searchRequests: searchRequests,
-                            page: page, outlineHeight: $outlineHeight, outlineExpanded: $outlineExpanded)
-                // The system's toggle moves as the sidebar opens and closes, and every window's toolbar is one
-                // customizable family, so AppKit copies the move into the other windows and crashes on the duplicate.
-                // The toolbar's own Sidebar item stays put.
-                .toolbar(removing: .sidebarToggle)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 240)
-        } detail: {
-            documentStack
-                .overlay(alignment: .bottom) { ReloadPill(page: page).padding(.bottom, 18) }
-                .overlay(alignment: .top) {
-                    if let step = page.palette { PaletteHost(page: page, workspace: $workspace, start: step).id(step) }
-                }
-                .background(GeometryReader { geo in
-                    Color.clear.onChange(of: geo.size.width, initial: true) { _, new in width = new }
-                })
-        }
-        // Below this the spot's tagline would push the app's own controls into the overflow menu: seen at
-        // 1,100 points with the zoom level showing, where the views, the theme and Share had gone there.
-        .modifier(DocumentChrome(page: page, document: $document, fileURL: fileURL, scheme: scheme, compactSupporter: width < 1180, sidebar: $sidebar))
+        split
+        .modifier(DocumentChrome(page: page, document: $document, fileURL: fileURL, aboutSpot: $aboutSpot))
+        .focusedSceneValue(\.sidebarShown, $showsSidebar)
         .focusedSceneObject(page)
         .focusedSceneValue(\.workspace, $workspace)
         .focusedSceneValue(\.saveWorkspace, workspace.folders.isEmpty ? nil : { savingWorkspace = true })
@@ -56,26 +161,30 @@ struct DocumentView: View {
             }
         }
         .focusedSceneValue(\.searchSidebar, {
-            sidebar = .all
+            showsSidebar = true
             searchRequests += 1
         })
+        // The sidebar is the window's: what this tab changes in it, the window's other tabs take, and not back.
+        .onChange(of: sidebar) { _, new in
+            if taken.sidebar == new { taken.sidebar = nil } else { tabs.tell(new) }
+        }
         .onAppear {
             let handed = SidebarOpen.take(fileURL)
+            tabs.sidebar = (get: { sidebar }, set: take)
             workspace = linked(handed?.workspace ?? (try? JSONDecoder().decode(Workspace.self, from: savedWorkspace)) ?? Workspace())
-            sidebarQuery = handed?.query ?? ""
             wire()
             if let fileURL { ReadRecord.mark(fileURL) }
         }
-        .onChange(of: sidebarQuery) { _, _ in wire() }
         // A pane beside the page in a window too narrow for it and the sidebar too: the sidebar goes, not the page,
         // which was left a sliver (240 points of an 820-point window).
         .onChange(of: page.showSource || page.showDiff || page.showHistory) { _, beside in
-            if beside, sidebar != .detailOnly, width < DocumentView.roomForTwoPanes { sidebar = .detailOnly }
+            if beside, showsSidebar, width < DocumentView.roomForTwoPanes { showsSidebar = false }
         }
         .onChange(of: workspace) { old, new in
             wire()
             savedWorkspace = (try? JSONEncoder().encode(new)) ?? Data()
-            if new.folders.count > old.folders.count { sidebar = .all }
+            // A folder added here shows the sidebar; folders taken from another tab come with theirs as it is.
+            if taken.workspace == new { taken.workspace = nil } else if new.folders.count > old.folders.count { showsSidebar = true }
             // Only this window's own changes; loading or saving it under a name changes the name.
             if old.name == new.name { app.updateWorkspace(new) }
         }
@@ -88,6 +197,23 @@ struct DocumentView: View {
             let next = linked(workspace)
             if next != workspace { workspace = next }
         }
+    }
+
+    private var sidebar: WindowTabs.Sidebar {
+        .init(shown: showsSidebar, workspace: workspace, query: sidebarQuery, width: sidebarWidth, outlineHeight: outlineHeight, outlineExpanded: outlineExpanded)
+    }
+
+    /// Another tab of this window changed the sidebar, or this tab has just joined the window.
+    private func take(_ theirs: WindowTabs.Sidebar) {
+        guard theirs != sidebar else { return }
+        taken.sidebar = theirs
+        if theirs.workspace != workspace { taken.workspace = theirs.workspace }
+        showsSidebar = theirs.shown
+        workspace = theirs.workspace
+        sidebarQuery = theirs.query
+        sidebarWidth = theirs.width
+        outlineHeight = theirs.outlineHeight
+        outlineExpanded = theirs.outlineExpanded
     }
 
     /// The saved copy of a named workspace, which another window may have changed. One that's been deleted comes
@@ -104,10 +230,9 @@ struct DocumentView: View {
     /// open the file a link points at, in this tab or a new one, as a click in the sidebar does.
     private func wire() {
         page.workspaceFolders = workspace.folders
-        let (workspace, query) = (workspace, sidebarQuery)
         page.openFile = { [weak page] url, anchor, newTab in
             if let anchor { Anchors.pending[url.standardizedFileURL] = anchor }
-            SidebarOpen.open(url, from: page?.textView?.window, workspace: workspace, query: query, newTab: newTab)
+            SidebarOpen.open(url, from: page?.textView?.window, newTab: newTab)
             NotificationCenter.default.post(name: Anchors.arrived, object: nil)
         }
     }
@@ -196,11 +321,16 @@ struct DocumentView: View {
                                 PaneDivider(width: pane, theme: page.theme) { besideShare = $0 / max(1, room) }
                                     .frame(width: PaneDivider.thickness)
                             }
-                            HSplitView {
-                                pageView.frame(minWidth: page.showHistory && page.kind == .markdown ? 360 : nil)
-                                if page.showHistory, page.kind == .markdown {
-                                    VersionHistoryPanel(page: page).frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
-                                }
+                            pageView.frame(minWidth: page.showHistory && page.kind == .markdown ? 360 : nil)
+                            // With a divider of the app's own too. The system's split view reached up over the
+                            // top bar, which ends where the system's toolbar would, and took the pointer from the
+                            // tabs: no hover, no drag (seen on macOS 26.7).
+                            if page.showHistory, page.kind == .markdown {
+                                // The divider counts its pane from the left, and this pane is at the right: less than nothing.
+                                PaneDivider(width: -historyWidth, theme: page.theme, ground: page.theme.paper) { historyWidth = min(max(-$0, 260), 380) }
+                                    .frame(width: PaneDivider.thickness)
+                                    .overlay { Rectangle().fill(Color(nsColor: page.theme.rule)).frame(width: 1).allowsHitTesting(false) }
+                                VersionHistoryPanel(page: page).frame(width: historyWidth)
                             }
                         }
                     }
@@ -208,7 +338,6 @@ struct DocumentView: View {
                     .onChange(of: [page.showSource, page.showDiff]) { _, _ in besideShare = 0.5 }
                 }
             }
-            .overlay(alignment: .top) { ThemeWash(theme: page.theme, fading: true) }
             .overlay(alignment: .top) {
                 if page.scrolled {
                     LinearGradient(colors: [.black.opacity(page.theme.isDark ? 0.35 : 0.08), .clear], startPoint: .top, endPoint: .bottom)
@@ -217,14 +346,12 @@ struct DocumentView: View {
                 }
             }
         }
-        // The theme's colours behind the toolbar's glass, and behind the formatting and find bars under it.
-        // (The page covers the rest of it.)
-        .background(alignment: .top) { ThemeWash(theme: page.theme).ignoresSafeArea(edges: .top) }
-        .background(Color(nsColor: page.theme.paper))
         // Without the toolbar's own plain band, which covered the page's colour while the formatting bar showed.
         .toolbarBackground(.hidden, for: .windowToolbar)
-        // Never nil: see AppState.macIsDark.
-        .preferredColorScheme(app.appearance == .dark || (app.appearance == .system && app.macIsDark) ? .dark : .light)
+        // Never nil: see AppState.macIsDark. The look of the theme on show, not of the setting: a theme that has
+        // only a dark look (Dracula), picked for the light page, left the sidebar's names and the bar's icons
+        // near black on its dark ground.
+        .preferredColorScheme(page.theme.isDark ? .dark : .light)
         .tint(Color(nsColor: page.theme.accent))
     }
 
@@ -251,6 +378,122 @@ struct DocumentView: View {
     }
 }
 
+/// Takes the window's title out of its top strip, where the app's own bar is drawn. (`WindowTabbing` hides it
+/// too, for macOS 14; on macOS 27.3 that alone didn't hide it while the window had a toolbar of SwiftUI's.)
+private struct NoBarTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbar(removing: .title)
+        } else {
+            content
+        }
+    }
+}
+
+/// The app's own top bar, at the top of the page's panel and level with the window's buttons: the tabs, then
+/// the supporter's spot, zoom, and the pill of Edit, Markdown Beside the Page and Changes. Drawn by the app
+/// in the strip of the system's toolbar, which is empty: a row drawn there takes no click where that toolbar
+/// has an item (seen on macOS 26.7).
+struct TopBar: View {
+    @ObservedObject var page: PageController
+    let tabs: WindowTabs
+    /// The tabs are in the sidebar's list, not here.
+    var tabsListed = false
+    /// The bar is a pane of its own with the theme's wash in it (`TopBar.wash`), so the row of tabs has no
+    /// ground of its own.
+    var paned = true
+    /// The setting: the top bar as a pane with the theme's gradient in it, or straight on the window.
+    static let wash = "topBarWash"
+    /// The spot without its tagline, for windows too narrow for it.
+    var compactSupporter: Bool
+    var onAbout: () -> Void
+    @ObservedObject private var app = AppState.shared
+
+    /// The height of the system's toolbar strip, which keeps the window's buttons centred on the bar.
+    static let height: CGFloat = 52
+    /// The room the window's buttons and the sidebar's take at the left of a window with no sidebar showing.
+    static let lead: CGFloat = 118
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TabStrip(theme: page.theme, tabs: tabs, listed: tabsListed, plain: paned)
+            // The spot leaves the bar only with a key.
+            if app.showsSupporter, let supporter = Supporter.current {
+                SupporterPill(supporter: supporter, theme: page.theme, compact: compactSupporter, onAbout: onAbout)
+                    .padding(.trailing, 6)
+            }
+            ZoomButton(page: page)
+            ViewPillItem(page: page).fixedSize()
+        }
+        .padding(.trailing, 10)
+        .frame(height: Self.height)
+        .environment(\.colorScheme, page.theme.isDark ? .dark : .light)
+    }
+}
+
+/// An icon in the top bar or beside the window's buttons: plain, in the bar's ink.
+struct BarButton: View {
+    let symbol: String
+    let name: String
+    let help: String
+    let theme: HBTheme
+    var dimmed = false
+    let action: () -> Void
+    static let side: CGFloat = 32
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 15)).frame(width: Self.side, height: Self.side).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color(nsColor: theme.ink).opacity(dimmed ? 0.45 : 0.85))
+        .help(help)
+        .accessibilityLabel(name)
+    }
+}
+
+/// The sidebar's column: how wide it may be, and the width it was last dragged to.
+enum SidebarColumn {
+    static let key = "sidebarWidth"
+    static let narrowest: CGFloat = 180
+    static let widest: CGFloat = 420
+
+    static func savedWidth() -> CGFloat { width(CGFloat(UserDefaults.hashbrown.object(forKey: key) as? Double ?? 240)) }
+
+    static func width(_ requested: CGFloat) -> CGFloat { max(narrowest, min(requested, widest)) }
+
+    /// The width the sidebar gets in a row `row` wide: the one asked for, less where the page beside it would
+    /// have under its least width, and never under the narrowest.
+    static func width(_ requested: CGFloat, row: CGFloat, pageLeast: CGFloat) -> CGFloat {
+        max(narrowest, min(width(requested), row - PaneDivider.thickness - pageLeast))
+    }
+}
+
+/// The sidebar (with its divider) and the page in a row: the page keeps its least width, and the sidebar has
+/// the width asked for out of what's left. Without the sidebar, the page has the row.
+struct SidebarSplit: Layout {
+    /// The sidebar's width as it was last dragged.
+    var sidebar: CGFloat
+
+    private func least(_ view: LayoutSubview, height: CGFloat?) -> CGFloat { view.sizeThatFits(ProposedViewSize(width: 0, height: height)).width }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let page = subviews.last else { return .zero }
+        let least = least(page, height: proposal.height) + (subviews.count > 1 ? SidebarColumn.narrowest + PaneDivider.thickness : 0)
+        return CGSize(width: max(proposal.width ?? least, least), height: proposal.height ?? page.sizeThatFits(proposal).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let page = subviews.last else { return }
+        var side: CGFloat = 0
+        if subviews.count > 1 {
+            side = SidebarColumn.width(sidebar, row: bounds.width, pageLeast: least(page, height: bounds.height)) + PaneDivider.thickness
+            subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: side, height: bounds.height))
+        }
+        page.place(at: CGPoint(x: bounds.minX + side, y: bounds.minY), proposal: ProposedViewSize(width: bounds.width - side, height: bounds.height))
+    }
+}
+
 /// The line between the pane beside the page and the page, in a strip of its own that moves it: no text view has
 /// the pointer while it's on the strip, and a drag keeps the resize cursor until the button is let go.
 struct PaneDivider: NSViewRepresentable {
@@ -258,6 +501,8 @@ struct PaneDivider: NSViewRepresentable {
     /// The pane's width as it's drawn, which a drag starts from.
     let width: CGFloat
     let theme: HBTheme
+    /// One colour for the whole strip and no line: the sidebar's, whose edge is the page's panel's own.
+    var ground: NSColor?
     let resize: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> PaneDividerView { PaneDividerView() }
@@ -265,6 +510,7 @@ struct PaneDivider: NSViewRepresentable {
     func updateNSView(_ view: PaneDividerView, context: Context) {
         view.width = width
         view.theme = theme
+        view.ground = ground
         view.resize = resize
         view.needsDisplay = true
     }
@@ -273,12 +519,15 @@ struct PaneDivider: NSViewRepresentable {
 final class PaneDividerView: NSView {
     var width: CGFloat = 0
     var theme = HBTheme.paper
+    var ground: NSColor?
     var resize: ((CGFloat) -> Void)?
-    private var dragOrigin: CGFloat?
-    private var dragWidth: CGFloat = 0
 
     /// The pane's colour up to the line and the page's after it, so the strip reads as the edges of the two.
     override func draw(_ dirtyRect: NSRect) {
+        if let ground {
+            ground.setFill()
+            return bounds.fill()
+        }
         let line = (bounds.midX - 0.5).rounded()
         theme.codeBackground.setFill()
         NSRect(x: 0, y: 0, width: line, height: bounds.height).fill()
@@ -289,21 +538,20 @@ final class PaneDividerView: NSView {
     }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
-    // In the window's coordinates: this view moves as the pane grows (see `OutlineResizeView`). The views that
-    // change size under a drag would each put their own cursor back, so the window's cursor rects are off for it.
+    // The drag is followed here, in a loop of its own, and not through mouseDragged: the text on each side asks
+    // for its own cursor each time the drag lays it out again, and while this loop runs nothing hands it that
+    // request. In the window's coordinates, since this view moves as the pane grows.
     override func mouseDown(with event: NSEvent) {
-        dragOrigin = event.locationInWindow.x
-        dragWidth = width
-        window?.disableCursorRects()
+        guard let window else { return }
+        let origin = event.locationInWindow.x, start = width
+        window.disableCursorRects()
         NSCursor.resizeLeftRight.set()
-    }
-    override func mouseDragged(with event: NSEvent) {
-        guard let dragOrigin else { return }
-        resize?(dragWidth + event.locationInWindow.x - dragOrigin)
-    }
-    override func mouseUp(with event: NSEvent) {
-        dragOrigin = nil
-        window?.enableCursorRects()
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
+            resize?(start + next.locationInWindow.x - origin)
+            NSCursor.resizeLeftRight.set()
+        }
+        window.discardEvents(matching: .cursorUpdate, before: nil)
+        window.enableCursorRects()
     }
 
     override func isAccessibilityElement() -> Bool { true }
@@ -327,7 +575,7 @@ struct ComparePane: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .padding(.horizontal, 14)
-                .padding(.top, BarWash.fade)
+                .padding(.top, 12)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(page.comparisonHeader)
@@ -480,23 +728,33 @@ private struct DocumentChrome: ViewModifier {
     @ObservedObject var page: PageController
     @Binding var document: HashbrownDocument
     var fileURL: URL?
-    var scheme: ColorScheme
-    var compactSupporter: Bool
-    @Binding var sidebar: NavigationSplitViewVisibility
+    /// The sheet about the supporter's spot, which the spot's own button opens too.
+    @Binding var aboutSpot: Bool
     @ObservedObject private var app = AppState.shared
-    @State private var aboutSpot = false
 
     func body(content: Content) -> some View {
         content
-            .toolbar(id: SpotGuard.toolbar) { toolbar }
             .navigationTitle(fileURL?.lastPathComponent ?? "Untitled")
             .onAppear(perform: appear)
+            // Saved under another name, or another file picked for this tab (`SidebarOpen.show`).
             .onChange(of: fileURL) { _, _ in
+                wire()
                 page.lossy = document.lossy
                 page.load(text: document.text, filename: fileURL?.lastPathComponent, url: fileURL)
+                // A file picked for this tab opens for reading, as a file does (a blank new tab was for writing),
+                // and at its top: the page kept the place the file before was scrolled to. One with nothing in it
+                // yet (the sidebar's New File…) is for writing.
+                if let fileURL, SidebarOpen.picked.remove(fileURL) != nil {
+                    page.setEditing(document.text.isEmpty)
+                    page.textView?.scroll(.zero)
+                    if document.text.isEmpty { DispatchQueue.main.async { page.textView?.window?.makeFirstResponder(page.textView) } }
+                }
+                if let fileURL { ReadRecord.mark(fileURL) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrollToPendingAnchor() }
             }
-            .onChange(of: scheme) { _, new in page.setTheme(dark: new == .dark) }
-            .onChange(of: [app.lightTheme, app.darkTheme]) { _, _ in page.setTheme(dark: scheme == .dark) }
+            // From the setting, not from the window's look, which now follows the theme (see `preferredColorScheme`).
+            .onChange(of: app.showsDark) { _, new in page.setTheme(dark: new) }
+            .onChange(of: [app.lightTheme, app.darkTheme]) { _, _ in page.setTheme(dark: app.showsDark) }
             .onChange(of: app.spaceBelow) { _, _ in page.rebuild(keepUndo: true) }
             .onChange(of: app.remoteImages) { _, _ in page.rebuild(keepUndo: true) }
             .sheet(isPresented: $aboutSpot) { SupporterSheet().tint(Color(nsColor: page.theme.accent)) }
@@ -529,89 +787,6 @@ private struct DocumentChrome: ViewModifier {
             })
     }
 
-    @ToolbarContentBuilder
-    private var toolbar: some CustomizableToolbarContent {
-        items.ownCapsules()
-    }
-
-    @ToolbarContentBuilder
-    private var items: some CustomizableToolbarContent {
-        item("sidebar", placement: .navigation) {
-            Button { sidebar = sidebar == .detailOnly ? .all : .detailOnly } label: {
-                Label("Sidebar", systemImage: "sidebar.leading")
-            }
-            .help("Show or hide this window’s folders (⌃⌘S)")
-        }
-        if AppState.supporterReady { supporterItem }
-        pageControls
-        windowControls
-    }
-
-    /// A toolbar item that draws its own capsule (see `ownCapsules`).
-    private func item<V: View>(_ id: String, placement: ToolbarItemPlacement = .primaryAction, @ViewBuilder _ content: () -> V) -> ToolbarItem<String, some View> {
-        ToolbarItem(id: id, placement: placement) { content().modifier(ItemCapsule()) }
-    }
-
-    /// Icons only: the zoom button, one gap, and the pill of Edit, Beside the Page and Changes. Share and
-    /// Theme are in the File and View menus. Each item draws its own capsule (`ItemCapsule`).
-    @ToolbarContentBuilder
-    private var pageControls: some CustomizableToolbarContent {
-        item("zoom") { ZoomButton(page: page) }
-        gap
-        viewsItem
-    }
-
-    @ToolbarContentBuilder
-    private var windowControls: some CustomizableToolbarContent {
-        // Open With is in the File menu. Customize Toolbar can put it here again.
-        item("openWith") {
-            Menu {
-                OpenWithItems(url: fileURL)
-            } label: {
-                Label("Open With", systemImage: "arrow.up.forward.app")
-            }
-            .menuIndicator(.hidden)
-            .help("Open in another app")
-        }
-        .defaultCustomization(.hidden)
-    }
-
-    /// The pill is the last of the page's controls to go into the » menu as the window narrows (macOS 26.1).
-    @ToolbarContentBuilder
-    private var viewsItem: some CustomizableToolbarContent {
-        if #available(macOS 27, *) {
-            viewsBase.visibilityPriority(.init(higherThan: .high))
-        } else if #available(macOS 26.1, *) {
-            viewsBase.visibilityPriority(.high)
-        } else {
-            viewsBase
-        }
-    }
-
-    private var viewsBase: some CustomizableToolbarContent {
-        item("views") { ViewPillItem(page: page).fixedSize() }
-    }
-
-    /// The space between the zoom button and the pill. Before macOS 26 its items have no capsules to split.
-    @ToolbarContentBuilder
-    private var gap: some CustomizableToolbarContent {
-        if #available(macOS 26, *) {
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-        }
-    }
-
-    /// The supporter's spot pays for the free app, so Customize Toolbar can't drag it out (see `SpotGuard`
-    /// for the toolbar's own menu); a one-time purchase hides it. It draws its own capsule, the toolbar's
-    /// glass with the theme's primary over it: the one coloured capsule in the bar.
-    private var supporterItem: some CustomizableToolbarContent {
-        ToolbarItem(id: SpotGuard.item, placement: .principal) {
-            if app.showsSupporter, let supporter = Supporter.current {
-                SupporterPill(supporter: supporter, theme: page.theme, compact: compactSupporter) { aboutSpot = true }
-            }
-        }
-        .customizationBehavior(.disabled)
-    }
-
     /// Edits on the page go to this window's document.
     private func wire() {
         let contents = document.contents
@@ -622,11 +797,17 @@ private struct DocumentChrome: ViewModifier {
         // A file is open: the start page has done its job.
         if fileURL != nil { StartWindow.close() }
         wire()
-        page.setTheme(dark: scheme == .dark)
+        page.setTheme(dark: app.showsDark)
         page.lossy = document.lossy
         page.load(text: document.text, filename: fileURL?.lastPathComponent, url: fileURL)
-        // A new, empty page is for writing. Files, and the welcome page, open for reading.
-        if fileURL == nil, document.text.isEmpty { page.setEditing(true) }
+        // An empty page is for writing: a new one, or a file with nothing in it yet (New File… opened in a tab
+        // of its own). Other files, and the welcome page, open for reading.
+        if document.text.isEmpty {
+            page.setEditing(true)
+            // Once the page is in its window: with the sidebar open, the window gave the keyboard to its search
+            // field (seen on macOS 27: a new tab's first words went there).
+            DispatchQueue.main.async { page.textView?.window?.makeFirstResponder(page.textView) }
+        }
         // The page is laid out a moment after it appears.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrollToPendingAnchor() }
     }
@@ -700,73 +881,23 @@ struct Supporter {
     static let current: Supporter? = nil
 }
 
-/// The spot leaves the toolbar only with a key. A right-click on it brings up the toolbar's own menu, and
-/// Remove Item there takes it out, though the item is marked as not for customizing (seen on macOS 26.5:
-/// the spot went, and stayed gone after a relaunch). So it's put back when it goes, and when a window
-/// comes up with a saved arrangement that lacks it. The menu itself can't be kept off the spot: the
-/// toolbar takes the click before any view in the item does, a view of AppKit's included (tried).
-@MainActor
-enum SpotGuard {
-    /// A toolbar shows only the items its saved arrangement names, so each new bar gets a new name: under
-    /// "hashbrown.bar" the zoom button and the pill would be missing, and under "hashbrown.toolbar", the name
-    /// before the bar was icons in groups, the gaps too.
-    nonisolated static let toolbar = "hashbrown.bar.2"
-    nonisolated static let item = "supporter"
-    private static var installed = false
-
-    static func install() {
-        guard !installed else { return }
-        installed = true
-        let center = NotificationCenter.default
-        center.addObserver(forName: NSToolbar.didRemoveItemNotification, object: nil, queue: .main) { note in
-            let toolbar = note.object as? NSToolbar
-            // A turn later: the toolbar is still taking the item out.
-            DispatchQueue.main.async { MainActor.assumeIsolated { restore(in: toolbar) } }
-        }
-        center.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { note in
-            let toolbar = (note.object as? NSWindow)?.toolbar
-            MainActor.assumeIsolated { restore(in: toolbar) }
-        }
-    }
-
-    static func restore(in toolbar: NSToolbar?) {
-        guard let toolbar, toolbar.identifier == Self.toolbar, AppState.shared.showsSupporter else { return }
-        guard !toolbar.items.contains(where: { $0.itemIdentifier.rawValue == item }) else { return }
-        // Where the toolbar has it by default: after the last item still there that comes before it in
-        // the default order. The toolbar saves its arrangement, so a spot put back anywhere else would
-        // stay there.
-        let defaults = toolbar.delegate?.toolbarDefaultItemIdentifiers?(toolbar) ?? []
-        let before = Set(defaults.prefix { $0.rawValue != item })
-        let place = toolbar.items.lastIndex { before.contains($0.itemIdentifier) }.map { $0 + 1 } ?? 0
-        toolbar.insertItem(withItemIdentifier: NSToolbarItem.Identifier(item), at: place)
-    }
-}
-
 /// A soft wash of the theme's colours, from its primary through its second colour to its highlight, for
-/// the space the toolbar's glass floats in. The glass is the system's own and takes the colour up.
+/// the toolbar, the tab row and the bars under them, which are drawn plain over it.
 struct ThemeWash: View {
     let theme: HBTheme
-    /// The strip under the bar, where the wash fades into the page.
-    var fading = false
 
     var body: some View {
-        let wash = LinearGradient(stops: BarWash.stops(theme).map { .init(color: Color(nsColor: $0.color), location: $0.at) },
-                                  startPoint: .leading, endPoint: .trailing)
-        Group {
-            if fading {
-                wash.mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)).frame(height: BarWash.fade)
-            } else {
-                wash
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        LinearGradient(stops: BarWash.stops(theme).map { .init(color: Color(nsColor: $0.color), location: $0.at) },
+                       startPoint: .leading, endPoint: .trailing)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
-/// The button about the spot, as an AppKit button. A second SwiftUI control in a toolbar item is read out
-/// with the first one's name in every window after the first (seen on macOS 26.5 and 27.3: this button as
-/// "Supported by" and the supporter's name); an AppKit button's name is its own.
+/// The button about the spot, as an AppKit button. In the system's toolbar, where the spot was, a second
+/// SwiftUI control in a toolbar item was read out with the first one's name in every window after the first
+/// (seen on macOS 26.5 and 27.3: this button as "Supported by" and the supporter's name); an AppKit button's
+/// name is its own.
 private struct InfoButton: NSViewRepresentable {
     var action: () -> Void
 
@@ -792,7 +923,7 @@ private struct InfoButton: NSViewRepresentable {
 
 /// The supporter's spot: "Supported by", their logo and name, as one link to their site, and beside it in
 /// the same capsule the button that opens the one sheet about the spot. The capsule is the one coloured
-/// one in the bar: the theme's primary over the glass, with a rim of it.
+/// one in the bar: the theme's primary over a flat veil, with a rim of it.
 struct SupporterPill: View {
     let supporter: Supporter
     var theme: HBTheme
@@ -811,7 +942,7 @@ struct SupporterPill: View {
             Button { openURL(supporter.url) } label: {
                 HStack(spacing: 7) {
                     // The small words a step stronger than the system's secondary label, to read as well on
-                    // the tinted glass as they did on plain glass (BarWash.smallWords).
+                    // the tinted capsule as on the plain bar (BarWash.smallWords).
                     Text("Supported by")
                         .font(.system(size: 11))
                         .foregroundStyle(.primary.opacity(BarWash.smallWords(theme)))
@@ -848,35 +979,10 @@ struct SupporterPill: View {
                 .frame(width: 34, height: pillHeight)
                 .padding(.trailing, 4)
         }
-        .modifier(PillSurface(shape: Capsule(), tint: Color(nsColor: theme.primary).opacity(BarWash.spotTint(theme)),
-                              rim: Color(nsColor: theme.primary).opacity(BarWash.spotRim(theme))))
-    }
-}
-
-extension CustomizableToolbarContent {
-    /// Without the system's capsules behind the items: each draws its own (`ItemCapsule`, and the spot's).
-    /// On macOS 27.3 the toolbar decided whether an item fitted by its width without the capsule's ends and
-    /// then laid it out with them, so at the edge of the » menu it laid itself out again at every frame,
-    /// for good: 90% of a core with nothing happening, at the window’s default width of 820 points and in
-    /// bands a few points wide about every 44 points (`checkToolbarSettles`).
-    @ToolbarContentBuilder func ownCapsules() -> some CustomizableToolbarContent {
-        if #available(macOS 26, *) {
-            sharedBackgroundVisibility(.hidden)
-        } else {
-            self
-        }
-    }
-}
-
-/// A toolbar item's own capsule, the system's glass, since the shared one is off (`ownCapsules`). Before
-/// macOS 26 toolbar items have none.
-struct ItemCapsule: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26, *) {
-            content.modifier(PillSurface(shape: Capsule()))
-        } else {
-            content
-        }
+        // Flat: the bar's wash, a veil over it, the primary's tint, and a rim. `BarWash.spotGlass` is this, flattened.
+        .background(Capsule().fill(Color(nsColor: theme.primary).opacity(BarWash.spotTint(theme))))
+        .background(Capsule().fill(Color(nsColor: BarWash.veil(theme))))
+        .overlay(Capsule().strokeBorder(Color(nsColor: theme.primary).opacity(BarWash.spotRim(theme))).allowsHitTesting(false))
     }
 }
 
@@ -898,34 +1004,16 @@ struct FilledButton: ButtonStyle {
     }
 }
 
-/// The same glass as the system's toolbar capsules. Before macOS 26, a material.
+/// What floats over the page (the find bar, the word count) sits on: a material and a thin rim. No glass: the
+/// owner never cared for it (2026-12-08).
 struct PillSurface<S: InsettableShape>: ViewModifier {
     let shape: S
-    /// A colour laid over the glass, and the rim that goes with it: the spot's.
-    var tint: Color?
-    var rim: Color?
 
     func body(content: Content) -> some View {
-        #if APP_CHECKS
-        // Glass drawn off screen comes out as its own refraction map, colours and no words, so the checks'
-        // pictures of the spot have the material.
-        material(content)
-        #else
-        if #available(macOS 26, *) {
-            content.glassEffect(tint.map { .regular.tint($0) } ?? .regular, in: shape)
-                .overlay(shape.strokeBorder(rim ?? .clear).allowsHitTesting(false))
-        } else {
-            material(content)
-        }
-        #endif
-    }
-
-    private func material(_ content: Content) -> some View {
         content
-            .background(shape.fill(tint ?? .clear))
             .background(shape.fill(.regularMaterial))
             // Inside the shape: a line drawn half outside it is cut off where the view ends.
-            .overlay(shape.strokeBorder(rim ?? Color.primary.opacity(0.12)).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.12)).allowsHitTesting(false))
     }
 }
 
@@ -1026,7 +1114,7 @@ struct FindBar: View {
         .onChange(of: page.findFocusRequests) { _, _ in DispatchQueue.main.async { focused = true } }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        // The bar's glass, with a rim of the theme's focus colour.
+        // The bar's surface, with a rim of the theme's focus colour.
         .modifier(PillSurface(shape: RoundedRectangle(cornerRadius: 17, style: .continuous)))
         .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(Color(nsColor: page.theme.focus).opacity(0.7)))
         .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
@@ -1099,19 +1187,11 @@ struct JSONProblemBanner: View {
 }
 
 /// Shown under the toolbar while editing. It sits in its own row, so it never covers the text being edited.
-/// Four groups, each its own capsule of the toolbar's glass: the block's style, text, lists, insert.
+/// Four groups of plain icons with a thin line between them: the block's style, text, lists, insert.
 struct EditBar: View {
     @ObservedObject var page: PageController
-    var body: some View {
-        if #available(macOS 26, *) {
-            // Glass shapes side by side are drawn together, as the toolbar's are.
-            GlassEffectContainer(spacing: 8) { groups }
-        } else {
-            groups
-        }
-    }
 
-    private var groups: some View {
+    var body: some View {
         HStack(spacing: 8) {
             group {
                 // What the caret's block is, and what it can become.
@@ -1139,6 +1219,7 @@ struct EditBar: View {
                 .accessibilityLabel("Block style")
                 .accessibilityValue(page.format.style?.title ?? "Mixed")
             }
+            line
             group {
                 style("Bold", "⌘B", "bold", page.format.bold) { page.toggleTrait(.boldFontMask) }
                 style("Italic", "⌘I", "italic", page.format.italic) { page.toggleTrait(.italicFontMask) }
@@ -1146,11 +1227,13 @@ struct EditBar: View {
                 style("Code", "⇧⌘C", "chevron.left.forwardslash.chevron.right", page.format.code) { page.toggleCode() }
                 button("Link", "⌘K", "link", false) { page.makeLink() }
             }
+            line
             group {
                 button("Bulleted List", "⇧⌘8", "list.bullet", page.format.style == .bullets) { page.setStyle(.bullets) }
                 button("Numbered List", "⇧⌘7", "list.number", page.format.style == .numbers) { page.setStyle(.numbers) }
                 button("Task List", "⇧⌘9", "checklist", page.format.style == .tasks) { page.setStyle(.tasks) }
             }
+            line
             group {
                 Menu {
                     InsertMenu(page: page)
@@ -1172,9 +1255,9 @@ struct EditBar: View {
 
     private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         HStack(spacing: 2) { content() }
-            .padding(4)
-            .modifier(PillSurface(shape: Capsule()))
     }
+
+    private var line: some View { Divider().frame(height: 18) }
 
     /// Bold and the like change the selected text, so they wait for a selection.
     private func style(_ name: String, _ shortcut: String, _ symbol: String, _ on: Bool, action: @escaping () -> Void) -> some View {
@@ -1471,8 +1554,7 @@ final class SourceTextView: NSTextView {
     }
 }
 
-/// Reveal in Finder, and every app that can open the file, the one used last first. For File → Open With,
-/// and for the toolbar's item when Customize Toolbar has put it there.
+/// Reveal in Finder, and every app that can open the file, the one used last first. For File → Open With.
 struct OpenWithItems: View {
     let url: URL?
     @ObservedObject private var app = AppState.shared
@@ -1542,7 +1624,8 @@ enum DocumentTabbing {
     static let identifier = "com.tommyent.hashbrown.document"
 }
 
-/// Gives its window the documents' tabbing identifier as it's put in one, before the window is shown.
+/// Gives its window the documents' tabbing identifier and its empty top strip as it's put in one, before the
+/// window is shown.
 struct WindowTabbing: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { TabbingView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
@@ -1550,7 +1633,20 @@ struct WindowTabbing: NSViewRepresentable {
     final class TabbingView: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            window?.tabbingIdentifier = DocumentTabbing.identifier
+            guard let window else { return }
+            window.tabbingIdentifier = DocumentTabbing.identifier
+            // A toolbar with nothing in it: it keeps the window's top strip tall, with the window's buttons
+            // centred in it, and the app's own bar (`TopBar`) is drawn there.
+            if window.toolbar == nil {
+                let strip = NSToolbar(identifier: "hashbrown.strip")
+                // Icons only: with room for labels the strip is 66 points, and the page started 14 under the bar.
+                strip.displayMode = .iconOnly
+                window.toolbar = strip
+                window.toolbarStyle = .unified
+            }
+            window.titleVisibility = .hidden
+            // Clear: under the strip's own band a tab got no hover and no drag (seen on macOS 26.7).
+            window.titlebarAppearsTransparent = true
         }
     }
 }
@@ -1570,6 +1666,18 @@ struct FileWatch: NSViewRepresentable {
     }
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) { coordinator.stop() }
     func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Where the open file went when it was renamed or moved and nothing took its place; nil for a save that
+    /// swapped a new file in. A plain `mv` isn't told to the document as Finder's rename is: the tab kept the old
+    /// name, and the next keystroke saved the page there, a second copy (seen on macOS 26.7).
+    static func moved(_ url: URL, fd: Int32) -> URL? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(fd, F_GETPATH, &buffer) == 0 else { return nil }
+        let path = String(cString: buffer)
+        let fm = FileManager.default
+        guard path != url.path, fm.fileExists(atPath: path), !fm.fileExists(atPath: url.path) else { return nil }
+        return URL(fileURLWithPath: path)
+    }
 
     @MainActor
     final class Coordinator {
@@ -1606,8 +1714,17 @@ struct FileWatch: NSViewRepresentable {
                     if events.isDisjoint(with: [.delete, .rename]) {
                         self.reload()
                     } else {
-                        // Most apps save by swapping in a new file, which ends this watch. Watch the new one.
-                        self.later(0.2, token) { $0.start(); $0.reload() }
+                        self.later(0.2, token) {
+                            // Still this watch, so `fd` is open.
+                            if let moved = FileWatch.moved(url, fd: fd), let document = $0.page?.windowDocument,
+                               document.fileURL?.path == url.path {
+                                document.fileURL = moved
+                                $0.watch(moved)
+                            } else {
+                                // Most apps save by swapping in a new file, which ends this watch. Watch the new one.
+                                $0.start(); $0.reload()
+                            }
+                        }
                     }
                 }
             }
