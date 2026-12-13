@@ -2690,6 +2690,23 @@ final class CoreTests: XCTestCase {
                        (0..<150).map { "alpha \($0) beta gamma delta → alpha \($0) beta gamma epsilon" })
     }
 
+    /// A caller that only counts the changes leaves the matching out, and the lines stay in the file's order. The
+    /// reload notice went through the matching for every run: 0.4 s for 2,000 lines rewritten in 10 runs (measured
+    /// 2026-12-13).
+    func testLineDiffLeavesTheMatchingOutForACallerThatOnlyCounts() {
+        let old = "Intro.\nStatus memo.\nStatus is green for October deliveries.\nEnd.\n"
+        let new = "Intro.\nStatus is red for October deliveries.\nNotify the warehouse team promptly.\nEnd.\n"
+        let counted = LineDiff.lines(old: old, new: new, context: 0, paired: false)
+        XCTAssertEqual(counted.map { "\($0.kind) \($0.text)" }, [
+            "removed Status memo.", "removed Status is green for October deliveries.",
+            "added Status is red for October deliveries.", "added Notify the warehouse team promptly."])
+        XCTAssertTrue(counted.allSatisfy { $0.partner == nil })
+        // Matched, they are the same lines, and the one that changed knows what it became.
+        let matched = LineDiff.lines(old: old, new: new, context: 0)
+        XCTAssertEqual(matched.map(\.text).sorted(), counted.map(\.text).sorted())
+        XCTAssertEqual(matched.first { $0.partner != nil }?.text, "Status is green for October deliveries.")
+    }
+
     func testDocumentStatsPlainTextAndReadingTime() {
         XCTAssertEqual(DocumentStats.count(text: ""), .zero)
         XCTAssertEqual(DocumentStats.zero.readingTime, "0 min")

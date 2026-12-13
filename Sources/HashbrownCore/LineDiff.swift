@@ -18,7 +18,8 @@ public struct DiffLine: Equatable, Sendable {
 public enum LineDiff {
     /// The lines that differ between `old` and `new`, each change with `context` unchanged lines around it.
     /// A `gap` line stands for the unchanged lines left out between two changes. Empty when the texts match.
-    public static func lines(old: String, new: String, context: Int = 3) -> [DiffLine] {
+    /// `paired` sets each changed line beside the one it became (`pair`); a caller that only counts leaves it out.
+    public static func lines(old: String, new: String, context: Int = 3, paired: Bool = true) -> [DiffLine] {
         func split(_ text: String) -> [String] {
             var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
             if lines.last == "" { lines.removeLast() }
@@ -54,7 +55,7 @@ public enum LineDiff {
                 break
             }
         }
-        pair(&all)
+        if paired { pair(&all) }
         var keep = Array(repeating: false, count: all.count)
         for (index, line) in all.enumerated() where line.kind != .same {
             for near in max(0, index - context)...min(all.count - 1, index + context) { keep[near] = true }

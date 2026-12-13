@@ -501,7 +501,9 @@ extension PageController {
     /// pill says so, with how many places changed; a file Git doesn't track marks those places against
     /// `previous` until the next rewrite or another file. (One Git tracks keeps comparing with its last commit.)
     func reloadedFromDisk(previous: String) {
-        let lines = LineDiff.lines(old: previous, new: sourceText, context: 0)
+        // Only counted here, so no line is matched with what it became: that is for Compare, and for a file
+        // rewritten in 10 long runs it held the window for 0.4 s.
+        let lines = LineDiff.lines(old: previous, new: sourceText, context: 0, paired: false)
         // A change is a run of changed lines; the unchanged lines between them are each a gap.
         let runs = lines.indices.filter { lines[$0].kind != .gap && ($0 == 0 || lines[$0 - 1].kind == .gap) }.count
         reloadNotice = runs
