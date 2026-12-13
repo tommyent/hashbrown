@@ -2289,6 +2289,70 @@ import WebKit
         window.contentView = nil
     }
 
+    /// A block deleted from the page takes its view with it: a deleted table stayed drawn over the text that moved
+    /// up under it, through typing and scrolling (seen on macOS 27.2.1, 2026-12-13). Undo draws it again.
+    static func checkADeletedBlocksViewGoes() {
+        let text = "Before.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> [!NOTE]\n> Mind the gap.\n\n```mermaid\nflowchart TD\nA --> B\n```\n\n<p align=\"center\">Centered</p>\n\n---\n\nAfter.\n"
+        let page = Page(text)
+        let view = page.view
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 1200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        window.makeFirstResponder(view)
+        view.undoManager!.groupsByEvent = false
+        func draw() {
+            view.layoutManager?.ensureLayout(for: view.textContainer!)
+            if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: bitmap) }
+        }
+        func shown() -> [String] { view.subviews.filter { $0 is PageWidget }.map { String(describing: type(of: $0)) }.sorted() }
+        func delete(_ range: NSRange) {
+            view.undoManager!.beginUndoGrouping()
+            view.setSelectedRange(range)
+            view.deleteBackward(nil)
+            view.undoManager!.endUndoGrouping()
+            draw()
+        }
+        draw()
+        let all = shown()
+        expect(all.count == 5, "a table, a callout, a diagram, HTML and a divider are drawn on the page", "\(all)")
+
+        // The table alone, then everything.
+        let table = (view.string as NSString).range(of: "\u{FFFC}")
+        delete(NSRange(location: table.location, length: 2))
+        expect(!page.saved.contains("| a |") && shown() == all.filter { $0 != "TableBlockView" },
+               "a deleted table's view leaves the page, and no other block's does", "\(shown())\n\(page.saved)")
+        view.undoManager!.undo()
+        draw()
+        expect(page.saved == text && shown() == all, "undo brings the table back and draws it again", "\(shown())\n\(page.saved)")
+        delete(NSRange(location: 0, length: (view.string as NSString).length))
+        expect(shown().isEmpty, "with the whole page deleted, no block's view is left", "\(shown())")
+        view.undoManager!.undo()
+        draw()
+        expect(page.saved == text && shown() == all, "and undo draws them all again", "\(shown())\n\(page.saved)")
+
+        // A table just inserted has the caret in its first cell; undone, the page has the keyboard again.
+        let made = Page("Before.\n")
+        window.contentView = made.view
+        window.makeFirstResponder(made.view)
+        made.view.undoManager!.groupsByEvent = false
+        made.view.setSelectedRange(NSRange(location: 7, length: 0))
+        made.view.undoManager!.beginUndoGrouping()
+        made.controller.insert(.table)
+        made.view.undoManager!.endUndoGrouping()
+        func tables() -> [TableBlockView] { made.view.subviews.compactMap { $0 as? TableBlockView } }
+        // A window that's never shown doesn't draw by itself, which is what puts the new table on the page.
+        if let bitmap = made.view.bitmapImageRepForCachingDisplay(in: made.view.bounds) { made.view.cacheDisplay(in: made.view.bounds, to: bitmap) }
+        tables().first?.focusFirstCell()
+        let cell = window.firstResponder as? NSView
+        expect(tables().first.map { cell?.isDescendant(of: $0) == true } == true, "a new table takes the caret", "\(String(describing: cell))")
+        made.view.undoManager!.undo()
+        made.view.layoutManager?.ensureLayout(for: made.view.textContainer!)
+        finishQueuedWork()
+        expect(tables().isEmpty && window.firstResponder === made.view, "undone, its view goes and the page has the keyboard",
+               "\(tables().count) tables, \(String(describing: window.firstResponder))")
+        expectSaved(made, "Before.\n", "and the page is as it was")
+        window.contentView = nil
+    }
+
     /// B7.6: a file read here and changed since by another app is marked in the sidebar until it's read again.
     static func checkUnreadMarks() {
         let fm = FileManager.default
@@ -10981,6 +11045,7 @@ import WebKit
         checkHTMLWebKit()
         checkSidebarFolders()
         checkThePageLetsOldBlocksGo()
+        checkADeletedBlocksViewGoes()
         checkUnreadMarks()
         checkSidebarKeepsFileScrollOnSelection()
         checkSidebarScrollInDocumentWindow()

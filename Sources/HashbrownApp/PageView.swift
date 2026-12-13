@@ -2964,15 +2964,23 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
 
     /// Drawing places only the widgets in the part of the page being drawn. One the layout has since moved out
     /// of that part (a wider window makes the tables above it shorter) would stay where it was, over other
-    /// blocks. So once a new layout is whole, every widget on the page goes where that layout has it.
+    /// blocks. So once a new layout is whole, every widget on the page goes where that layout has it, and one
+    /// whose block was deleted goes: nothing else takes it out, and Undo draws it again (`ViewCell`).
     func placeWidgets() {
         guard let storage = textStorage, subviews.contains(where: { $0 is PageWidget }) else { return }
         // A layout completes after every keystroke, so this must cost next to nothing: widgetFrame reuses the
         // sizes the layout worked out (measuring the tables again took 18 ms a call on a 340 KB page; this
         // takes 0.2 ms).
+        var inText: Set<ObjectIdentifier> = []
         eachWidget(in: NSRange(location: 0, length: storage.length)) { index, cell in
+            inText.insert(ObjectIdentifier(cell.hosted))
             guard cell.hosted.superview === self, let frame = widgetFrame(at: index), frame != cell.hosted.frame else { return }
             cell.hosted.frame = frame
+        }
+        for view in subviews where view is PageWidget && !inText.contains(ObjectIdentifier(view)) {
+            // The caret was in it (a table just inserted, then undone): the page gets the keyboard.
+            if let focus = window?.firstResponder as? NSView, focus.isDescendant(of: view) { window?.makeFirstResponder(self) }
+            view.removeFromSuperview()
         }
     }
 
