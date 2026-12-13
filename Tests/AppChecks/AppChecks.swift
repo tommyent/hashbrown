@@ -2259,6 +2259,36 @@ import WebKit
     }
 
     /// B6.3: Search in Files lists the lines that hold the words, under their files, and a line opens the file there.
+    /// A page keeps only the blocks of the document it shows, once its undo history is gone: kept from every
+    /// reload, 500 reloads of an 80 KB page held 251,001 blocks, 289 MB, and a key took five times as long
+    /// (measured 2026-12-13). Undo after the last reload still brings a deleted table back.
+    static func checkThePageLetsOldBlocksGo() {
+        let text = "Before.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+        let page = Page(text)
+        func kept() -> String { "\(page.controller.archive.count) kept for \(page.controller.document.blocks.count) on the page" }
+        for round in 1...30 { page.controller.load(text: text + "\nLine \(round).\n", filename: "check.md", url: nil) }
+        expect(page.controller.archive.count <= page.controller.document.blocks.count,
+               "a page another app rewrote 30 times keeps only the blocks it shows", kept())
+        for round in 1...30 { page.controller.sourceEdited(text + "\nTyped \(round).\n") }
+        expect(page.controller.archive.count <= page.controller.document.blocks.count,
+               "and so does one typed in 30 times in Markdown Beside the Page", kept())
+
+        page.controller.load(text: text, filename: "check.md", url: nil)
+        page.controller.setEditing(true)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = page.view
+        window.makeFirstResponder(page.view)
+        page.view.undoManager!.groupsByEvent = false
+        page.view.undoManager!.beginUndoGrouping()
+        page.view.setSelectedRange(NSRange(location: 0, length: (page.view.string as NSString).length))
+        page.view.deleteBackward(nil)
+        page.view.undoManager!.endUndoGrouping()
+        expectSaved(page, "", "deleting a reloaded page with a table in it")
+        page.view.undoManager!.undo()
+        expectSaved(page, text, "and undo brings the table back, its block still kept")
+        window.contentView = nil
+    }
+
     /// B7.6: a file read here and changed since by another app is marked in the sidebar until it's read again.
     static func checkUnreadMarks() {
         let fm = FileManager.default
@@ -10935,6 +10965,7 @@ import WebKit
         checkHTMLFile()
         checkHTMLWebKit()
         checkSidebarFolders()
+        checkThePageLetsOldBlocksGo()
         checkUnreadMarks()
         checkSidebarKeepsFileScrollOnSelection()
         checkSidebarScrollInDocumentWindow()

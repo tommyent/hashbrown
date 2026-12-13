@@ -198,7 +198,8 @@ final class PageController: ObservableObject {
     }
     /// The page as last read, so an edit rebuilds only the blocks it touched.
     private(set) var shown = MarkdownBridge.Shown()
-    /// Every block the page has shown or is about to, by id (see MarkdownBridge.document).
+    /// Every block the page has shown or is about to, by id (see MarkdownBridge.document), since its undo history
+    /// last started over (`rebuild`): before that no step is left that could bring one back.
     var archive: [String: MDBlock] = [:]
     /// The change since the page was last read, when there's been exactly one.
     private var pendingEdit: MarkdownBridge.Edit?
@@ -476,6 +477,9 @@ final class PageController: ObservableObject {
         } else {
             undo?.removeAllActions()
             staleUndoManager = nil
+            // With the history gone, no block of an earlier page can come back: only this document's are kept.
+            // Kept from every reload, 500 reloads of an 80 KB page held 251,001 blocks, and every key copied them.
+            archive = Dictionary(document.blocks.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { _, last in last })
         }
         textView.isEditable = editing
         textView.allowsUndo = editing || kind == .markdown
