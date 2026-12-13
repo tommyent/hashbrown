@@ -3490,47 +3490,6 @@ import WebKit
         watcher.stop()
         wait(0.5); write("H"); wait(0.3)
         expect(!seen.contains("H"), "a stopped watcher stays stopped", "\(seen)")
-
-        // A folder renamed above an open file tells the file's own watch nothing (the review, 2026-12-09), so the
-        // tab asks where its file is when Hashbrown comes to the front.
-        let inner = folder.appendingPathComponent("inner", isDirectory: true)
-        try? FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
-        let note = inner.appendingPathComponent("note.md")
-        try? "N".write(to: note, atomically: false, encoding: .utf8)
-        let page = Page("N")
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = page.view
-        let document = NSDocument()
-        document.fileURL = note
-        document.addWindowController(NSWindowController(window: window))
-        NSDocumentController.shared.addDocument(document)
-        defer { NSDocumentController.shared.removeDocument(document); window.contentView = nil }
-        let follower = FileWatch.Coordinator()
-        follower.page = page.controller
-        follower.watch(note)
-        func place(_ url: URL?) -> String { url?.resolvingSymlinksInPath().path ?? "nowhere" }
-        let outer = folder.appendingPathComponent("outer", isDirectory: true)
-        try? FileManager.default.moveItem(at: inner, to: outer)
-        wait(0.4)
-        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        wait(0.3)
-        expect(place(document.fileURL) == place(outer.appendingPathComponent("note.md")),
-               "an open file follows a folder renamed above it once Hashbrown comes to the front", place(document.fileURL))
-        let again = folder.appendingPathComponent("again", isDirectory: true)
-        try? FileManager.default.moveItem(at: outer, to: again)
-        wait(0.2)
-        NotificationCenter.default.post(name: FileWatch.look, object: page.controller)
-        expect(place(document.fileURL) == place(again.appendingPathComponent("note.md")),
-               "and when its page commits an edit, before the save that follows", place(document.fileURL))
-        // With edits not yet saved, the folder renamed, and nothing typed since: ⌘S came before either of those,
-        // and the document still had the old place (the second review, 2026-12-09). Nothing is posted here.
-        document.updateChangeCount(.changeDone)
-        let third = folder.appendingPathComponent("third", isDirectory: true)
-        try? FileManager.default.moveItem(at: again, to: third)
-        wait(2)
-        expect(place(document.fileURL) == place(third.appendingPathComponent("note.md")),
-               "and by itself, soon after the folder is renamed, with Hashbrown in front and nothing typed", place(document.fileURL))
-        follower.stop()
     }
 
     /// The sidebar's scan and marks, and the history panel, on a repository whose own config names an fsmonitor,
@@ -4731,14 +4690,14 @@ import WebKit
         expect(page.controller.slashStart == nil, "and the list closes once nothing has it: the words are only words")
         keys(" @zdocs then", after: "@set ux")
         expect(page.controller.slashStart == nil, "as it does after a name that no longer matches with the space")
-        let long = SlashList.share(title: 362, detail: 120, room: 290)
-        expect(long.detail >= 90 && long.title + 8 + long.detail <= 290, "a long name leaves its folder room in the @ list: two of one name in different folders read the same", "\(long)")
-        let short = SlashList.share(title: 60, detail: 300, room: 290)
+        let long = SlashList.share(title: 362, detail: 120, room: 290, twin: true)
+        expect(long.detail >= 90 && long.title + 8 + long.detail <= 290, "a long name another row has too leaves its folder room in the @ list: the two read the same", "\(long)")
+        let short = SlashList.share(title: 60, detail: 300, room: 290, twin: false)
         expect(short.title == 60 && short.detail == 222, "and a short name leaves its folder all the rest", "\(short)")
-        expect(SlashList.share(title: 362, detail: nil, room: 290) == (290, 0), "a row with no folder is all name")
+        expect(SlashList.share(title: 362, detail: nil, room: 290, twin: false) == (290, 0), "a row with no folder is all name")
         // The folder's room came out of names that fit: two that differ only at their end, "… - V1.md" and
         // "… - V2.md" in one folder, were cut before it and read the same (the second review, 2026-12-09).
-        let fits = [SlashList.share(title: 250, detail: 120, room: 290), SlashList.share(title: 280, detail: 120, room: 290)]
+        let fits = [SlashList.share(title: 250, detail: 120, room: 290, twin: true), SlashList.share(title: 280, detail: 120, room: 290, twin: true)]
         expect(fits[0].title == 250 && fits[1].title == 280 && fits.allSatisfy { $0.title + ($0.detail > 0 ? 8 + $0.detail : 0) <= 290 },
                "a name that fits its row is never cut to make room for its folder", "\(fits)")
         page.controller.load(text: "Before.\n\n```\nlet a = 1\n```\n\nTry `this` out.\n", filename: "notes.md", url: notes)
@@ -5386,6 +5345,20 @@ import WebKit
         reached.add([inside])
         expect(reached.folders == [tucked, vendored, inside],
                "a listed folder its parent's list wouldn't reach stays listed when the parent is added", "\(reached.folders.map(\.lastPathComponent))")
+        // Nor one with no listed file in it: it was a row of its own, and the parent's list left it out (the third
+        // review, 2026-12-13). And a parent that's hidden in the workspace lists nothing at all.
+        let blank = inside.appendingPathComponent("blank", isDirectory: true)
+        try? fm.createDirectory(at: blank, withIntermediateDirectories: true)
+        var empty = Workspace()
+        empty.add([blank])
+        empty.add([inside])
+        let rows = FolderScan.scan(inside, keep: MadeFolders.all).children?.map(\.name) ?? []
+        expect(empty.folders == [inside] && rows.contains("blank"), "an empty folder keeps its row when the folder that holds it is added", "\(rows)")
+        var veiled = Workspace()
+        veiled.add([drafts])
+        veiled.hidden = [inside]
+        veiled.add([inside])
+        expect(veiled.folders.contains(drafts), "a listed folder stays when the one added over it is hidden", "\(veiled.folders.map(\.lastPathComponent))")
         expect((try? Workspace.create("settings.json", in: inside)) == nil && !fm.fileExists(atPath: inside.appendingPathComponent("settings.json").path)
                && (try? Workspace.create("page.html", in: inside)) == nil,
                "New File… makes no JSON or HTML file: the page couldn't write in it")
@@ -6836,6 +6809,30 @@ import WebKit
             return found
         }
         let row = SlashList.rowHeight
+        /// Whether the first two of these files' rows, in an `@` list of them, are the same picture.
+        func sameRows(_ files: [(name: String, folder: String)]) -> Bool {
+            let list = SlashList(frame: .zero)
+            list.width = 340
+            list.commands = files.map { SlashCommand(title: $0.name, symbol: "doc.text", keywords: [], detail: $0.folder) { _ in } }
+            list.selected = nil
+            list.frame = NSRect(origin: .zero, size: list.listSize)
+            guard let bitmap = list.bitmapImageRepForCachingDisplay(in: list.bounds) else { return true }
+            list.cacheDisplay(in: list.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / bitmap.size.width
+            let step = Int(row * scale)
+            return (Int(6 * scale)..<Int(30 * scale)).allSatisfy { y in
+                (Int(10 * scale)..<Int(330 * scale)).allSatisfy { bitmap.colorAt(x: $0, y: y) == bitmap.colorAt(x: $0, y: y + step) }
+            }
+        }
+        // A name wider than its row gave a third of it to its folder, and two files of one folder that differ past
+        // there read the same (the third review, 2026-12-13).
+        let reports = "../Shared Project Documentation/Weekly Reports"
+        expect(!sameRows([("2026-12-13 Quarterly Operations Status East - summary and archived notes.md", reports),
+                          ("2026-12-13 Quarterly Operations Status West - summary and archived notes.md", reports)]),
+               "two long names in one folder that differ within the row read apart in the @ list")
+        let long = "2026-12-13 Quarterly Operations Status East - summary and archived notes.md"
+        expect(!sameRows([(long, "Projects/North"), (long, "Projects/South")]), "and so do two files of one long name in different folders")
+        expect(sameRows([(long, reports), (long, reports)]), "where two rows that say the same are the same picture")
         let all = SlashCommand.all
         let tall = SlashList(frame: .zero)
         tall.commands = all

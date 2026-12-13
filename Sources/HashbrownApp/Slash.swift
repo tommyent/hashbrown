@@ -89,15 +89,16 @@ final class SlashList: NSView {
     override var isFlipped: Bool { true }
 
     /// How a row's room is shared between a file's name and its folder, each as wide as it would draw whole. A
-    /// name that fits is never cut for its folder: two that differ only at their end read the same (the second
-    /// review, 2026-12-09). A name too long for the row is cut anyway, so the folder keeps up to a third of it:
-    /// such a name took it all, and two files of that name in different folders read the same (the first review).
+    /// name is never cut for its folder: two that differ only near their end read the same (the second and third
+    /// reviews, 2026-12). Only a name too long for the row that another row has too (`twin`) leaves its folder up
+    /// to a third of it: the folder is then all that tells the two apart (the first review).
     // shortcut: a name that fits with 40 points or less to spare shows no folder, as before; cut the name in its
     // middle if two such names in different folders are ever mixed up.
-    static func share(title: CGFloat, detail: CGFloat?, room: CGFloat) -> (title: CGFloat, detail: CGFloat) {
+    static func share(title: CGFloat, detail: CGFloat?, room: CGFloat, twin: Bool) -> (title: CGFloat, detail: CGFloat) {
         let whole = ceil(title)
         guard let detail else { return (min(whole, room), 0) }
         if whole <= room { return room - whole > 40 ? (whole, room - whole - 8) : (whole, 0) }
+        guard twin else { return (room, 0) }
         let width = room - 8 - min(ceil(detail), floor(room / 3))
         return (width, room - width - 8)
     }
@@ -170,7 +171,8 @@ final class SlashList: NSView {
             let height = title.size().height
             let room = frame.maxX - 8 - (frame.minX + 34)
             let detail = commands[index].detail.map { text($0, on ? ink.withAlphaComponent(0.75) : theme.muted, cut: .byTruncatingHead) }
-            let share = Self.share(title: title.size().width, detail: detail?.size().width, room: room)
+            let twin = commands.indices.contains { $0 != index && commands[$0].title == commands[index].title }
+            let share = Self.share(title: title.size().width, detail: detail?.size().width, room: room, twin: twin)
             title.draw(in: NSRect(x: frame.minX + 34, y: frame.midY - height / 2, width: share.title, height: height))
             if let detail, share.detail > 0 {
                 detail.draw(in: NSRect(x: frame.minX + 34 + share.title + 8, y: frame.midY - height / 2, width: share.detail, height: height))

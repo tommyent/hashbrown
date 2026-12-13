@@ -102,12 +102,14 @@ extension Workspace {
                 // The other way round: a folder that holds listed ones takes their place, each unfolded inside
                 // it. Listed beside it, their files showed twice (the review, 2026-12-09). Only the ones its own
                 // list goes down to: one under a folder the walk never enters (a dot folder, node_modules, a
-                // hidden one) would be gone from the sidebar and from search (the second review).
-                let held = folders.filter { FolderScan.reaches($0.realPath, from: real, hidden: Set(hidden)) }
+                // hidden one), or under one hidden here itself, would be gone from the sidebar and from search
+                // (the second review). An empty one is kept listed, as below.
+                let held = hidden.contains { $0.realPath == real } ? []
+                    : folders.filter { FolderScan.reaches($0.realPath, from: real, hidden: Set(hidden)) }
                 if let first = held.first.flatMap(folders.firstIndex(of:)) {
                     folders.removeAll(where: held.contains)
                     folders.insert(url, at: first)
-                    for folder in held { _ = unfold(url, to: folder.realPath) }
+                    for folder in held { unfold(url, to: folder.realPath).map(MadeFolders.add) }
                 } else {
                     folders.append(url)
                 }
@@ -764,7 +766,6 @@ private extension FolderNode {
 /// would show: once for all the changes of a second. Changes that can't alter the list or its marks aren't
 /// said (`FolderScan.matters`), nor are changes inside the folders at `ignoring`: a build would otherwise
 /// have the whole folder scanned every few seconds for as long as it runs. Nil if the watch can't be started.
-/// With `movesOnly` it says only that the folder, or one above it, was renamed or moved.
 final class FolderWatcher {
     private var stream: FSEventStreamRef?
     private let onChange: () -> Void
@@ -772,15 +773,13 @@ final class FolderWatcher {
     private let root: String
     private let json: Bool
     private let html: Bool
-    private let movesOnly: Bool
 
-    init?(_ url: URL, ignoring: [String] = [], json: Bool = false, html: Bool = false, movesOnly: Bool = false, onChange: @escaping () -> Void) {
+    init?(_ url: URL, ignoring: [String] = [], json: Bool = false, html: Bool = false, onChange: @escaping () -> Void) {
         self.onChange = onChange
         self.ignoring = ignoring.map { $0 + "/" }
         self.root = url.path
         self.json = json
         self.html = html
-        self.movesOnly = movesOnly
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
             guard let info else { return }
@@ -793,7 +792,6 @@ final class FolderWatcher {
             let restructure = UInt32(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed)
             let passedOver = (0..<count).allSatisfy { index in
                 guard flags[index] & whole == 0 else { return false }
-                if watcher.movesOnly { return true }
                 let path = String(cString: paths[index])
                 if watcher.ignoring.contains(where: { (path.hasSuffix("/") ? path : path + "/").hasPrefix($0) }) { return true }
                 return !FolderScan.matters(path, under: watcher.root, isFolder: flags[index] & UInt32(kFSEventStreamEventFlagItemIsDir) != 0,
@@ -803,7 +801,7 @@ final class FolderWatcher {
         }
         // However many changes matter (a file, a folder moved, changes the system lost count of), the answer is one scan.
         guard let stream = FSEventStreamCreate(nil, callback, &context, [url.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1.0,
-                                               FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot | (movesOnly ? 0 : kFSEventStreamCreateFlagFileEvents))) else { return nil }
+                                               FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagFileEvents)) else { return nil }
         FSEventStreamSetDispatchQueue(stream, .main)
         guard FSEventStreamStart(stream) else {
             FSEventStreamInvalidate(stream)
