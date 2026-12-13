@@ -122,6 +122,9 @@ public enum LineDiff {
         return ranges
     }
 
+    /// The most pairs of removed and added lines one stretch is matched over: 200 lines rewritten into 200.
+    static let pairLimit = 40_000
+
     /// In each stretch of changes (blank lines left as they were don't end one: they stand between paragraphs), a
     /// removed line moves to just above the added line that shares most of its words, and each knows the other; one
     /// alone with one, too. The rest stay where they were. (A changed paragraph stood above an unrelated new one.)
@@ -138,10 +141,14 @@ public enum LineDiff {
                 next += 1
             }
             let stretch = Array(all[start...end])
-            let gone = stretch.indices.filter { stretch[$0].kind == .removed && !words(stretch[$0].text).isEmpty }
-            let came = stretch.indices.filter { stretch[$0].kind == .added && !words(stretch[$0].text).isEmpty }
+            // Each line's words, read once: read again for every pair, 1,000 rewritten lines took 7.8 s.
+            let bags: [Set<Substring>] = stretch.map { $0.kind == .same ? [] : words($0.text) }
+            let gone = stretch.indices.filter { stretch[$0].kind == .removed && !bags[$0].isEmpty }
+            let came = stretch.indices.filter { stretch[$0].kind == .added && !bags[$0].isEmpty }
             // Strongest first: taken in the order they went, a line sharing one word took a changed line's partner.
-            var became = strongestPairs(gone, came) { words(stretch[$0].text).intersection(words(stretch[$1].text)).count }
+            // shortcut: a run with more pairs than `pairLimit` is left unmatched, since the pairs are the square of its
+            // length; match within a window of nearby lines if word marks are missed in such rewrites.
+            var became = gone.count * came.count > pairLimit ? [:] : strongestPairs(gone, came) { bags[$0].intersection(bags[$1]).count }
             // One alone with one is a change of that line, words in common or not.
             if became.isEmpty, gone.count == 1, came.count == 1 { became[gone[0]] = came[0] }
             let from = Dictionary(uniqueKeysWithValues: became.map { ($1, $0) })

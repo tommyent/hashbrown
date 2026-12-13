@@ -2666,6 +2666,30 @@ final class CoreTests: XCTestCase {
                        ["Status memo. → none", "Status is green for October deliveries. → Status is red for October deliveries."])
     }
 
+    /// A long run of rewritten lines is compared in a moment. Matching every removed line with every added one, and
+    /// splitting both into words again for each pair, held the window for 7.8 s at 1,000 lines and 31 s at 2,000
+    /// when another app rewrote an open file (measured 2026-12-13). A run too long to match is left unmatched.
+    func testLineDiffComparesALongRewrittenRunInAMoment() {
+        let words = ["report", "table", "render", "agent", "writes", "folder", "page", "block", "theme", "window", "link", "check"]
+        // No line of one version is in the other: one run, with no unchanged line in it.
+        func version(_ shift: Int) -> String {
+            (0..<800).map { line in (0..<12).map { words[($0 * 7 + line * 5 + shift) % words.count] }.joined(separator: " ") + " \(line + shift)" }
+                .joined(separator: "\n") + "\n"
+        }
+        let started = Date()
+        let long = LineDiff.lines(old: version(0), new: version(1), context: 0)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2, "800 rewritten lines in one run")
+        XCTAssertEqual(long.map(\.kind), Array(repeating: .removed, count: 800) + Array(repeating: .added, count: 800))
+        XCTAssertTrue(long.allSatisfy { $0.partner == nil })
+
+        // A run short enough is matched as before: each line with the one it became, though all share their words.
+        let old = (0..<150).map { "alpha \($0) beta gamma delta" }.joined(separator: "\n") + "\n"
+        let new = (0..<150).map { "alpha \($0) beta gamma epsilon" }.joined(separator: "\n") + "\n"
+        let short = LineDiff.lines(old: old, new: new, context: 0)
+        XCTAssertEqual(short.filter { $0.kind == .removed }.map { "\($0.text) → \($0.partner ?? "none")" },
+                       (0..<150).map { "alpha \($0) beta gamma delta → alpha \($0) beta gamma epsilon" })
+    }
+
     func testDocumentStatsPlainTextAndReadingTime() {
         XCTAssertEqual(DocumentStats.count(text: ""), .zero)
         XCTAssertEqual(DocumentStats.zero.readingTime, "0 min")
