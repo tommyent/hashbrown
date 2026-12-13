@@ -2690,13 +2690,21 @@ final class CoreTests: XCTestCase {
                        (0..<150).map { "alpha \($0) beta gamma delta → alpha \($0) beta gamma epsilon" })
     }
 
-    /// A caller that only counts the changes leaves the matching out, and the lines stay in the file's order. The
-    /// reload notice went through the matching for every run: 0.4 s for 2,000 lines rewritten in 10 runs (measured
+    /// A caller that only counts the changes matches short runs alone: a small edit counts as Compare shows it, and a
+    /// long run costs nothing more. The reload notice matched every run, 0.4 s for 2,000 lines rewritten in 10 runs;
+    /// with none matched, an item reworded with its blank line moved across it counted as two places (both seen
     /// 2026-12-13).
-    func testLineDiffLeavesTheMatchingOutForACallerThatOnlyCounts() {
+    func testLineDiffMatchesOnlyShortRunsForACallerThatOnlyCounts() {
+        // Within the limit the item moves to just above what it became, past the blank line: one run of the two.
+        let item = LineDiff.lines(old: "- Orders are confirmed by email.\n- The service opens in October.\n\n- Tracking shows delivery dates.\n",
+                                  new: "- Orders are confirmed by email.\n\n- The service opens in November.\n- Tracking shows delivery dates.\n",
+                                  context: 0, pairLimit: 400)
+        XCTAssertEqual(item.map { "\($0.kind) \($0.text)" }, ["removed - The service opens in October.", "added - The service opens in November."])
+        XCTAssertEqual(item.map(\.partner), ["- The service opens in November.", "- The service opens in October."])
+        // Above it (two lines into two is four pairs) the lines stay in the file's order, unmatched.
         let old = "Intro.\nStatus memo.\nStatus is green for October deliveries.\nEnd.\n"
         let new = "Intro.\nStatus is red for October deliveries.\nNotify the warehouse team promptly.\nEnd.\n"
-        let counted = LineDiff.lines(old: old, new: new, context: 0, paired: false)
+        let counted = LineDiff.lines(old: old, new: new, context: 0, pairLimit: 3)
         XCTAssertEqual(counted.map { "\($0.kind) \($0.text)" }, [
             "removed Status memo.", "removed Status is green for October deliveries.",
             "added Status is red for October deliveries.", "added Notify the warehouse team promptly."])

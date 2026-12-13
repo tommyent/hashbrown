@@ -2484,6 +2484,21 @@ import WebKit
         expect(page.reloadNotice == 2, "the page says it was updated, with the two places that changed", "\(String(describing: page.reloadNotice))")
         expect(page.changeCount == 2 && page.changes.values.sorted { "\($0)" < "\($1)" }.map { "\($0)" } == ["added", "modified"],
                "and marks them against what the file held before: one changed paragraph, one new", "\(page.changeCount) \(page.changes.values.map { "\($0)" })")
+        // The count is of places as Compare shows them: a reworded item whose blank line moved from under it to over
+        // it is one place, though the file's lines give two runs. Only a short run is matched for the count (a
+        // reload matched every run, and held the window for it), so a long one is counted as its lines stand.
+        func places(_ before: String, _ after: String) -> Int? {
+            let page = PageController()
+            page.load(text: after, filename: "list.md", url: nil)
+            page.reloadedFromDisk(previous: before)
+            return page.reloadNotice
+        }
+        func items(_ count: Int, _ month: String) -> String { (0..<count).map { "- Order \($0) ships in \(month).\n" }.joined() }
+        let one = places("- Orders are confirmed by email.\n- The service opens in October.\n\n- Tracking shows delivery dates.\n",
+                         "- Orders are confirmed by email.\n\n- The service opens in November.\n- Tracking shows delivery dates.\n")
+        expect(one == 1, "a reworded item whose blank line moved across it is one change", "\(String(describing: one))")
+        let long = places("- First.\n" + items(30, "October") + "\n- Last.\n", "- First.\n\n" + items(30, "November") + "- Last.\n")
+        expect(long == 2, "30 reworded items aren't matched for the count: their lines stand as two runs", "\(String(describing: long))")
     }
 
     /// B7.3: Copy as Markdown and Copy Location, for handing a passage to a coding agent.

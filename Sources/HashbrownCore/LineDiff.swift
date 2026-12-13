@@ -18,8 +18,9 @@ public struct DiffLine: Equatable, Sendable {
 public enum LineDiff {
     /// The lines that differ between `old` and `new`, each change with `context` unchanged lines around it.
     /// A `gap` line stands for the unchanged lines left out between two changes. Empty when the texts match.
-    /// `paired` sets each changed line beside the one it became (`pair`); a caller that only counts leaves it out.
-    public static func lines(old: String, new: String, context: Int = 3, paired: Bool = true) -> [DiffLine] {
+    /// `pairLimit` is the most pairs of removed and added lines one stretch is matched over (`pair`): a caller that
+    /// only counts the changes gives a small one.
+    public static func lines(old: String, new: String, context: Int = 3, pairLimit: Int = LineDiff.pairLimit) -> [DiffLine] {
         func split(_ text: String) -> [String] {
             var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
             if lines.last == "" { lines.removeLast() }
@@ -55,7 +56,7 @@ public enum LineDiff {
                 break
             }
         }
-        if paired { pair(&all) }
+        pair(&all, limit: pairLimit)
         var keep = Array(repeating: false, count: all.count)
         for (index, line) in all.enumerated() where line.kind != .same {
             for near in max(0, index - context)...min(all.count - 1, index + context) { keep[near] = true }
@@ -124,12 +125,12 @@ public enum LineDiff {
     }
 
     /// The most pairs of removed and added lines one stretch is matched over: 200 lines rewritten into 200.
-    static let pairLimit = 40_000
+    public static let pairLimit = 40_000
 
     /// In each stretch of changes (blank lines left as they were don't end one: they stand between paragraphs), a
     /// removed line moves to just above the added line that shares most of its words, and each knows the other; one
     /// alone with one, too. The rest stay where they were. (A changed paragraph stood above an unrelated new one.)
-    static func pair(_ all: inout [DiffLine]) {
+    static func pair(_ all: inout [DiffLine], limit: Int) {
         func words(_ line: String) -> Set<Substring> { Set(line.split { !$0.isLetter && !$0.isNumber }) }
         func blank(_ line: DiffLine) -> Bool { line.kind == .same && line.text.allSatisfy(\.isWhitespace) }
         var start = 0
@@ -147,9 +148,9 @@ public enum LineDiff {
             let gone = stretch.indices.filter { stretch[$0].kind == .removed && !bags[$0].isEmpty }
             let came = stretch.indices.filter { stretch[$0].kind == .added && !bags[$0].isEmpty }
             // Strongest first: taken in the order they went, a line sharing one word took a changed line's partner.
-            // shortcut: a run with more pairs than `pairLimit` is left unmatched, since the pairs are the square of its
+            // shortcut: a run with more pairs than `limit` is left unmatched, since the pairs are the square of its
             // length; match within a window of nearby lines if word marks are missed in such rewrites.
-            var became = gone.count * came.count > pairLimit ? [:] : strongestPairs(gone, came) { bags[$0].intersection(bags[$1]).count }
+            var became = gone.count * came.count > limit ? [:] : strongestPairs(gone, came) { bags[$0].intersection(bags[$1]).count }
             // One alone with one is a change of that line, words in common or not.
             if became.isEmpty, gone.count == 1, came.count == 1 { became[gone[0]] = came[0] }
             let from = Dictionary(uniqueKeysWithValues: became.map { ($1, $0) })
