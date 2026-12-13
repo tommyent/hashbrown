@@ -3040,6 +3040,13 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(escaped.contains("\n"), "escaped comment text must stay on one line: \(escaped)")
         XCTAssertEqual(MarkdownComments.unescapeText(escaped), tricky)
 
+        // `--!>` ends an HTML comment too: GitHub showed the rest of such a note on the page (2026-12-13).
+        let bang = "wow --!> still hidden --!-->"
+        XCTAssertFalse(MarkdownComments.escapeText(bang).contains("--!>"))
+        XCTAssertFalse(MarkdownComments.escapeText(bang).contains("-->"))
+        XCTAssertEqual(MarkdownComments.unescapeText(MarkdownComments.escapeText(bang)), bang)
+        XCTAssertFalse(MarkdownComments.formatEntryLine(id: "7f3a1b", author: "a --!> b", date: "2026-12-13", text: "x").contains("--!>"))
+
         // IDs: generated are 6 lowercase hex digits avoiding existing; agent IDs with letters, digits, - and _ are read.
         let generated = MarkdownComments.generateID(avoiding: ["000000", "7f3a1b"])
         XCTAssertEqual(generated.count, 6)
@@ -3445,6 +3452,22 @@ final class CoreTests: XCTestCase {
         let linkAttrsAfterResolve = try FileManager.default.attributesOfItem(atPath: linkFile.path)
         XCTAssertEqual(linkAttrsAfterResolve[.type] as? FileAttributeType, .typeSymbolicLink, "symlink must remain a symlink after --resolve")
         XCTAssertEqual(try String(contentsOf: realFile, encoding: .utf8), "Hello world.\n")
+
+        // 9. A byte-order mark, the file's permissions and its extended attributes (Finder tags are one) are kept.
+        let kept = dir.appendingPathComponent("kept.md")
+        let mark = Data([0xEF, 0xBB, 0xBF])
+        try (mark + Data("Hello <!--c:aa11bb-->world<!--/c:aa11bb-->.\r\n".utf8)).write(to: kept)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: kept.path)
+        XCTAssertEqual(setxattr(kept.path, "com.example.tag", "red", 3, 0, 0), 0)
+        for change in [["--reply", "aa11bb", "Checked"], ["--resolve", "aa11bb"]] {
+            let result = runCLI(["comments", kept.path] + change)
+            XCTAssertEqual(result.status, 0, "stderr: \(result.stderr)")
+            XCTAssertEqual(try Data(contentsOf: kept).prefix(3), mark, "\(change[0]) keeps the byte-order mark")
+            XCTAssertEqual(getxattr(kept.path, "com.example.tag", nil, 0, 0, 0), 3, "\(change[0]) keeps extended attributes")
+            XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: kept.path)[.posixPermissions] as? Int, 0o600)
+        }
+        XCTAssertEqual(try Data(contentsOf: kept), mark + Data("Hello world.\r\n".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), ["empty.md", "kept.md", "link.md", "notes.md", "real.md"], "nothing is left beside the file")
     }
 
     /// Item 9: line-start opening markers get a `<span></span>` shield so GitHub renders the paragraph/list/quote

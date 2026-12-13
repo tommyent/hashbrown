@@ -71,8 +71,25 @@ func flagPair(_ name: String) -> (String, String)? {
 
 func readExactUTF8(_ url: URL) -> String {
     guard let data = try? Data(contentsOf: url) else { fail("hashbrown: can't read \(url.path)") }
-    guard let text = String(data: data, encoding: .utf8) else { fail("hashbrown comments: \(url.path) isn't UTF-8") }
+    // Decoded this way a byte-order mark stays in the text; `String(data:encoding:)` drops it.
+    let text = String(decoding: data, as: UTF8.self)
+    guard Data(text.utf8) == data else { fail("hashbrown comments: \(url.path) isn't UTF-8") }
     return text
+}
+
+/// Puts `text` in place of the file's in one step, keeping its permissions, extended attributes (Finder tags) and,
+/// for a link, the link: a plain atomic write left the attributes behind.
+func writeExactUTF8(_ text: String, to url: URL) {
+    let target = url.resolvingSymlinksInPath()
+    do {
+        let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let written = folder.appendingPathComponent(target.lastPathComponent)
+        try Data(text.utf8).write(to: written)
+        _ = try FileManager.default.replaceItemAt(target, withItemAt: written)
+    } catch {
+        fail("hashbrown comments: couldn't write \(target.path): \(error.localizedDescription)")
+    }
 }
 
 guard let command = arguments.first else {
@@ -192,12 +209,7 @@ case "comments":
             FileHandle.standardError.write(Data("hashbrown comments: no comment with ID \(id)\n".utf8))
             exit(1)
         }
-        let target = file.resolvingSymlinksInPath()
-        do {
-            try Data(updated.utf8).write(to: target, options: .atomic)
-        } catch {
-            fail("hashbrown comments: couldn't write \(target.path): \(error.localizedDescription)")
-        }
+        writeExactUTF8(updated, to: file)
         if json {
             printJSON(["action": "reply", "author": author, "file": file.path, "id": id])
         } else {
@@ -209,12 +221,7 @@ case "comments":
             FileHandle.standardError.write(Data("hashbrown comments: no comment with ID \(id)\n".utf8))
             exit(1)
         }
-        let target = file.resolvingSymlinksInPath()
-        do {
-            try Data(updated.utf8).write(to: target, options: .atomic)
-        } catch {
-            fail("hashbrown comments: couldn't write \(target.path): \(error.localizedDescription)")
-        }
+        writeExactUTF8(updated, to: file)
         if json {
             printJSON(["action": "resolve", "file": file.path, "id": id])
         } else {

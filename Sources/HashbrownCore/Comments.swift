@@ -251,7 +251,7 @@ public enum MarkdownComments {
     }
 
     /// Escapes comment entry text for single-line storage inside an HTML comment:
-    /// `\` -> `\\`, newline -> `\n`, `-->` -> `--\>`.
+    /// `\` -> `\\`, newline -> `\n`, `-->` -> `--\>`, and `--!>`, which ends an HTML comment too, -> `--!\>`.
     public static func escapeText(_ text: String) -> String {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         var out = ""
@@ -263,7 +263,7 @@ public enum MarkdownComments {
             default: out.append(ch)
             }
         }
-        return out.replacingOccurrences(of: "-->", with: "--\\>")
+        return out.replacingOccurrences(of: "-->", with: "--\\>").replacingOccurrences(of: "--!>", with: "--!\\>")
     }
 
     /// Reverses `escapeText` in a single left-to-right pass.
@@ -344,6 +344,7 @@ public enum MarkdownComments {
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: fieldSeparator, with: " ")
             .replacingOccurrences(of: "-->", with: "--")
+            .replacingOccurrences(of: "--!>", with: "--")
             .trimmingCharacters(in: .whitespaces)
         let finalAuthor = safeAuthor.isEmpty ? "unknown" : safeAuthor
         return "\(id)\(fieldSeparator)\(finalAuthor)\(fieldSeparator)\(date)\(fieldSeparator)\(escapeText(text))"
