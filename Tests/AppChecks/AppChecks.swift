@@ -3036,6 +3036,13 @@ import WebKit
 
     /// Hashbrown's own row of tabs reads macOS's tab group: three windows made tabs, off screen.
     static func checkTabRow() {
+        let file = URL(fileURLWithPath: "/notes/old.md")
+        let target = URL(fileURLWithPath: "/notes/draft.v2.md")
+        expect((try? WindowTabs.renameTarget(file, typed: "draft.v2")) == target
+               && (try? WindowTabs.renameTarget(file, typed: "draft.v2.md")) == target,
+               "renaming a tab keeps the file extension exactly once")
+        expect([" ", ".", "..", "../other", "/other"].allSatisfy { (try? WindowTabs.renameTarget(file, typed: $0)) == nil },
+               "renaming cannot move a document outside its folder")
         func tab(_ title: String, selected: Bool = false) -> WindowTabs.Tab { .init(id: title.hashValue, title: title, selected: selected) }
         let three = [tab("a"), tab("b", selected: true), tab("c")]
         let five = [tab("a"), tab("b"), tab("c"), tab("d"), tab("e", selected: true)]

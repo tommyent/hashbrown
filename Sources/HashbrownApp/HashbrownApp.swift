@@ -237,6 +237,24 @@ struct HashbrownCommands: Commands {
                 Button("About the Supporter’s Spot…") { if let aboutSpot { aboutSpot() } else { showSupport() } }
             }
         }
+        CommandGroup(after: .windowArrangement) {
+            Button("Previous Tab") { NSApp.keyWindow?.selectPreviousTab(nil) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                .disabled(page == nil)
+            Button("Next Tab") { NSApp.keyWindow?.selectNextTab(nil) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                .disabled(page == nil)
+            Menu("Jump to Tab") {
+                ForEach(1...8, id: \.self) { number in
+                    Button("Tab \(number)") {
+                        guard let group = NSApp.keyWindow?.tabGroup, group.windows.count >= number else { return }
+                        group.selectedWindow = group.windows[number - 1]
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
+                }
+            }
+            .disabled(page == nil)
+        }
         CommandGroup(after: .newItem) {
             Button("New Tab") { newTab() }
                 .keyboardShortcut("t")
@@ -329,10 +347,10 @@ struct HashbrownCommands: Commands {
             Divider()
             // JSON's folds from the keyboard, for VoiceOver too: the gutter's triangles are for the pointer.
             Button("Fold") { page?.foldAtCaret(true) }
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option, .shift])
                 .disabled(page?.jsonFolds.isEmpty != false)
             Button("Unfold") { page?.foldAtCaret(false) }
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option, .shift])
                 .disabled(page?.jsonFolds.isEmpty != false)
             Button("Unfold All") { page?.unfoldAll() }
                 .disabled(page?.foldedLines.isEmpty != false)

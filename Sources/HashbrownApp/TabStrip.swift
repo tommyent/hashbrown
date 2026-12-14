@@ -240,6 +240,40 @@ final class WindowTabs: ObservableObject {
         front = open
     }
     /// As the tab's own close button: a page with unsaved edits asks first.
+    func rename(_ id: Int) {
+        guard let picked = tab(id), let document = NSDocumentController.shared.document(for: picked) else { return }
+        select(id)
+        guard let url = document.fileURL else { return document.save(nil) }
+        Workspace.askName("Rename Tab", hint: "This also renames the file on disk.", placeholder: url.lastPathComponent,
+                          label: "File name", initial: url.deletingPathExtension().lastPathComponent, button: "Rename") { typed in
+            let target = try Self.renameTarget(url, typed: typed)
+            guard target.lastPathComponent != url.lastPathComponent else { return }
+            guard document.fileURL == url else { throw CocoaError(.fileNoSuchFile) }
+            let coordinator = NSFileCoordinator(filePresenter: document)
+            var failure: NSError?
+            var moveError: Error?
+            coordinator.coordinate(writingItemAt: url, options: .forMoving, writingItemAt: target, options: [], error: &failure) { from, to in
+                do {
+                    // NSDocument.move(to:) can replace another file.
+                    try FileManager.default.moveItem(at: from, to: to)
+                    coordinator.item(at: from, didMoveTo: to)
+                    document.fileURL = to
+                } catch { moveError = error }
+            }
+            if let error = failure ?? moveError { throw error }
+        }
+    }
+
+    static func renameTarget(_ url: URL, typed: String) throws -> URL {
+        var name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let ext = url.pathExtension
+        if !ext.isEmpty && !name.lowercased().hasSuffix("." + ext.lowercased()) { name += "." + ext }
+        return url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: false)
+    }
+
     func close(_ id: Int) { tab(id)?.performClose(nil) }
     func closeOthers(_ id: Int) {
         for other in window?.tabGroup?.windows ?? [] where other.windowNumber != id { other.performClose(nil) }
@@ -656,6 +690,8 @@ private struct TabMenu: View {
     let tab: WindowTabs.Tab
     @ObservedObject var tabs: WindowTabs
     var body: some View {
+        Button("Rename Tab…") { tabs.rename(tab.id) }
+        Divider()
         Button("Close Tab") { tabs.close(tab.id) }
         Button("Close Other Tabs") { tabs.closeOthers(tab.id) }.disabled(tabs.tabs.count < 2)
         Button("Move Tab to New Window") { tabs.pullOut(tab.id) }.disabled(tabs.tabs.count < 2)
