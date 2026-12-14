@@ -90,13 +90,13 @@
     }
     .download:hover { background: #583423; }
     .requirements { margin-block-start: .55rem; color: #544327; font-size: .9rem; }
-    .window { display: block; border-radius: .7rem; }
-    .window img { inline-size: 100%; border-radius: inherit; }
+    .window { display: block; }
+    .window img { inline-size: 100%; filter: drop-shadow(0 .4rem .6rem #51330c23); }
     .workspace { max-inline-size: 66rem; margin: clamp(1.75rem, 4vw, 3.25rem) auto 0; }
-    .workspace img { box-shadow: 0 .8rem 2.3rem #51330c40; }
+    .workspace img { filter: drop-shadow(0 .8rem 1.15rem #51330c40); }
     figcaption { margin-block-start: .6rem; color: var(--muted); font-size: .9rem; }
     .workspace figcaption { color: #544327; }
-    .features, .gallery, .start { padding-block: clamp(2.65rem, 6vw, 5rem); }
+    .features, .gallery, .settings { padding-block: clamp(2.65rem, 6vw, 5rem); }
     .features, .gallery { border-block-end: 1px solid var(--rule); }
     .features ul {
       display: grid;
@@ -106,7 +106,7 @@
       padding: 0;
       list-style: none;
     }
-    .features p, .gallery > p, .start p { margin-block-start: .55rem; color: var(--muted); }
+    .features p, .gallery > p, .settings p { margin-block-start: .55rem; color: var(--muted); }
     .features p { max-inline-size: 36ch; }
     .pair {
       display: grid;
@@ -115,14 +115,14 @@
       gap: 1.6rem clamp(1rem, 3vw, 2rem);
       margin-block-start: 1.5rem;
     }
-    .pair img, .start img { box-shadow: 0 .4rem 1.2rem #51330c23; }
-    .start {
+    .settings {
       display: grid;
-      grid-template-columns: minmax(14rem, 1fr) minmax(0, 1.4fr);
+      grid-template-columns: 1fr 2fr;
       align-items: center;
-      gap: 1.5rem clamp(2rem, 6vw, 7rem);
+      gap: 1.5rem clamp(2rem, 5vw, 5rem);
     }
-    .start p { max-inline-size: 34ch; }
+    .settings .pair { margin: 0; }
+    .settings figure { max-inline-size: 26rem; margin-inline: auto; }
     .end { background: var(--ink); color: var(--paper); }
     .end a { display: inline-flex; align-items: center; min-block-size: 2.5rem; }
     .end a:focus-visible { outline-color: var(--gold); }
@@ -135,10 +135,10 @@
     }
     .skip:focus { translate: 0; }
     @media (max-width: 59rem) {
-      .intro { grid-template-columns: 1fr; }
+      .intro, .settings { grid-template-columns: 1fr; }
     }
     @media (max-width: 42rem) {
-      .features ul, .pair, .start { grid-template-columns: 1fr; }
+      .features ul, .pair { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -165,8 +165,8 @@
           </div>
         </div>
         <figure class="workspace">
-          <a class="window" href="screenshots/workspace.png"><img src="screenshots/workspace.png" width="1260" height="752" fetchpriority="high" alt="A release brief beside its workspace folders, with a margin mark beside an updated checklist."></a>
-          <figcaption>A margin mark shows the one checklist change.</figcaption>
+          <a class="window" href="screenshots/workspace.png"><img src="screenshots/workspace.png" width="3420" height="2146" fetchpriority="high" alt="The Studio Notes sidebar and a field guide shown as Markdown and as a formatted page with a table and flowchart."></a>
+          <figcaption>See the Markdown beside the page with ⌘R.</figcaption>
         </figure>
       </div>
     </section>
@@ -182,25 +182,35 @@
       </ul>
     </section>
     <section class="gallery wrap" aria-labelledby="gallery">
-      <h2 id="gallery">Read and edit on the page</h2>
-      <p>A task list, a tip, a table, a flowchart, and code in light mode or dark mode. Choose a theme under Appearance in Settings.</p>
+      <h2 id="gallery">One field guide, two themes</h2>
+      <p>Follow the checklist, read the table and trace the steps of a flowchart on the same page.</p>
       <div class="pair">
         <figure>
-          <a class="window" href="screenshots/reading-light.png"><img src="screenshots/reading-light.png" width="1040" height="790" loading="lazy" alt="A Markdown page in light mode with a task list, a tip, a table, a flowchart, and code."></a>
+          <a class="window" href="screenshots/reading-light.png"><img src="screenshots/reading-light.png" width="3420" height="2146" loading="lazy" alt="A field guide in light mode with a task list, a tip, a table, a flowchart and code."></a>
           <figcaption>Light mode</figcaption>
         </figure>
         <figure>
-          <a class="window" href="screenshots/reading-dark.png"><img src="screenshots/reading-dark.png" width="1040" height="790" loading="lazy" alt="The same Markdown page in dark mode, with the task list, tip, table, flowchart, and code."></a>
+          <a class="window" href="screenshots/reading-dark.png"><img src="screenshots/reading-dark.png" width="3420" height="2146" loading="lazy" alt="The same field guide in dark mode with a tip about printing the bird sketches."></a>
           <figcaption>Dark mode</figcaption>
         </figure>
       </div>
     </section>
-    <section class="start wrap" aria-labelledby="start">
+    <section class="settings wrap" aria-labelledby="settings">
       <div>
-        <h2 id="start">Pick up where you left off</h2>
-        <p>Open a saved workspace, return to a recent file, or drop a file or folder in the box.</p>
+        <h2 id="settings">Choose your type and colors</h2>
+        <p>Pick a theme for light mode and another for dark mode. Match System switches between them with your Mac.</p>
+        <p>Set separate fonts for the page, code and sidebar. Adjust the text size and line spacing in the preview.</p>
       </div>
-      <a class="window" href="screenshots/start-window.png"><img src="screenshots/start-window.png" width="780" height="552" loading="lazy" alt="The start window with recent files, folders, saved workspaces, and a place to drop a file or folder."></a>
+      <div class="pair">
+        <figure>
+          <a class="window" href="screenshots/appearance.png"><img src="screenshots/appearance.png" width="1040" height="1208" loading="lazy" alt="Appearance settings with light and dark page previews above the theme swatches."></a>
+          <figcaption>Appearance</figcaption>
+        </figure>
+        <figure>
+          <a class="window" href="screenshots/typography.png"><img src="screenshots/typography.png" width="1040" height="1208" loading="lazy" alt="Typography settings with font choices for the sidebar and tabs, page text and code, and a preview."></a>
+          <figcaption>Typography</figcaption>
+        </figure>
+      </div>
     </section>
   </main>
   <footer class="end">

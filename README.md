@@ -12,7 +12,7 @@
   <a href="docs/README.md"><strong>Docs</strong></a>
 </p>
 
-<p align="center"><a href="docs/screenshots/workspace.png"><img src="docs/screenshots/workspace.png" alt="A release brief beside its workspace folders, with a margin mark beside an updated checklist" width="960"></a></p>
+<p align="center"><a href="docs/screenshots/workspace.png"><img src="docs/screenshots/workspace.png" alt="The Studio Notes workspace with Markdown beside the formatted field guide" width="960"></a></p>
 
 ## Features
 
@@ -20,9 +20,12 @@ Click a picture to see it full size.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><a href="docs/screenshots/start-window.png"><img src="docs/screenshots/start-window.png" alt="Start window with recent files, folders, saved workspaces, and a drop area" width="100%"></a><br><b>Start window</b></td>
-    <td width="33%" valign="top"><a href="docs/screenshots/reading-light.png"><img src="docs/screenshots/reading-light.png" alt="A page in light mode with a task list, a tip, a table, a flowchart, and code" width="100%"></a><br><b>Light mode</b></td>
-    <td width="33%" valign="top"><a href="docs/screenshots/reading-dark.png"><img src="docs/screenshots/reading-dark.png" alt="The same page in dark mode, with the task list, tip, table, flowchart, and code" width="100%"></a><br><b>Dark mode</b></td>
+    <td width="50%"><a href="docs/screenshots/reading-light.png"><img src="docs/screenshots/reading-light.png" alt="A field guide with a checklist, tip, table, flowchart and code in light mode" width="100%"></a><br><b>Light mode</b></td>
+    <td width="50%"><a href="docs/screenshots/reading-dark.png"><img src="docs/screenshots/reading-dark.png" alt="The same field guide in dark mode" width="100%"></a><br><b>Dark mode</b></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/screenshots/appearance.png"><img src="docs/screenshots/appearance.png" alt="Appearance settings with page previews and theme swatches" width="80%"></a><br><b>Appearance</b></td>
+    <td align="center"><a href="docs/screenshots/typography.png"><img src="docs/screenshots/typography.png" alt="Typography settings with separate fonts for the sidebar and tabs, page text and code" width="80%"></a><br><b>Typography</b></td>
   </tr>
 </table>
 
@@ -31,7 +34,7 @@ Click a picture to see it full size.
 - **Edit on the page.** Use Markdown shortcuts, a format bar, or `/` to insert blocks. In code blocks and callouts, Shift-Return adds a line and Escape moves below the block. Type `@` at the start of a word to link a heading on this page, a Markdown file in the window’s folders, or a Markdown file beside this one. If no file has that name, create one beside this page and link to it. Saving keeps the Markdown you did not change.
 - **Spelling while you edit.** Misspelled words on the page, in tables, and in callouts are underlined. Suggestions are on the right-click menu. Nothing is autocorrected. Edit → Spelling and Grammar holds the panel (Command-colon), the next misspelling (Command-semicolon), and the switch. Checking starts on.
 - **Word count.** View → Document Statistics (`⌥⌘I`) counts words, characters, and reading time for the page and the selection. View → Show Word Count keeps a count in the bottom corner of the page. The count starts off. Hashbrown counts words on large pages in the background.
-- **Command palette (`⇧⌘P`).** Commands, headings (`⌃⌘O`), recent files, and Markdown files in the window’s folders. Change Theme tries each theme on the front page as you move through the list. In the `/` menu and command palette, hover over a command to select it. You can move the pointer away and press Return to run it.
+- **Command palette (`⇧⌘P`).** Type `font` to change the page, code, sidebar and tabs, or an individual heading level. Search for text size, line spacing or reading width to adjust the page. Change Theme previews each theme on the front page as you move through the list. You can also jump to headings (`⌃⌘O`), open recent files and search the window’s folders.
 - **Themes.** Choose a theme in Settings → Appearance. There are 55 themes. Counting light mode and dark mode separately, there are 83 looks. Match System follows the Mac and uses the themes you chose for light mode and dark mode. View → Theme lists the ones you used last. Print and PDF use Solar Dusk, the default for light mode.
 - **Review changes.** See Git changes in the margin and compare the page with a committed version. Files saved by another app reload when the window has no unsaved edits. A coding agent saving the file is one way that happens.
 - **Print, export, and the command line.** Print or export a PDF. The `hashbrown` command opens files, checks links, lists headings, lists saved workspaces, and exports PDFs. For a script, `hashbrown workspaces --json` lists those workspaces.
