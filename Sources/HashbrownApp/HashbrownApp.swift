@@ -245,7 +245,7 @@ struct HashbrownCommands: Commands {
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
                 .disabled(page == nil)
             Menu("Jump to Tab") {
-                ForEach(1...8, id: \.self) { number in
+                ForEach(1...9, id: \.self) { number in
                     Button("Tab \(number)") {
                         guard let group = NSApp.keyWindow?.tabGroup, group.windows.count >= number else { return }
                         group.selectedWindow = group.windows[number - 1]
