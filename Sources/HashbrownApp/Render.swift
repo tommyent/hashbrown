@@ -403,9 +403,7 @@ enum PageRenderer {
             if tags.code || tags.key {
                 // The same weight and slant in a fixed-width face, where there is one: saving reads them back.
                 let traits = NSFontManager.shared.traits(of: font).intersection([.boldFontMask, .italicFontMask])
-                var mono = NSFont.monospacedSystemFont(ofSize: size * 0.86, weight: traits.contains(.boldFontMask) ? .semibold : .regular)
-                if traits.contains(.italicFontMask) { mono = NSFontManager.shared.convert(mono, toHaveTrait: .italicFontMask) }
-                if NSFontManager.shared.traits(of: mono).intersection([.boldFontMask, .italicFontMask]) == traits { font = mono }
+                font = Typography.font(size * 0.86, bold: traits.contains(.boldFontMask), italic: traits.contains(.italicFontMask), code: true)
                 text.addAttribute(.backgroundColor, value: theme.codeBackground, range: whole)
                 if link == nil, tags.link == nil { text.addAttribute(.foregroundColor, value: theme.codeInk, range: whole) }
             }
@@ -569,7 +567,7 @@ enum PageRenderer {
     private static func codeAttr(_ text: String, language: String?, block: String, theme: HBTheme, zoom: CGFloat) -> NSAttributedString {
         let size = Typography.code(zoom)
         // One text block for the whole snippet, so the background is a single box rather than a ragged edge per line.
-        let box = NSTextBlock()
+        let box = CodeBox()
         box.backgroundColor = theme.codeBackground
         box.setContentWidth(100, type: .percentageValueType)
         box.setWidth(12 * zoom, type: .absoluteValueType, for: .padding)

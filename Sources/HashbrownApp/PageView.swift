@@ -90,6 +90,7 @@ final class PageController: ObservableObject {
     @Published var jsonFolds: [JSONFold] = []
     @Published var foldedLines: Set<Int> = []
     var lineStarts: [Int] = []
+    var sourceLines: [Int] = []
     @Published private(set) var cover: NSImage?
     private var coverPath: String?
 
@@ -292,6 +293,7 @@ final class PageController: ObservableObject {
 
     /// Every change to the page's text comes through here first (see the coordinator's shouldChangeTextIn).
     func noteEdit(_ range: NSRange, added: Int) {
+        (textView?.textContainer as? PageColumn)?.shiftSections(after: range, added: added)
         editsSinceRead += 1
         pendingEdit = MarkdownBridge.Edit(location: range.location, removed: range.length, added: added)
     }
@@ -532,12 +534,13 @@ final class PageController: ObservableObject {
         markLinks()
     }
 
-    private func refreshLayout() {
+    private func refreshLayout(ranges: [UUID: NSRange]? = nil) {
         guard let textView else { return }
         let style = Typography.current
         let prose = kind == .markdown || kind == .plain
-        let numbered = kind == .json || (prose && editing && style.lineNumbers != .off)
+        let numbered = kind == .json || (editing && style.lineNumbers != .off)
         lineStarts = numbered ? JSONFolds.lineStarts(in: textView.string) : []
+        sourceLines = numbered && kind == .markdown ? markdownLineNumbers(ranges: ranges, view: textView) : []
         textView.measure = prose ? (editing ? style.editingWidth : style.readingWidth) * zoom : nil
         textView.invalidateTextContainerOrigin()
         if let container = textView.textContainer as? PageColumn {
@@ -550,6 +553,7 @@ final class PageController: ObservableObject {
         guard userEditing, !suppress, let textView else { return }
         userEditing = false
         guard allowEdit() else { return }
+        var ranges: [UUID: NSRange]?
         switch kind {
         case .markdown:
             textView.lookForTags(in: editsSinceRead == 1 ? pendingEdit.map { NSRange(location: $0.location, length: $0.added) } : nil)
@@ -559,7 +563,9 @@ final class PageController: ObservableObject {
             let definitions = document.definitions
             document = MarkdownBridge.document(from: textView.textStorage ?? NSAttributedString(), previous: document, shown: &shown, edit: edit, archive: archive)
             if document.definitions != definitions { follow(document.definitions) }
-            rawText = MarkdownSerializer.serializeDocument(document)
+            let file = MarkdownSerializer.documentTextAndRanges(document)
+            rawText = file.text
+            ranges = file.ranges
             let hadCommentSpans = !textView.commentSpans.isEmpty
             if !documentComments.isEmpty {
                 textView.refreshCommentSpans()
@@ -576,7 +582,7 @@ final class PageController: ObservableObject {
         sourceText = rawText
         commit(rawText)
         if Typography.current.covers != .hidden { refreshCover() }
-        if !lineStarts.isEmpty || Typography.current.indentSections { refreshLayout() }
+        if !lineStarts.isEmpty || Typography.current.indentSections { refreshLayout(ranges: ranges) }
         if !query.isEmpty { refreshFind() }
         // The block the caret is in may have just become a heading or a list.
         updateSlash()
@@ -1056,9 +1062,11 @@ final class PageController: ObservableObject {
     }
 
     private func publish() {
-        rawText = MarkdownSerializer.serializeDocument(document)
+        let file = MarkdownSerializer.documentTextAndRanges(document)
+        rawText = file.text
         sourceText = rawText
         refreshComments()
+        if !lineStarts.isEmpty { refreshLayout(ranges: file.ranges) }
         commit(rawText)
     }
 
@@ -1076,28 +1084,27 @@ final class PageController: ObservableObject {
     var selection: NSRange { textView?.selectedRange() ?? NSRange(location: 0, length: 0) }
 
     func toggleTrait(_ trait: NSFontTraitMask) {
+        func toggled(_ attrs: [NSAttributedString.Key: Any]) -> NSFont {
+            let font = (attrs[.font] as? NSFont) ?? Typography.font(Typography.body(zoom))
+            let wanted = NSFontManager.shared.traits(of: font).symmetricDifference(trait)
+            return Typography.font(font.pointSize, level: attrs[HBKey.level] as? Int ?? 0,
+                                   bold: wanted.contains(.boldFontMask), italic: wanted.contains(.italicFontMask),
+                                   code: attrs[HBKey.code] as? Bool == true, list: attrs[HBKey.kind] as? String == "list")
+        }
         let range = selection
         // With nothing selected the words typed next take it, as ⌘B before typing does in any other editor.
         if range.length == 0 {
             guard editing, kind == .markdown, let textView else { return }
             if case .code? = currentStyle { return }
             var attrs = textView.typingAttributes
-            let font = (attrs[.font] as? NSFont) ?? Typography.font(Typography.body(zoom))
-            attrs[.font] = NSFontManager.shared.traits(of: font).contains(trait)
-                ? NSFontManager.shared.convert(font, toNotHaveTrait: trait)
-                : NSFontManager.shared.convert(font, toHaveTrait: trait)
+            attrs[.font] = toggled(attrs)
             attrs[HBKey.armed] = range.location
             textView.typingAttributes = attrs
             return
         }
         restyle(range) { storage in
-            storage.enumerateAttribute(.font, in: range) { value, sub, _ in
-                let font = (value as? NSFont) ?? Typography.font(Typography.body(zoom))
-                let has = NSFontManager.shared.traits(of: font).contains(trait)
-                let next = has
-                    ? NSFontManager.shared.convert(font, toNotHaveTrait: trait)
-                    : NSFontManager.shared.convert(font, toHaveTrait: trait)
-                storage.addAttribute(.font, value: next, range: sub)
+            storage.enumerateAttributes(in: range) { attrs, sub, _ in
+                storage.addAttribute(.font, value: toggled(attrs), range: sub)
             }
         }
     }
@@ -1150,25 +1157,28 @@ final class PageController: ObservableObject {
             setStyle(level == 0 ? .paragraph : .heading(level))
             return
         }
-        let size = level == 0 ? Typography.body(zoom) : Typography.heading(level, zoom: zoom)
         restyle(range) { storage in
-            storage.enumerateAttributes(in: range) { attrs, span, _ in
-                let old = attrs[.font] as? NSFont
-                let traits = old.map { NSFontManager.shared.traits(of: $0) } ?? []
-                // In a heading everything is semibold; the bold mark remembers what was **bold** before it.
-                let bold = kind == "heading" ? (attrs[HBKey.strong] as? Bool) == true : traits.contains(.boldFontMask)
-                let code = (attrs[HBKey.code] as? Bool) == true
-                let font = Typography.font(code ? size * 0.86 : size, level: level, bold: !code && (level > 0 || bold),
-                                           italic: traits.contains(.italicFontMask), code: code)
-                if !code && attrs[.link] == nil {
-                    storage.addAttribute(.foregroundColor, value: Typography.current.color(level, theme: theme), range: span)
-                }
-                storage.addAttribute(.font, value: font, range: span)
-                if bold { storage.addAttribute(HBKey.strong, value: true, range: span) } else { storage.removeAttribute(HBKey.strong, range: span) }
-            }
-            storage.addAttribute(HBKey.kind, value: level == 0 ? "paragraph" : "heading", range: range)
-            storage.addAttribute(HBKey.level, value: level, range: range)
+            applyHeading(level, to: storage, range: range, wasHeading: kind == "heading")
         }
+    }
+
+    private func applyHeading(_ level: Int, to storage: NSMutableAttributedString, range: NSRange, wasHeading: Bool) {
+        let size = level == 0 ? Typography.body(zoom) : Typography.heading(level, zoom: zoom)
+        storage.enumerateAttributes(in: range) { attrs, span, _ in
+            let traits = (attrs[.font] as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
+            // In a heading the weight is visual. Only explicitly bold words have a strong mark.
+            let bold = wasHeading ? attrs[HBKey.strong] as? Bool == true : traits.contains(.boldFontMask)
+            let code = attrs[HBKey.code] as? Bool == true
+            let font = Typography.font(code ? size * 0.86 : size, level: level, bold: !code && (level > 0 || bold),
+                                       italic: traits.contains(.italicFontMask), code: code)
+            if !code && attrs[.link] == nil && attrs[HBKey.tag] == nil {
+                storage.addAttribute(.foregroundColor, value: Typography.current.color(level, theme: theme), range: span)
+            }
+            storage.addAttribute(.font, value: font, range: span)
+            if bold { storage.addAttribute(HBKey.strong, value: true, range: span) } else { storage.removeAttribute(HBKey.strong, range: span) }
+        }
+        storage.addAttribute(HBKey.kind, value: level == 0 ? "paragraph" : "heading", range: range)
+        storage.addAttribute(HBKey.level, value: level, range: range)
     }
 
     /// Link (⌘K): a web address, a heading on this page, or a Markdown file from the window's folders, picked
@@ -1441,8 +1451,9 @@ final class PageController: ObservableObject {
             tail.addAttribute(HBKey.block, value: UUID().uuidString, range: whole)
             tail.addAttribute(HBKey.kind, value: "paragraph", range: whole)
             if kindHere == "heading" {
-                tail.addAttribute(.font, value: Typography.font(Typography.body(zoom)), range: whole)
-                tail.addAttribute(HBKey.level, value: 0, range: whole)
+                applyHeading(0, to: tail, range: whole, wasHeading: true)
+                let body = PageRenderer.typing(level: 0, quote: false, theme: theme, zoom: zoom)
+                if let paragraph = body[.paragraphStyle] { tail.addAttribute(.paragraphStyle, value: paragraph, range: whole) }
             }
         }
         replacement.append(tail)
@@ -2977,7 +2988,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     /// breaks out of the column, with room for the bars of the quotes that table is in. Every widget in the
     /// range counts: a quote is one block, and its table is rarely its first piece.
     private func leftEdge(of range: NSRange) -> CGFloat {
-        let column = textContainerOrigin.x
+        let column = textContainerOrigin.x + ((textContainer as? PageColumn)?.sectionInset(at: range.location) ?? 0)
         guard let storage = textStorage else { return column }
         var left = column
         eachWidget(in: range) { index, _ in

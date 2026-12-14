@@ -30,7 +30,9 @@ Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the def
 
 ## Typography
 
-In **Settings → Typography**, choose fonts for the sidebar and tabs, page text, and code. Set text size and line spacing under **Fonts**. Under **Headings**, choose a font and theme color for each level. **Layout** sets separate reading and editing widths, page alignment, section indentation, and absolute or relative line numbers for the page in Edit. Wrapped lines keep one number.
+In **Settings → Typography**, choose fonts for the sidebar and tabs, page text, and code. Set text size and line spacing under **Fonts**. If the chosen font lacks a bold or italic face, Hashbrown uses a system font for the emphasized words. Under **Headings**, choose a font and theme color for each level.
+
+**Layout** sets separate reading and editing widths, page alignment, section indentation, and absolute or relative file line numbers in Edit. Wrapped lines keep one number. A table or other block displayed as a single item shows the first line of its source. Hidden blank lines and code fences still count.
 
 To show a note cover, put a line such as `cover: images/banner.jpg` in the YAML front matter. Use an image in the note’s folder or a subfolder. Under **Layout**, choose **Scroll with page** or **Pinned**. The default, **Hidden**, keeps the image path in your file.
 
@@ -45,7 +47,7 @@ The **Insert** menu and the plus button add pictures, tables, code blocks, diagr
 - `/h1` through `/h6` start headings. `/today` inserts the local date as YYYY-MM-DD. `/date` opens a calendar.
 - `/link` opens the link dialog. Use `/file` or **Link to File…** in the `@` list to choose a file anywhere on your Mac.
 - `/page` creates a Markdown file and inserts a link to it. Undo removes the link and leaves the file in place.
-- `/bookmark` makes an HTML link card. `/embed` writes a sandboxed HTML frame and a link. Hashbrown shows the link and leaves the frame inactive.
+- `/bookmark` makes an HTML link card. `/embed` writes a sandboxed HTML frame and a link. Enter a full address including `https://` or `http://`. Hashbrown shows the link and leaves the frame inactive. For HTTPS player links on `www.youtube.com/embed/`, `www.youtube-nocookie.com/embed/` and `player.vimeo.com/video/`, the saved frame permits scripts when opened in an external HTML viewer. Other frames keep scripts disabled.
 
 Drop or paste a picture to place it on the page. Hashbrown copies it into `images/` beside the page unless it is already in the page's folder, its repository, or a sidebar folder. A dropped file becomes a link. A pasted web address becomes a link named for the page's title, or links the selected text. Pasted Markdown with structure arrives as blocks.
 

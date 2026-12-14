@@ -16,7 +16,7 @@ public enum MarkdownSerializer {
         documentTextAndRanges(document).ranges
     }
 
-    private static func documentTextAndRanges(_ document: MDDocument) -> (text: String, ranges: [UUID: NSRange]) {
+    static func documentTextAndRanges(_ document: MDDocument) -> (text: String, ranges: [UUID: NSRange]) {
         guard !document.blocks.isEmpty else { return ("", [:]) }
         let layout = document.layout
         var out = layout.byteOrderMark ? "\u{feff}" : ""

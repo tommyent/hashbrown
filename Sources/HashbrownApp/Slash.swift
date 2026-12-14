@@ -37,15 +37,26 @@ struct SlashCommand {
         return formatter.string(from: date)
     }
 
+    private struct InvalidAddress: LocalizedError {
+        var errorDescription: String? { "Enter a full web address starting with https:// or http://, such as https://example.com." }
+    }
+
     static func webBlock(_ input: String, embed: Bool) throws -> MDBlock {
         let address = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard LinkCheck.isWeb(address), let url = URL(string: address), let host = url.host, !host.isEmpty,
-              HTMLSafe.allows(address, schemes: HTMLSafe.linkSchemes) else { throw URLError(.badURL) }
+        guard LinkCheck.isWeb(address), !address.contains(where: { $0.isWhitespace || $0 == "\\" }),
+              let url = URL(string: address), let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              HTMLSafe.allows(address, schemes: HTMLSafe.linkSchemes) else { throw InvalidAddress() }
         let target = url.absoluteString.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
-        let label = embed ? "Open video on \(host)" : host
+        let label = embed ? "Open on \(host)" : host
         let link = "<a href=\"\(target)\">\(label)</a>"
+        // Only these HTTPS player paths get scripts, with no same-origin privileges.
+        let parts = url.pathComponents
+        let player = url.scheme?.lowercased() == "https" && url.port == nil && parts.count == 3
+            && ((["www.youtube.com", "www.youtube-nocookie.com"].contains(host.lowercased()) && parts[1] == "embed")
+                || (host.lowercased() == "player.vimeo.com" && parts[1] == "video" && parts[2].allSatisfy(\.isNumber)))
+        let sandbox = player ? "sandbox=\"allow-scripts\"" : "sandbox"
         // The native renderer skips frames. Keep a working link alongside the embed.
-        let source = embed ? "<div>\n<iframe src=\"\(target)\" title=\"Embedded content\" sandbox></iframe>\n<p>\(link)</p>\n</div>"
+        let source = embed ? "<div>\n<iframe src=\"\(target)\" title=\"Embedded content\" \(sandbox)></iframe>\n<p>\(link)</p>\n</div>"
             : "<blockquote><strong>\(link)</strong><br>\(target)</blockquote>"
         return .html(id: UUID(), source: source)
     }

@@ -61,15 +61,46 @@ extension PageController {
         textView.needsDisplay = true
     }
 
-    /// The line `index` is on, from 1, as the gutter numbers it.
+    /// Anchor each visible block in the serialized file. A widget occupies one row even when its source spans many.
+    func markdownLineNumbers(ranges: [UUID: NSRange]?, view: NSTextView) -> [Int] {
+        let file = ranges.map { (text: rawText, ranges: $0) } ?? MarkdownSerializer.documentTextAndRanges(document)
+        let source = file.text as NSString
+        var row = 0, offset = 0, number = 1
+        var result = Array(repeating: 1, count: lineStarts.count)
+        for entry in shown.order {
+            guard let id = UUID(uuidString: entry.id), let range = file.ranges[id] else { continue }
+            while offset < range.location {
+                if source.character(at: offset) == 10 { number += 1 }
+                offset += 1
+            }
+            var visible = number
+            if entry.range.length > 0, view.textStorage?.attribute(HBKey.kind, at: entry.range.location, effectiveRange: nil) as? String == "code" {
+                visible += 1 // The opening fence isn't drawn.
+            }
+            while row < lineStarts.count && lineStarts[row] < NSMaxRange(entry.range) {
+                let start = lineStarts[row]
+                if start > entry.range.location, view.textStorage?.attribute(HBKey.shownForTag, at: start - 1, effectiveRange: nil) == nil {
+                    visible += 1
+                }
+                result[row] = visible
+                row += 1
+            }
+        }
+        return result
+    }
+
     func lineNumber(at index: Int) -> Int {
+        let row = lineIndex(at: index)
+        return sourceLines.isEmpty ? row + 1 : sourceLines[row]
+    }
+
+    fileprivate func lineIndex(at index: Int) -> Int {
         var low = 0, high = lineStarts.count - 1
-        guard high >= 0 else { return 1 }
         while low < high {
             let middle = (low + high + 1) / 2
             if lineStarts[middle] <= index { low = middle } else { high = middle - 1 }
         }
-        return low + 1
+        return low
     }
 }
 
@@ -88,7 +119,7 @@ extension HBTextView {
     /// Leave space between the numbers and the JSON triangles or Markdown change bars.
     var numberGutter: CGFloat {
         guard let page, !page.lineStarts.isEmpty else { return 0 }
-        let digits = CGFloat(String(page.lineStarts.count).count)
+        let digits = CGFloat(String(page.sourceLines.last ?? page.lineStarts.count).count)
         return ceil(digits * 7.2 * page.zoom + (page.kind == .json ? 30 * page.zoom : 34))
     }
 
@@ -108,9 +139,11 @@ extension HBTextView {
         layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, used, _, range, _ in
             guard fragment.height > 0 else { return }
             let start = layoutManager.characterIndexForGlyph(at: range.location)
-            let line = page.lineNumber(at: start)
+            let row = page.lineIndex(at: start)
             // A wrapped line's later parts get no number.
-            guard page.lineStarts[line - 1] == start else { return }
+            guard page.lineStarts[row] == start else { return }
+            let line = page.sourceLines.isEmpty ? row + 1 : page.sourceLines[row]
+            if row > 0 && !page.sourceLines.isEmpty && page.sourceLines[row - 1] == line { return }
             let value = relative && line != current ? abs(line - current) : line
             let label = NSAttributedString(string: "\(value)", attributes: number)
             let size = label.size()

@@ -5,17 +5,24 @@ import AppKit
 /// picture is, and how a row of pictures is set out.
 public enum HTMLDrawing {
     /// A line of HTML text as styled text. `size` is the body size; headings pass theirs with `bold`.
-    public static func attributed(_ runs: [HTMLRun], size: CGFloat, bold: Bool, theme: HBTheme, align: Align? = nil) -> NSAttributedString {
+    public static func attributed(_ runs: [HTMLRun], size: CGFloat, bold: Bool, theme: HBTheme, align: Align? = nil,
+                                  ink: NSColor? = nil, face: ((CGFloat, Bool, Bool, Bool) -> NSFont)? = nil) -> NSAttributedString {
         let result = NSMutableAttributedString()
         for run in runs {
             let mono = run.code || run.key
-            var font = mono
-                ? NSFont.monospacedSystemFont(ofSize: size * 0.9, weight: .regular)
-                : NSFont.systemFont(ofSize: run.script == 0 ? size : size * 0.75, weight: bold || run.bold ? .semibold : .regular)
-            if run.italic, !mono { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+            let points = size * (mono ? 0.9 : run.script == 0 ? 1 : 0.75)
+            let font: NSFont
+            if let face {
+                font = face(points, bold || run.bold, run.italic, mono)
+            } else if mono {
+                font = .monospacedSystemFont(ofSize: points, weight: .regular)
+            } else {
+                let system = NSFont.systemFont(ofSize: points, weight: bold || run.bold ? .semibold : .regular)
+                font = run.italic ? NSFontManager.shared.convert(system, toHaveTrait: .italicFontMask) : system
+            }
             var attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: run.link == nil ? (mono ? theme.codeInk : theme.ink) : theme.link
+                .foregroundColor: run.link == nil ? (mono ? theme.codeInk : ink ?? theme.ink) : theme.link
             ]
             if run.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if mono { attributes[.backgroundColor] = theme.codeBackground }

@@ -349,7 +349,10 @@ final class HTMLTextPiece: NSView, HTMLPiece {
     init(_ runs: [HTMLRun], align: Align?, heading: Int, bold: Bool, context: HTMLContext) {
         super.init(frame: .zero)
         let size = heading == 0 ? Typography.body(context.zoom) : Typography.heading(heading, zoom: context.zoom)
-        field.showLinks(HTMLDrawing.attributed(runs, size: size, bold: bold || heading > 0, theme: context.theme, align: align))
+        let ink = Typography.current.color(heading, theme: context.theme)
+        field.showLinks(HTMLDrawing.attributed(runs, size: size, bold: bold || heading > 0, theme: context.theme, align: align, ink: ink) {
+            Typography.font($0, level: heading, bold: $1, italic: $2, code: $3)
+        })
         field.openLink = { [weak context] link in context?.openLink(link) ?? false }
         if heading > 0 { field.setAccessibilityRole(.staticText); field.setAccessibilityRoleDescription("heading level \(heading)") }
         addSubview(field)
@@ -592,7 +595,7 @@ final class HTMLDetailsPiece: NSView, HTMLPiece {
 
     private func show() {
         button.attributedTitle = NSAttributedString(string: (open ? "▾ " : "▸ ") + summary, attributes: [
-            .font: NSFont.systemFont(ofSize: Typography.body(context.zoom), weight: .semibold), .foregroundColor: context.theme.ink
+            .font: Typography.font(Typography.body(context.zoom), bold: true), .foregroundColor: context.theme.ink
         ])
         // On the cell too: it's what an assistive app is handed, and it was read with no name (B8.3).
         button.setAccessibilityLabel(summary)

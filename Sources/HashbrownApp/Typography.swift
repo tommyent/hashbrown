@@ -81,6 +81,15 @@ struct Typography: Codable, Equatable {
 final class PageColumn: NSTextContainer {
     private var sections: [(start: Int, inset: CGFloat)] = []
 
+    // TextKit can wrap the inserted text before textDidChange rebuilds the outline.
+    func shiftSections(after range: NSRange, added: Int) {
+        let delta = added - range.length
+        guard delta != 0 else { return }
+        for i in sections.indices where sections[i].start > range.location {
+            sections[i].start = max(range.location, sections[i].start + delta)
+        }
+    }
+
     @MainActor func indent(_ page: PageController, enabled: Bool) {
         guard enabled || !sections.isEmpty else { return }
         var next: [(start: Int, inset: CGFloat)] = []
@@ -93,25 +102,37 @@ final class PageColumn: NSTextContainer {
                 }
             }
         }
-        let changed = sections.map(\.inset) != next.map(\.inset)
+        let changed = !sections.elementsEqual(next, by: ==)
         sections = next
         if changed { layoutManager?.textContainerChangedGeometry(self) }
     }
 
-    override func lineFragmentRect(forProposedRect proposed: NSRect, at index: Int, writingDirection: NSWritingDirection,
-                                   remaining remainingRect: NSRectPointer?) -> NSRect {
-        var line = super.lineFragmentRect(forProposedRect: proposed, at: index, writingDirection: writingDirection, remaining: remainingRect)
+    func sectionInset(at index: Int) -> CGFloat {
         var low = 0, high = sections.count
         while low < high {
             let mid = (low + high) / 2
             if sections[mid].start <= index { low = mid + 1 } else { high = mid }
         }
-        if low > 0 {
-            let inset = min(sections[low - 1].inset, max(0, line.width - 140))
-            line.origin.x += inset
-            line.size.width -= inset
-        }
+        return low == 0 ? 0 : min(sections[low - 1].inset, max(0, size.width - 140))
+    }
+
+    override func lineFragmentRect(forProposedRect proposed: NSRect, at index: Int, writingDirection: NSWritingDirection,
+                                   remaining remainingRect: NSRectPointer?) -> NSRect {
+        var line = super.lineFragmentRect(forProposedRect: proposed, at: index, writingDirection: writingDirection, remaining: remainingRect)
+        let inset = min(sectionInset(at: index), max(0, line.width - 1))
+        line.origin.x += inset
+        line.size.width -= inset
         return line
+    }
+}
+
+/// AppKit paints the code background across the column, independently of its line fragments.
+final class CodeBox: NSTextBlock {
+    override func drawBackground(withFrame frame: NSRect, in view: NSView?, characterRange range: NSRange, layoutManager: NSLayoutManager) {
+        let column = layoutManager.textContainers.first as? PageColumn
+        let inset = column?.sectionInset(at: range.location) ?? 0
+        super.drawBackground(withFrame: frame.divided(atDistance: inset, from: .minXEdge).remainder,
+                             in: view, characterRange: range, layoutManager: layoutManager)
     }
 }
 

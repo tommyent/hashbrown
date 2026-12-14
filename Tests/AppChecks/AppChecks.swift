@@ -7318,9 +7318,109 @@ import WebKit
         expect(page.saved == markdown, "and one Undo takes the whole edit back", page.saved)
     }
 
-    /// Settings: on every tab, light and dark, nothing is drawn against an edge of the window. A label cut
-    /// off on the left, a caption running out on the right or a control past the bottom all show up as ink
-    /// in the margin, where there should be nothing but the window's own colour.
+    static func checkEditorReview() {
+        let app = AppState.shared
+        let saved = app.typography
+        defer { app.typography = saved }
+        var style = Typography()
+        style.text = "Papyrus"
+        app.typography = style
+        for trait in [NSFontTraitMask.boldFontMask, .italicFontMask] {
+            let marker = trait == .boldFontMask ? "**" : "*"
+            let p = Page("hello world\n")
+            p.view.setSelectedRange(NSRange(location: 0, length: 5))
+            p.controller.toggleTrait(trait)
+            expectSaved(p, "\(marker)hello\(marker) world\n", "emphasis with a missing font face")
+            p.controller.toggleTrait(trait)
+            expectSaved(p, "hello world\n", "remove emphasis after fallback")
+            p.view.setSelectedRange(NSRange(location: 6, length: 0))
+            p.controller.toggleTrait(trait)
+            p.type("big")
+            expectSaved(p, "hello \(marker)big\(marker)world\n", "typing emphasis with a missing font face")
+        }
+        style.text = "Georgia"
+        style.headings[0].family = "Helvetica"
+        style.headings[0].ink = .link
+        style.mono = "Menlo"
+        style.lineNumbers = .absolute
+        app.typography = style
+        let p = Page("# Toptext *more* [link](abc)\n")
+        p.pressReturn(after: "Top")
+        let storage = p.view.textStorage!
+        func color(_ word: String) -> NSColor? {
+            storage.attribute(.foregroundColor, at: (storage.string as NSString).range(of: word).location, effectiveRange: nil) as? NSColor
+        }
+        expect(color("text") == p.controller.theme.ink && color("link") == p.controller.theme.link, "split heading resets ink and keeps links")
+        expectSaved(p, "# Top\n\ntext *more* [link](abc)\n", "split heading preserves inline emphasis")
+        let context = HTMLContext(baseURL: nil, theme: p.controller.theme, zoom: 1)
+        let html = HTMLTextPiece([HTMLRun(text: "a"), HTMLRun(text: "b", code: true)], align: nil, heading: 0, bold: false, context: context).field.attributedStringValue
+        let heading = HTMLTextPiece([HTMLRun(text: "h")], align: nil, heading: 1, bold: false, context: context).field.attributedStringValue
+        expect((html.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.familyName == "Georgia"
+            && (html.attribute(.font, at: 1, effectiveRange: nil) as? NSFont)?.familyName == "Menlo"
+            && (heading.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.familyName == "Helvetica"
+            && heading.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == context.theme.link, "HTML uses page, code and heading settings")
+        let lines = Page("# Top\r\n\r\n| A | B |\r\n|---|---|\r\n| a | b |\r\n\r\n```swift\r\none\r\ntwo\r\n```\r\n\r\n# Next\r\n")
+        func line(_ word: String) -> Int { lines.controller.lineNumber(at: (lines.view.string as NSString).range(of: word).location) }
+        expect(line("one") == 8 && line("two") == 9 && line("Next") == 12, "source numbers include blank lines, tables and code fences")
+        lines.type("!", after: "Top")
+        expect(line("Next") == 12, "typing keeps source line numbers")
+        for name in ["demo.swift", "demo.yaml", "demo.txt"] {
+            lines.controller.load(text: "a\nb\nc\n", filename: name, url: nil)
+            lines.controller.setEditing(true)
+            expect(line("c") == 3 && lines.view.numberGutter > 0, "numbers in \(name)")
+        }
+        for embed in [true, false] {
+            do {
+                _ = try SlashCommand.webBlock("not a URL", embed: embed)
+                expect(false, "reject malformed web address")
+            } catch { expect(error.localizedDescription.contains("https://"), "invalid address gives a useful example") }
+        }
+        func frame(_ url: String) -> String {
+            guard case .html(_, let source)? = try? SlashCommand.webBlock(url, embed: true) else { return "" }
+            return source
+        }
+        let map = frame("https://example.org/map")
+        expect(map.contains("sandbox") && !map.contains("video") && !map.contains("allow-scripts"), "generic frames have neutral text and stay restricted")
+        expect(frame("https://www.youtube-nocookie.com/embed/demo").contains("allow-scripts")
+            && frame("https://player.vimeo.com/video/123").contains("allow-scripts")
+            && !frame("https://player.vimeo.com.example.org/video/123").contains("allow-scripts")
+            && !frame("https://www.youtube.com/other").contains("allow-scripts"), "only recognized player URLs opt into scripting")
+        style = Typography()
+        style.indentSections = true
+        style.indentWidth = 8
+        app.typography = style
+        let quote = Page("#### Title\n\n> Quote text\n")
+        let bar = quote.view.quoteBars(in: NSRange(location: 0, length: quote.view.textStorage!.length)).first
+        let indent = quote.view.layoutManager!.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil).minX
+        expect(bar?.minX == quote.view.textContainerOrigin.x + indent && indent > 0, "quote bar follows section inset")
+        app.typography.indentWidth = 3
+        let long = String(repeating: "Some words that fill a line and wrap. ", count: 8)
+        let q = Page("# Top\n\nFirst " + long + "\n\n## Middle\n\nBody " + long + "\n\n# End\n\n" + long + "\n")
+        let v = q.view
+        v.isVerticallyResizable = true
+        v.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        scroll.documentView = v
+        let layout = v.layoutManager!, column = v.textContainer!
+        func position(_ word: String) -> Int { (v.string as NSString).range(of: word).location }
+        func matches() -> Bool {
+            layout.ensureLayout(for: column)
+            let section = position("Middle")..<position("End")
+            var correct = true
+            layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: column)) { rect, _, _, glyphs, _ in
+                if (rect.minX > 0.5) != section.contains(layout.characterIndexForGlyph(at: glyphs.location)) { correct = false }
+            }
+            return correct
+        }
+        expect(matches(), "section starts at heading")
+        let at = NSRange(location: position("Middle") - 1, length: 0)
+        v.setSelectedRange(at)
+        v.insertText(String(String(repeating: "Pasted words that run over several lines of the page. ", count: 10).prefix(530)), replacementRange: at)
+        expect(matches(), "wrapping before a heading after paste uses the updated section boundary")
+        v.insertText("", replacementRange: NSRange(location: at.location, length: 250))
+        expect(matches(), "cutting text above a heading keeps sections aligned")
+    }
+
     static func checkTypography() {
         let app = AppState.shared
         let old = app.typography
@@ -7357,7 +7457,7 @@ import WebKit
         expect((storage.attribute(.paragraphStyle, at: at("Text"), effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing == 8, "page spacing follows the setting")
         expect(inset("Part") > inset("Top") && inset("Text") == inset("Part") && inset("Next") == inset("Top"),
                "a heading indents its section until the next peer or parent", "\(inset("Top")) \(inset("Part")) \(inset("Text")) \(inset("Next"))")
-        expect(page.view.measure == 440 * zoom && page.view.textContainerOrigin.x == 64 && page.controller.lineNumber(at: at("Next")) == 4, "Edit has its own width and numbered lines")
+        expect(page.view.measure == 440 * zoom && page.view.textContainerOrigin.x == 64 && page.controller.lineNumber(at: at("Next")) == 7, "Edit has its own width and file line numbers")
         page.type("!", after: "here.")
         expectSaved(page, source.replacingOccurrences(of: "here.", with: "here.!"), "custom fonts preserve Markdown emphasis and the original headings")
         page.controller.setEditing(false)
@@ -10849,6 +10949,7 @@ import WebKit
             exit(workspaceHeaderPictures(to: CommandLine.arguments[flag + 1]) ? 0 : 2)
         }
         if CommandLine.arguments.contains("--editor-checks") {
+            checkEditorReview()
             checkTypography()
             checkBlocks()
             checkSlashListLooks()
@@ -11170,6 +11271,7 @@ import WebKit
         checkUndo()
         checkWatcher()
         checkReloadSaysWhatChanged()
+        checkEditorReview()
         checkTypography()
         checkSettings()
         checkHelpPage()
