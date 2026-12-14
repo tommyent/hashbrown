@@ -170,12 +170,14 @@ final class SlashList: NSView {
     var commands: [SlashCommand] = [] { didSet { needsDisplay = true } }
     var query: String?
     /// The highlighted row, or nil when only explicit-pick rows are shown and the user hasn't arrowed to one.
-    var selected: Int? = 0 {
-        didSet { revealSelection() }
+    private var highlighted: Int? = 0 { didSet { needsDisplay = true } }
+    var selected: Int? {
+        get { highlighted }
+        set { highlighted = newValue; revealSelection() }
     }
     var theme: HBTheme = .paper
     var onPick: ((Int) -> Void)?
-    static let rowHeight: CGFloat = 28
+    static let rowHeight = CommandListStyle.rowHeight
     static let width: CGFloat = 240
     var width = SlashList.width
     static let maxRows = 9
@@ -197,7 +199,7 @@ final class SlashList: NSView {
     }
 
     /// Rows in view: all of them up to nine; past that nine and a half, so the half row says there are more.
-    var capacity = CGFloat(maxRows) + 0.5 { didSet { revealSelection() } }
+    var capacity = CGFloat(maxRows) + 0.5 { didSet { if capacity != oldValue { revealSelection() } } }
     private var rowsInView: CGFloat { min(capacity, CGFloat(commands.count)) }
     private(set) var offset: CGFloat = 0
 
@@ -213,7 +215,9 @@ final class SlashList: NSView {
         guard CGFloat(commands.count) > rowsInView else { return }
         let delta = event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? Self.rowHeight : 1)
         offset = min(max(0, offset - delta), CGFloat(commands.count) - rowsInView)
-        if let selected, CGFloat(selected) < offset || CGFloat(selected + 1) > offset + rowsInView {
+        if let row = row(at: event), !commands[row].explicitPick {
+            highlighted = row
+        } else if let selected, CGFloat(selected) < offset || CGFloat(selected + 1) > offset + rowsInView {
             let nearest = CGFloat(selected) < offset ? Int(ceil(offset)) : Int(floor(offset + rowsInView)) - 1
             self.selected = commands[nearest].explicitPick ? nil : nearest
         }
@@ -226,6 +230,7 @@ final class SlashList: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .cursorUpdate], owner: self))
         setAccessibilityElement(true)
         setAccessibilityRole(.list)
         setAccessibilityLabel("Blocks matching what you typed after the slash")
@@ -238,46 +243,47 @@ final class SlashList: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let box = SafePath.rounded(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8)
+        let box = SafePath.rounded(bounds.insetBy(dx: 0.5, dy: 0.5), radius: CommandListStyle.panelRadius)
         theme.codeBackground.setFill()
         box.fill()
-        theme.rule.setStroke()
+        theme.tableLine.setStroke()
         box.stroke()
         let inside = bounds.insetBy(dx: 0, dy: 4)
         NSGraphicsContext.saveGraphicsState()
+        box.addClip()
         NSBezierPath(rect: inside).addClip()
         let firstRow = Int(offset.rounded(.down))
         for index in firstRow..<min(commands.count, firstRow + Self.maxRows + 2) {
             let frame = NSRect(x: 4, y: 4 + (CGFloat(index) - offset) * Self.rowHeight, width: bounds.width - 8, height: Self.rowHeight)
             let on = index == selected
             if on {
-                theme.accent.setFill()
-                SafePath.rounded(frame, radius: 6).fill()
+                theme.primary.setFill()
+                SafePath.rounded(frame, radius: CommandListStyle.rowRadius).fill()
             }
-            // On the accent, the page's colour: the accent is lifted to 4.5:1 against the page, so it reads both ways.
-            let ink = on ? theme.paper : theme.ink
+            let ink = on ? theme.commandInk : theme.ink
+            let symbol = on ? ink : theme.accent
             if let badge = commands[index].badge {
-                let text = NSAttributedString(string: badge.text, attributes: [.font: NSFont.systemFont(ofSize: badge.size, weight: .bold), .foregroundColor: ink])
+                let text = NSAttributedString(string: badge.text, attributes: [.font: NSFont.systemFont(ofSize: badge.size, weight: .bold), .foregroundColor: symbol])
                 let size = text.size()
                 text.draw(at: NSPoint(x: frame.minX + 8 + (18 - size.width) / 2, y: frame.midY - size.height / 2))
             } else {
                 // Heavier on the accent, where a thin glyph faded into the fill.
-                let config = NSImage.SymbolConfiguration(pointSize: 13, weight: on ? .semibold : .regular).applying(NSImage.SymbolConfiguration(paletteColors: [ink]))
+                let config = NSImage.SymbolConfiguration(pointSize: 13, weight: on ? .semibold : .regular).applying(NSImage.SymbolConfiguration(paletteColors: [symbol]))
                 if let icon = NSImage(systemSymbolName: commands[index].symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
                     icon.draw(in: NSRect(x: frame.minX + 8 + (18 - icon.size.width) / 2, y: frame.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height))
                 }
             }
             // A name too long for the row loses its end; the folder after it loses its start, so the nearest
             // folders show (whole paths as titles were all cut before the file's name: the owner, 2026-12-09).
-            func text(_ string: String, _ color: NSColor, cut: NSLineBreakMode) -> NSAttributedString {
+            func text(_ string: String, _ color: NSColor, font: NSFont, cut: NSLineBreakMode) -> NSAttributedString {
                 let style = NSMutableParagraphStyle()
                 style.lineBreakMode = cut
-                return NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: color, .paragraphStyle: style])
+                return NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
             }
-            let title = text(commands[index].title, ink, cut: .byTruncatingTail)
+            let title = text(commands[index].title, ink, font: .systemFont(ofSize: 13, weight: .medium), cut: .byTruncatingTail)
             let height = title.size().height
             let room = frame.maxX - 8 - (frame.minX + 34)
-            let detail = commands[index].detail.map { text($0, on ? ink.withAlphaComponent(0.75) : theme.muted, cut: .byTruncatingHead) }
+            let detail = commands[index].detail.map { text($0, on ? ink : theme.muted, font: .systemFont(ofSize: 12), cut: .byTruncatingHead) }
             let twin = commands.indices.contains { $0 != index && commands[$0].title == commands[index].title }
             let share = Self.share(title: title.size().width, detail: detail?.size().width, room: room, twin: twin)
             title.draw(in: NSRect(x: frame.minX + 34, y: frame.midY - height / 2, width: share.title, height: height))
@@ -306,11 +312,26 @@ final class SlashList: NSView {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    override func mouseDown(with event: NSEvent) {
+    private func row(at event: NSEvent) -> Int? {
         let point = convert(event.locationInWindow, from: nil)
-        guard bounds.insetBy(dx: 0, dy: 4).contains(point) else { return }
+        guard bounds.insetBy(dx: 0, dy: 4).contains(point) else { return nil }
         let row = Int(((point.y - 4) / Self.rowHeight + offset).rounded(.down))
-        if commands.indices.contains(row) { onPick?(row) }
+        return commands.indices.contains(row) ? row : nil
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.arrow.set() }
+
+    override func mouseMoved(with event: NSEvent) {
+        NSCursor.arrow.set()
+        // Hover must neither scroll a partly visible row nor arm @'s Create action.
+        guard let row = row(at: event), row != selected, !commands[row].explicitPick else { return }
+        highlighted = row
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let row = row(at: event) { onPick?(row) }
     }
 }
 

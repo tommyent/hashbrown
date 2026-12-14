@@ -356,12 +356,26 @@ final class Palette: ObservableObject {
     }
 }
 
+enum CommandListStyle {
+    static let rowHeight: CGFloat = 28
+    static let rowRadius: CGFloat = 11
+    static let panelRadius: CGFloat = 15
+}
+
+extension HBTheme {
+    // accentInk only promises contrast for a symbol. Rows also have text.
+    var commandInk: NSColor {
+        Self.contrast(accentInk, primary) >= 4.5 ? accentInk : Self.onHighlight(primary, page: paper, ink: ink)
+    }
+}
+
 /// The palette, drawn in the theme: the theme's accent on the selected row.
 struct PaletteView: View {
     @ObservedObject var palette: Palette
     @FocusState private var focused: Bool
+    @State private var pointerSelection: Int?
     /// Fourteen rows show at once; more scroll.
-    static let rowHeight: CGFloat = 30
+    static let rowHeight = CommandListStyle.rowHeight
     static let shownRows = 14
     /// Fewer in a short window (PaletteHost), so the list and its key line stay inside it.
     var rowsShown = PaletteView.shownRows
@@ -420,10 +434,20 @@ struct PaletteView: View {
                                 }
                         }
                     }
+                    .background {
+                        PalettePointer { index in
+                            guard rows.indices.contains(index), palette.selected != index else { return }
+                            pointerSelection = index
+                            palette.selected = index
+                        }
+                    }
                     .padding(6)
                 }
                 .frame(height: CGFloat(min(max(rows.count, 1), rowsShown)) * Self.rowHeight + 12)
-                .onChange(of: palette.selected) { _, index in if rows.indices.contains(index) { reader.scrollTo(rows[index].id) } }
+                .onChange(of: palette.selected) { _, index in
+                    defer { pointerSelection = nil }
+                    if pointerSelection != index, rows.indices.contains(index) { reader.scrollTo(rows[index].id) }
+                }
                 // A step opens on the one in use, which may be far down.
                 .onAppear { if rows.indices.contains(palette.selected) { reader.scrollTo(rows[palette.selected].id, anchor: .center) } }
                 .onChange(of: palette.steps) { _, _ in
@@ -439,10 +463,13 @@ struct PaletteView: View {
                 .frame(height: 28)
                 .accessibilityHidden(true)
         }
-        .frame(width: 560)
-        .background(color(theme.codeBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(color(theme.tableLine)))
-        .shadow(color: .black.opacity(0.3), radius: 24, y: 10)
+        .frame(idealWidth: 560, maxWidth: 560)
+        .background {
+            RoundedRectangle(cornerRadius: CommandListStyle.panelRadius, style: .continuous)
+                .fill(color(theme.codeBackground))
+                .shadow(color: .black.opacity(0.3), radius: 24, y: 10)
+        }
+        .overlay(RoundedRectangle(cornerRadius: CommandListStyle.panelRadius, style: .continuous).strokeBorder(color(theme.tableLine)))
         .environment(\.colorScheme, theme.isDark ? .dark : .light)
         .onAppear { DispatchQueue.main.async { focused = true; selectSuggestion() } }
         .onChange(of: palette.step) { _, _ in selectSuggestion() }
@@ -457,8 +484,8 @@ struct PaletteView: View {
     }
 
     private func line(_ row: Palette.Row, selected: Bool) -> some View {
-        let ink = selected ? color(theme.accentInk) : color(theme.ink)
-        let muted = selected ? color(theme.accentInk).opacity(0.8) : color(theme.muted)
+        let ink = selected ? color(theme.commandInk) : color(theme.ink)
+        let muted = selected ? ink : color(theme.muted)
         return HStack(spacing: 10) {
             Group {
                 if let paint = row.paint {
@@ -483,11 +510,52 @@ struct PaletteView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: Self.rowHeight)
-        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? color(theme.primary) : .clear))
+        .background(RoundedRectangle(cornerRadius: CommandListStyle.rowRadius, style: .circular).fill(selected ? color(theme.primary) : .clear))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([row.title, row.detail, row.opens != nil ? "opens a list" : "", row.ticked == true ? "ticked" : ""].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// Track the whole row. User scrolling changes the row under a stationary pointer, keyboard scrolling must not.
+private struct PalettePointer: NSViewRepresentable {
+    var select: (Int) -> Void
+
+    func makeNSView(context: Context) -> Tracker {
+        let view = Tracker()
+        view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .cursorUpdate], owner: view))
+        return view
+    }
+
+    func updateNSView(_ view: Tracker, context: Context) { view.select = select }
+
+    final class Tracker: NSView {
+        var select: ((Int) -> Void)?
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSScrollView.didLiveScrollNotification, object: nil)
+            if window != nil, let scroll = enclosingScrollView {
+                center.addObserver(self, selector: #selector(followPointer), name: NSScrollView.didLiveScrollNotification, object: scroll)
+            }
+        }
+
+        override func cursorUpdate(with event: NSEvent) { NSCursor.arrow.set() }
+        override func mouseMoved(with event: NSEvent) {
+            // The text views underneath also receive the event and set their I-beam.
+            DispatchQueue.main.async { [weak self] in self?.followPointer() }
+        }
+
+        @objc private func followPointer() {
+            guard let window, window.isKeyWindow else { return }
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            guard visibleRect.contains(point) else { return }
+            NSCursor.arrow.set()
+            select?(Int(point.y / CommandListStyle.rowHeight))
+        }
     }
 }
 
@@ -504,7 +572,8 @@ struct PaletteHost: View {
         GeometryReader { room in
             // The field, the key line and the margins take about 130 points; at 380 points tall the list ran
             // past the window's bottom edge (seen on m1).
-            PaletteView(palette: palette, rowsShown: max(3, min(PaletteView.shownRows, Int((room.size.height - 130) / PaletteView.rowHeight))))
+            PaletteView(palette: palette, rowsShown: max(1, min(PaletteView.shownRows, Int((room.size.height - 130) / PaletteView.rowHeight))))
+                .padding(.horizontal, 8)
                 .padding(.top, 14)
                 .frame(maxWidth: .infinity)
         }

@@ -2269,12 +2269,18 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        // The text view still receives movement through the menus and would restore its I-beam.
+        let point = convert(event.locationInWindow, from: nil)
+        if let list = page?.slashList, !list.isHidden, list.frame.contains(point) {
+            NSCursor.arrow.set()
+            setHoveredComment(nil)
+            return
+        }
         super.mouseMoved(with: event)
         guard !commentSpans.isEmpty else {
             setHoveredComment(nil)
             return
         }
-        let point = convert(event.locationInWindow, from: nil)
         setHoveredComment(commentIconHit(at: point))
     }
 

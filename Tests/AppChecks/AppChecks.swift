@@ -6885,13 +6885,13 @@ import WebKit
         }
         let faint = HBTheme.all.filter { theme in
             guard let bitmap = drawn([all[4]], selected: 0, theme: theme) else { return true }
-            let best = ink(bitmap, in: NSRect(x: 8, y: 6, width: 120, height: row - 4), against: theme.accent, over: 0).reduce(CGFloat(0)) { best, point in
+            let best = ink(bitmap, in: NSRect(x: 12, y: 6, width: 116, height: row - 4), against: theme.primary, over: 0).reduce(CGFloat(0)) { best, point in
                 let scale = CGFloat(bitmap.pixelsWide) / bitmap.size.width
-                return max(best, bitmap.colorAt(x: Int(point.x * scale), y: Int(point.y * scale)).map { HBTheme.contrast($0, theme.accent) } ?? 0)
+                return max(best, bitmap.colorAt(x: Int(point.x * scale), y: Int(point.y * scale)).map { HBTheme.contrast($0, theme.primary) } ?? 0)
             }
             return best < 4.4  // 4.5:1 as drawn; the bitmap rounds a pair at 4.51 to just under it
         }
-        expect(faint.isEmpty, "the picked row's icon and words read at 4.5:1 or better on the accent in every theme", "\(faint.map { "\($0.id) \(HBTheme.contrast($0.paper, $0.accent))" })")
+        expect(faint.isEmpty, "the picked row's icon and words read at 4.5:1 or better on the primary colour in every theme", "\(faint.map { "\($0.id) \(HBTheme.contrast($0.commandInk, $0.primary))" })")
     }
 
     /// B6.4: Go to Heading shows a long report's headings fifteen or so at a time, none cut at the bottom edge
