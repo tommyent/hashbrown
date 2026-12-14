@@ -63,8 +63,10 @@ BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APPEX/Contents/Info.plist")" == "$VERSION" \
     && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APPEX/Contents/Info.plist")" == "$BUILD" ]] \
     || fail "Support/QuickLookInfo.plist isn't version $VERSION ($BUILD), as Support/Info.plist is"
-[[ "$("$APP/Contents/Helpers/hashbrown" --version)" == "hashbrown $VERSION" ]] \
-    || fail "hashbrown --version (Sources/HashbrownCLI/main.swift) isn't $VERSION, as Support/Info.plist is"
+COMMIT="$(/usr/libexec/PlistBuddy -c 'Print :HashbrownGitCommit' "$APP/Contents/Info.plist")" || fail "the app doesn't say which commit it's built from"
+[[ "$("$APP/Contents/Helpers/hashbrown" --version)" == "hashbrown $VERSION ($COMMIT)" ]] \
+    || fail "hashbrown --version (Sources/HashbrownCLI/main.swift) isn't $VERSION ($COMMIT), as the app's Info.plist is"
+(( DRY )) || [[ "$COMMIT" == "$(git rev-parse HEAD)" ]] || fail "the app is built from $COMMIT, not the commit checked out"
 
 codesign --verify --deep --strict --verbose=2 "$APP"
 for f in "$APP" "$APP"/Contents/**/*(.ND); do   # every piece of code, so nothing unsigned by us slips in
@@ -160,7 +162,7 @@ cmp -s "$DMG" "$LATEST" || fail "$LATEST isn't the same bytes as $DMG"
 (cd dist && shasum -a 256 "${DMG:t}" > "${DMG:t}.sha256")
 cat > dist/manifest.txt <<EOF
 version: $VERSION ($BUILD)
-commit: $(git rev-parse HEAD)
+commit: $COMMIT
 sha256: $(cut -d' ' -f1 "$DMG.sha256")  ${DMG:t}
 identity: $DEVELOPER_ID
 team: $TEAM

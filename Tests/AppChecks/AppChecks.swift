@@ -10999,6 +10999,189 @@ import WebKit
         exit(2)
     }
 
+    /// The checks the full run takes by name, in its order, after the edits written out in `main`.
+    private static let named: [(name: String, run: @MainActor () -> Void)] = [
+        ("checkBlocks", checkBlocks),
+        ("checkHTML", checkHTML),
+        ("checkInlineHTML", checkInlineHTML),
+        ("checkFootnotes", checkFootnotes),
+        ("checkReferenceLinks", checkReferenceLinks),
+        ("checkHTMLEditing", checkHTMLEditing),
+        ("checkWideTables", checkWideTables),
+        ("checkWideTableReads", checkWideTableReads),
+        ("checkPinnedHeaderAfterResize", checkPinnedHeaderAfterResize),
+        ("checkTableEditStrips", checkTableEditStrips),
+        ("checkTableEditDetails", checkTableEditDetails),
+        ("checkTableEditFocus", checkTableEditFocus),
+        ("checkTableActionsListedOnce", checkTableActionsListedOnce),
+        ("checkTableCellsFocusAndCount", checkTableCellsFocusAndCount),
+        ("checkDiagramArrowheads", checkDiagramArrowheads),
+        ("checkArrowheadsAtTheDestination", checkArrowheadsAtTheDestination),
+        ("checkFlowchartLaysOut", checkFlowchartLaysOut),
+        ("checkDiagramKinds", checkDiagramKinds),
+        ("checkSourceEditorsApply", checkSourceEditorsApply),
+        ("checkDiagramFollowsTyping", checkDiagramFollowsTyping),
+        ("checkInlineMathIsRead", checkInlineMathIsRead),
+        ("checkJSONBarFits", checkJSONBarFits),
+        ("checkBrokenJSONSaysWhere", checkBrokenJSONSaysWhere),
+        ("checkJSONFolds", checkJSONFolds),
+        ("checkJSONLinesReadable", checkJSONLinesReadable),
+        ("checkOpenedURLsRoute", checkOpenedURLsRoute),
+        ("checkWindowsTabAlike", checkWindowsTabAlike),
+        ("checkDetailsStayOpen", checkDetailsStayOpen),
+        ("checkHTMLBlocksNamed", checkHTMLBlocksNamed),
+        ("checkMissingPicturePlaceholder", checkMissingPicturePlaceholder),
+        ("checkWebImagesOffHidesFetchedOnes", checkWebImagesOffHidesFetchedOnes),
+        ("checkMatchSystemTakesBackTheWindowsLook", checkMatchSystemTakesBackTheWindowsLook),
+        ("checkIncremental", checkIncremental),
+        ("checkUndo", checkUndo),
+        ("checkWatcher", checkWatcher),
+        ("checkReloadSaysWhatChanged", checkReloadSaysWhatChanged),
+        ("checkEditorReview", checkEditorReview),
+        ("checkTypography", checkTypography),
+        ("checkSettings", checkSettings),
+        ("checkHelpPage", checkHelpPage),
+        ("checkKnowsItOpensMarkdown", checkKnowsItOpensMarkdown),
+        ("checkWorkspaceFieldNamed", checkWorkspaceFieldNamed),
+        ("checkSaveWorkspaceSheet", checkSaveWorkspaceSheet),
+        ("checkStartPane", checkStartPane),
+        ("checkStartWindow", checkStartWindow),
+        ("checkViewPill", checkViewPill),
+        ("checkPaintBox", checkPaintBox),
+        ("checkPalette", checkPalette),
+        ("checkWordCount", checkWordCount),
+        ("checkSpellChecking", checkSpellChecking),
+        ("checkAtLinks", checkAtLinks),
+        ("checkAtCreateAndLink", checkAtCreateAndLink),
+        ("checkFindFloats", checkFindFloats),
+        ("checkTopBar", checkTopBar),
+        ("checkAClosedTabLetsGo", checkAClosedTabLetsGo),
+        ("checkHistoryBeside", checkHistoryBeside),
+        ("checkPageFollowsItsDocument", checkPageFollowsItsDocument),
+        ("checkALinkOpensItsFile", checkALinkOpensItsFile),
+        ("checkTabsInSidebar", checkTabsInSidebar),
+        ("checkNewFile", checkNewFile),
+        ("checkNewFileOpensInOwnTab", checkNewFileOpensInOwnTab),
+        ("checkReopenClosedTab", checkReopenClosedTab),
+        ("checkWorkspaceSwitcher", checkWorkspaceSwitcher),
+        ("checkPinnedFiles", checkPinnedFiles),
+        ("checkTemplates", checkTemplates),
+        ("checkTableCells", checkTableCells),
+        ("checkFactSheetTableSource", checkFactSheetTableSource),
+        ("checkCopyMarkdown", checkCopyMarkdown),
+        ("checkCopyLocation", checkCopyLocation),
+        ("checkHeadingNavigation", checkHeadingNavigation),
+        ("checkHeadingPickerShowsMore", checkHeadingPickerShowsMore),
+        ("checkSlashListLooks", checkSlashListLooks),
+        ("checkFindReplace", checkFindReplace),
+        ("checkScrolledHeadingNavigation", checkScrolledHeadingNavigation),
+        ("checkTableCommandReturn", checkTableCommandReturn),
+        ("checkReadTableNeverChanges", checkReadTableNeverChanges),
+        ("checkTableControlsAndPaste", checkTableControlsAndPaste),
+        ("checkSplitMarkers", checkSplitMarkers),
+        ("checkSourcePaneColours", checkSourcePaneColours),
+        ("checkMermaidSourceTyping", checkMermaidSourceTyping),
+        ("checkCalloutTyping", checkCalloutTyping),
+        ("checkSourceEditorsSave", checkSourceEditorsSave),
+        ("checkJSON", checkJSON),
+        ("checkHTMLFile", checkHTMLFile),
+        ("checkHTMLWebKit", checkHTMLWebKit),
+        ("checkSidebarFolders", checkSidebarFolders),
+        ("checkThePageLetsOldBlocksGo", checkThePageLetsOldBlocksGo),
+        ("checkADeletedBlocksViewGoes", checkADeletedBlocksViewGoes),
+        ("checkUnreadMarks", checkUnreadMarks),
+        ("checkSidebarKeepsFileScrollOnSelection", checkSidebarKeepsFileScrollOnSelection),
+        ("checkSidebarScrollInDocumentWindow", checkSidebarScrollInDocumentWindow),
+        ("checkOutlineResize", checkOutlineResize),
+        ("checkTabRow", checkTabRow),
+        ("checkTheTabsScroll", checkTheTabsScroll),
+        ("checkSidebarColumn", checkSidebarColumn),
+        ("checkOutlineSplitsByContent", checkOutlineSplitsByContent),
+        ("checkSidebarOffersFolderAndKinds", checkSidebarOffersFolderAndKinds),
+        ("checkSearchInFiles", checkSearchInFiles),
+        ("checkLinksToALine", checkLinksToALine),
+        ("checkNarrowPage", checkNarrowPage),
+        ("checkGitRunsNoRepositoryProgram", checkGitRunsNoRepositoryProgram),
+        ("checkHistoryListsMerges", checkHistoryListsMerges),
+        ("checkHistoryOpensEveryVersion", checkHistoryOpensEveryVersion),
+        ("checkHistoryBaseLetsGo", checkHistoryBaseLetsGo),
+        ("checkHistoryBaseTransitions", checkHistoryBaseTransitions),
+        ("checkEditCardsAreNeverEmpty", checkEditCardsAreNeverEmpty),
+        ("checkWholeBlockCards", checkWholeBlockCards),
+        ("checkAddedBlockShownOnce", checkAddedBlockShownOnce),
+        ("checkRemovalMarkedWhereItWas", checkRemovalMarkedWhereItWas),
+        ("checkChangesMarkedWhereTheyAre", checkChangesMarkedWhereTheyAre),
+        ("checkComparePane", checkComparePane),
+        ("checkHistoryWording", checkHistoryWording),
+        ("checkHistoryFollowsANewCommit", checkHistoryFollowsANewCommit),
+        ("checkHistoryOpensOnOneCommit", checkHistoryOpensOnOneCommit),
+        ("checkVersionHistory", checkVersionHistory),
+        ("checkSidebarLetsGo", checkSidebarLetsGo),
+        ("checkWatchPassesOverBuilds", checkWatchPassesOverBuilds),
+        ("checkCommentsHidden", checkCommentsHidden),
+        ("checkCommentMarks", checkCommentMarks),
+        ("checkCommentAdd", checkCommentAdd),
+        ("checkCommentReplyAndResolve", checkCommentReplyAndResolve),
+        ("checkCommentsStripped", checkCommentsStripped),
+        ("checkCommentReviewFixes", checkCommentReviewFixes),
+        ("checkCommentLineStartShield", checkCommentLineStartShield),
+        ("checkCommentIconClick", checkCommentIconClick),
+        ("checkCommentParagraphSpacing", checkCommentParagraphSpacing),
+    ]
+
+    /// What `--only` runs: those, and the ones the full run has elsewhere or not at all.
+    private static let runnable = named + [
+        ("checkUpdateChoiceCarriesOver", checkUpdateChoiceCarriesOver),
+        ("checkRandomEdits", checkRandomEdits),
+        ("checkPerformance", checkPerformance),
+    ]
+
+    /// `--only checkUndo [checkTableCells …]`: those checks alone, in the order given.
+    private static func only(_ names: [String]) -> Bool {
+        let unknown = names.filter { name in !runnable.contains { $0.name == name } }
+        guard !names.isEmpty, unknown.isEmpty else {
+            print("no check named \(unknown.joined(separator: ", ")); --only takes one or more of:\n" + runnable.map(\.name).sorted().joined(separator: "\n"))
+            return false
+        }
+        for name in names { runnable.first { $0.name == name }?.run() }
+        return true
+    }
+
+    /// Select All and a keystroke on a 1 MB page, each under a budget, so a feature that adds work to every
+    /// selection change or edit fails here: a word count that recounted on each did (377 ms on Select All), and
+    /// only a probe written by hand found it. Not in the full run, which is built without optimization:
+    ///   OPT=-O scripts/check.sh --only checkPerformance
+    static func checkPerformance() {
+        guard !_isDebugAssertConfiguration() else {
+            return expect(false, "the budgets are for an optimized build: OPT=-O scripts/check.sh --only checkPerformance")
+        }
+        func median(_ times: Int, _ body: () -> Void) -> Double {
+            (0..<times).map { _ in
+                let start = DispatchTime.now().uptimeNanoseconds
+                autoreleasepool(invoking: body)
+                return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+            }.sorted()[times / 2]
+        }
+        func hold(_ took: Double, under budget: Double, _ label: String) {
+            expect(took < budget, label + String(format: ": %.1f ms, budget %.0f ms", took, budget))
+        }
+        let section = "## Section\n\n" + String(repeating: "An agent writes a **report** with a [link](notes.md) and `code` in it. ", count: 6)
+            + "\n\n- one item\n- another item\n\n"
+        let page = Page(String(repeating: section, count: 1_048_576 / section.utf8.count + 1) + "The end.\n")
+        let shown = AppState.shared.showWordCount
+        defer { AppState.shared.showWordCount = shown }
+        for counting in [false, true] {
+            AppState.shared.showWordCount = counting
+            let with = counting ? "with the word count shown" : "with the word count hidden"
+            hold(median(5) {
+                page.view.setSelectedRange(NSRange(location: 0, length: 0))
+                page.view.selectAll(nil)
+            }, under: 40, "Select All on a 1 MB page, \(with)")
+            page.view.setSelectedRange(NSRange(location: (page.view.string as NSString).range(of: "The end").location, length: 0))
+            hold(median(15) { page.type("x") }, under: 250, "a keystroke on a 1 MB page, \(with)")
+        }
+    }
+
     static func main() {
         setbuf(stdout, nil)
         moveToOwnHome()
@@ -11020,6 +11203,9 @@ import WebKit
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--workspace-header-pictures"), CommandLine.arguments.count > flag + 1 {
             exit(workspaceHeaderPictures(to: CommandLine.arguments[flag + 1]) ? 0 : 2)
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--only") {
+            exit(only(Array(CommandLine.arguments[(flag + 1)...])) ? (failures == 0 ? 0 : 1) : 2)
         }
         if CommandLine.arguments.contains("--editor-checks") {
             checkEditorReview()
@@ -11308,132 +11494,7 @@ import WebKit
         source.undo(nil)
         expect(source.string == "B" && source.undoManager?.canUndo == false, "the Markdown pane's undo can't reach text the page replaced", source.string)
 
-        checkBlocks()
-        checkHTML()
-        checkInlineHTML()
-        checkFootnotes()
-        checkReferenceLinks()
-        checkHTMLEditing()
-        checkWideTables()
-        checkWideTableReads()
-        checkPinnedHeaderAfterResize()
-        checkTableEditStrips()
-        checkTableEditDetails()
-        checkTableEditFocus()
-        checkTableActionsListedOnce()
-        checkTableCellsFocusAndCount()
-        checkDiagramArrowheads()
-        checkArrowheadsAtTheDestination()
-        checkFlowchartLaysOut()
-        checkDiagramKinds()
-        checkSourceEditorsApply()
-        checkDiagramFollowsTyping()
-        checkInlineMathIsRead()
-        checkJSONBarFits()
-        checkBrokenJSONSaysWhere()
-        checkJSONFolds()
-        checkJSONLinesReadable()
-        checkOpenedURLsRoute()
-        checkWindowsTabAlike()
-        checkDetailsStayOpen()
-        checkHTMLBlocksNamed()
-        checkMissingPicturePlaceholder()
-        checkWebImagesOffHidesFetchedOnes()
-        checkMatchSystemTakesBackTheWindowsLook()
-        checkIncremental()
-        checkUndo()
-        checkWatcher()
-        checkReloadSaysWhatChanged()
-        checkEditorReview()
-        checkTypography()
-        checkSettings()
-        checkHelpPage()
-        checkKnowsItOpensMarkdown()
-        checkWorkspaceFieldNamed()
-        checkSaveWorkspaceSheet()
-        checkStartPane()
-        checkStartWindow()
-        checkViewPill()
-        checkPaintBox()
-        checkPalette()
-        checkWordCount()
-        checkSpellChecking()
-        checkAtLinks()
-        checkAtCreateAndLink()
-        checkFindFloats()
-        checkTopBar()
-        checkAClosedTabLetsGo()
-        checkHistoryBeside()
-        checkPageFollowsItsDocument()
-        checkALinkOpensItsFile()
-        checkTabsInSidebar()
-        checkNewFile()
-        checkNewFileOpensInOwnTab()
-        checkReopenClosedTab()
-        checkWorkspaceSwitcher()
-        checkPinnedFiles()
-        checkTemplates()
-        checkTableCells()
-        checkFactSheetTableSource()
-        checkCopyMarkdown()
-        checkCopyLocation()
-        checkHeadingNavigation()
-        checkHeadingPickerShowsMore()
-        checkSlashListLooks()
-        checkFindReplace()
-        checkScrolledHeadingNavigation()
-        checkTableCommandReturn()
-        checkReadTableNeverChanges()
-        checkTableControlsAndPaste()
-        checkSplitMarkers()
-        checkSourcePaneColours()
-        checkMermaidSourceTyping()
-        checkCalloutTyping()
-        checkSourceEditorsSave()
-        checkJSON()
-        checkHTMLFile()
-        checkHTMLWebKit()
-        checkSidebarFolders()
-        checkThePageLetsOldBlocksGo()
-        checkADeletedBlocksViewGoes()
-        checkUnreadMarks()
-        checkSidebarKeepsFileScrollOnSelection()
-        checkSidebarScrollInDocumentWindow()
-        checkOutlineResize()
-        checkTabRow()
-        checkTheTabsScroll()
-        checkSidebarColumn()
-        checkOutlineSplitsByContent()
-        checkSidebarOffersFolderAndKinds()
-        checkSearchInFiles()
-        checkLinksToALine()
-        checkNarrowPage()
-        checkGitRunsNoRepositoryProgram()
-        checkHistoryListsMerges()
-        checkHistoryOpensEveryVersion()
-        checkHistoryBaseLetsGo()
-        checkHistoryBaseTransitions()
-        checkEditCardsAreNeverEmpty()
-        checkWholeBlockCards()
-        checkAddedBlockShownOnce()
-        checkRemovalMarkedWhereItWas()
-        checkChangesMarkedWhereTheyAre()
-        checkComparePane()
-        checkHistoryWording()
-        checkHistoryFollowsANewCommit()
-        checkHistoryOpensOnOneCommit()
-        checkVersionHistory()
-        checkSidebarLetsGo()
-        checkWatchPassesOverBuilds()
-        checkCommentsHidden()
-        checkCommentMarks()
-        checkCommentAdd()
-        checkCommentReplyAndResolve()
-        checkCommentsStripped()
-        checkCommentReviewFixes()
-        checkCommentLineStartShield()
-        checkCommentIconClick()
-        checkCommentParagraphSpacing()
+        for check in named { check.run() }
 
         // The run kept to its own home folder (see `moveToOwnHome`). Last, so it sees what every check wrote.
         let home = FileManager.default.homeDirectoryForCurrentUser
