@@ -44,10 +44,12 @@ Markdown markers become page structure as you type: `#` and a space start a head
 
 The **Insert** menu and the plus button add pictures, tables, code blocks, diagrams, formulas, dividers, and callouts. Type `/` on an empty line to see the list. Scroll and click a row, or type to narrow the list, choose with the arrow keys, and press Return.
 
+Press Escape in a code block or callout to continue below it. Return does the same at the end of a code block or while editing a callout. Use Shift-Return for another line inside either block. To insert a command between two callouts, click the gap and type `/`.
+
 - `/h1` through `/h6` start headings. `/today` inserts the local date as YYYY-MM-DD. `/date` opens a calendar.
 - `/link` opens the link dialog. Use `/file` or **Link to File…** in the `@` list to choose a file anywhere on your Mac.
 - `/page` creates a Markdown file and inserts a link to it. Undo removes the link and leaves the file in place.
-- `/bookmark` makes an HTML link card. `/embed` writes a sandboxed HTML frame and a link. Enter a full address including `https://` or `http://`. Hashbrown shows the link and leaves the frame inactive. For video, paste the HTTPS player address from the site's embed code. In an external HTML viewer, frames for `www.youtube.com/embed/`, `www.youtube-nocookie.com/embed/` and `player.vimeo.com/video/` can run scripts and use the player's own storage. Other frames keep scripts disabled.
+- `/bookmark` makes an HTML link card. Enter a full address including `https://` or `http://`.
 
 Drop or paste a picture to place it on the page. Hashbrown copies it into `images/` beside the page unless it is already in the page's folder, its repository, or a sidebar folder. A dropped file becomes a link. A pasted web address becomes a link named for the page's title, or links the selected text. Pasted Markdown with structure arrives as blocks.
 

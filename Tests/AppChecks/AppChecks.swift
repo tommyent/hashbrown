@@ -337,20 +337,37 @@ import WebKit
         // The slash list: what's typed after / narrows it, and Return makes the first match.
         expectSaved(typed(["/", "h", "2", "\n", "Head"]), "## Head\n", "/h2 and Return starts a second-level heading")
         expectSaved(typed(["/", "h6", "\n", "Small"]), "###### Small\n", "/h6 starts a sixth-level heading")
+        expectSaved(typed(["/", "code", "\n", "a", "\n", "/", "h2", "\n", "Next"]),
+                    "```\na\n```\n\n## Next\n", "Return at the end of code lets the next slash start a heading")
+        let snippet = typed(["/", "code", "\n", "a/b"])
+        caret(snippet, "a/b", offset: 1)
+        press(snippet, #selector(NSResponder.cancelOperation(_:)))
+        snippet.type("/")
+        expect(snippet.controller.slashList?.isHidden == false && snippet.saved == "```\na/b\n```\n\n/\n",
+               "Escape from inside code leaves it intact and opens the next line for a command", snippet.saved)
+        let gap = Page("> [!IMPORTANT]\n> First\n\n> [!WARNING]\n> Last\n")
+        if let first = gap.controller.shown.order.first {
+            gap.view.setSelectedRange(NSRange(location: NSMaxRange(first.range), length: 0))
+            gap.type("/")
+            gap.type("caution")
+            press(gap, #selector(NSResponder.insertNewline(_:)))
+        }
+        expectSaved(gap, "> [!IMPORTANT]\n> First\n\n> [!CAUTION]\n> Write here.\n\n> [!WARNING]\n> Last\n",
+                    "a slash between callouts inserts in the gap")
         expectSaved(typed(["/", "today", "\n"]), SlashCommand.dateText(Date()) + "\n", "/today inserts the local calendar date")
-        for name in ["link", "file", "bookmark", "embed", "page", "date"] {
+        for name in ["link", "file", "bookmark", "page", "date"] {
             expect(SlashCommand.matching(name).first?.title.lowercased().contains(name) == true, "/\(name) finds its command")
         }
-        expect((try? SlashCommand.webBlock("javascript:alert(1)", embed: true)) == nil, "embeds require a web address")
-        for embed in [false, true] {
+        expect((try? SlashCommand.bookmark("javascript:alert(1)")) == nil, "bookmarks require a web address")
+        do {
             let address = "https://example.org/view?a=1&b=2"
-            guard let block = try? SlashCommand.webBlock(address, embed: embed) else { return expect(false, "web block accepted") }
+            guard let block = try? SlashCommand.bookmark(address) else { return expect(false, "web block accepted") }
             let page = Page("")
             _ = page.controller.insert([block])
             let saved = page.saved
             let reopened = Page(saved + "\nAfter\n")
             reopened.type("!", after: "After")
-            expect(saved.contains("a=1&amp;b=2") && saved.contains("<iframe") == embed && reopened.saved == saved + "\nAfter!\n", "web block survives a save", reopened.saved)
+            expect(saved.contains("a=1&amp;b=2") && saved.contains("<blockquote>") && reopened.saved == saved + "\nAfter!\n", "web block survives a save", reopened.saved)
         }
         let noFiles = typed(["@"])
         expect(noFiles.controller.slashList?.commands.last?.title == "Link to File…" && noFiles.controller.slashList?.selected == nil, "bare @ offers a file picker without hijacking Return")
@@ -1668,11 +1685,9 @@ import WebKit
             expect(false, "the block and its two pictures are on the page to click", "\(String(describing: block(clicked)?.superview)) \(block(clicked).map { pictures(in: $0).count } ?? -1)")
         }
 
-        // The slash list: /html offers plain HTML and the four things people reach for it to do, each
-        // inserted ready-made, open in its editor with the part to type over selected.
-        expect(SlashCommand.matching("html").map(\.title) == ["HTML", "Centered Text", "Picture with a Size", "Folding Section", "Picture Grid"]
+        expect(SlashCommand.matching("html").map(\.title) == ["HTML", "Centered Text", "Folding Section"]
                && SlashCommand.matching("details").first?.title == "Folding Section" && SlashCommand.matching("center").first?.title == "Centered Text",
-               "/html lists HTML, centered text, a sized picture, a folding section and a picture grid", "\(SlashCommand.matching("html").map(\.title))")
+               "/html lists HTML, centered text, and a folding section", "\(SlashCommand.matching("html").map(\.title))")
         for item in Insertable.htmlBlocks {
             guard let template = item.template else { expect(false, "\(item.title) has HTML to insert"); continue }
             let made = Page("Keep.\n")
@@ -7236,6 +7251,19 @@ import WebKit
         page.view.undoManager?.undo()
         finishQueuedWork()
         expect(page.saved == "Before.\n\n> [!NOTE]\n> Mind the gap.\n\nAfter.\n", "and the typing is one step to undo", page.saved)
+        for command in [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:))] {
+            draw()
+            guard let field = body(), window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
+                return expect(false, "the callout can be edited again")
+            }
+            editor.doCommand(by: command)
+            finishQueuedWork()
+            expect(window.firstResponder === page.view && page.controller.caretOnEmptyLine,
+                   "Return and Escape move the caret below the callout")
+        }
+        page.type("/")
+        expect(page.controller.slashList?.isHidden == false && page.saved == "Before.\n\n> [!NOTE]\n> Mind the gap.\n\n/\n\nAfter.\n",
+               "the next slash opens outside the callout, before the following text", page.saved)
     }
 
     /// An HTML block's and a diagram's source, typed in and saved without Apply: as with a cell, the window says
@@ -7389,28 +7417,11 @@ import WebKit
             lines.controller.setEditing(true)
             expect(line("c") == 3 && lines.view.numberGutter > 0, "numbers in \(name)")
         }
-        for embed in [true, false] {
-            do {
-                _ = try SlashCommand.webBlock("not a URL", embed: embed)
-                expect(false, "reject malformed web address")
-            } catch { expect(error.localizedDescription.contains("https://"), "invalid address gives a useful example") }
-        }
-        func frame(_ url: String) -> String {
-            guard case .html(_, let source)? = try? SlashCommand.webBlock(url, embed: true) else { return "" }
-            return source
-        }
-        let map = frame("https://example.org/map")
-        expect(map.contains("sandbox") && !map.contains("video") && !map.contains("allow-scripts"), "generic frames have neutral text and stay restricted")
-        let permissions = "sandbox=\"allow-scripts allow-same-origin\""
-        expect(frame("https://www.youtube-nocookie.com/embed/demo").contains(permissions)
-            && frame("https://www.youtube.com/embed/a_B-123?start=10").contains(permissions)
-            && frame("https://player.vimeo.com/video/123").contains(permissions)
-            && !frame("https://www.youtube.com/embed/..").contains("allow-scripts")
-            && !frame("https://www.youtube.com/embed/%2e%2e").contains("allow-scripts")
-            && !frame("https://www.youtube.com:8080/embed/demo").contains("allow-scripts")
-            && !frame("https://player.vimeo.com.example.org/video/123").contains("allow-scripts")
-            && !frame("https://www.youtube.com/other").contains("allow-scripts"), "only recognized player URLs opt into scripting")
-        expect(!frame("https://%3Ctag%3E.com").contains("<tag>"), "a pasted host cannot add HTML to a link label")
+        do {
+            _ = try SlashCommand.bookmark("not a URL")
+            expect(false, "reject malformed web address")
+        } catch { expect(error.localizedDescription.contains("https://"), "invalid address gives a useful example") }
+        expect((try? SlashCommand.bookmark("https://%3Ctag%3E.com")) == nil, "a pasted host cannot add HTML to a link label")
         style = Typography()
         style.indentSections = true
         style.indentWidth = 8

@@ -38,7 +38,7 @@ enum BlockStyle: Equatable {
 /// A block the Insert menu adds under the caret's block.
 enum Insertable: String, CaseIterable, Identifiable {
     case image, table, code, diagram, math, divider, note, tip, important, warning, caution
-    case html, centered, sizedPicture, folding, pictureGrid
+    case html, centered, folding
 
     var id: String { rawValue }
 
@@ -53,9 +53,7 @@ enum Insertable: String, CaseIterable, Identifiable {
         case .note, .tip, .important, .warning, .caution: rawValue.capitalized + " Callout"
         case .html: "HTML"
         case .centered: "Centered Text"
-        case .sizedPicture: "Picture with a Size"
         case .folding: "Folding Section"
-        case .pictureGrid: "Picture Grid"
         }
     }
 
@@ -74,9 +72,7 @@ enum Insertable: String, CaseIterable, Identifiable {
         case .caution: "exclamationmark.octagon"
         case .html: "chevron.left.slash.chevron.right"
         case .centered: "text.aligncenter"
-        case .sizedPicture: "photo.badge.plus"
         case .folding: "chevron.down.square"
-        case .pictureGrid: "square.grid.2x2"
         }
     }
 
@@ -86,10 +82,7 @@ enum Insertable: String, CaseIterable, Identifiable {
         switch self {
         case .html: ("<p>\n  HTML here\n</p>", "HTML here")
         case .centered: ("<p align=\"center\">Centered text</p>", "Centered text")
-        case .sizedPicture: ("<img src=\"picture.png\" alt=\"What it shows\" width=\"400\">", "picture.png")
         case .folding: ("<details>\n<summary>Title</summary>\n\nWhat's folded away. Markdown works here.\n\n</details>", "Title")
-        case .pictureGrid:
-            ("<table>\n  <tr>\n    <td width=\"50%\"><img src=\"one.png\" alt=\"One\" width=\"100%\"></td>\n    <td width=\"50%\"><img src=\"two.png\" alt=\"Two\" width=\"100%\"></td>\n  </tr>\n</table>", "one.png")
         default: nil
         }
     }
@@ -97,7 +90,7 @@ enum Insertable: String, CaseIterable, Identifiable {
     /// Callouts and HTML sit in submenus of their own.
     static let blocks: [Insertable] = [.image, .table, .code, .diagram, .math, .divider]
     static let callouts: [Insertable] = [.note, .tip, .important, .warning, .caution]
-    static let htmlBlocks: [Insertable] = [.html, .centered, .sizedPicture, .folding, .pictureGrid]
+    static let htmlBlocks: [Insertable] = [.html, .centered, .folding]
 }
 
 extension PageController {
@@ -167,6 +160,51 @@ extension PageController {
         storage.replaceCharacters(in: at, with: PageRenderer.separator(theme: theme, zoom: zoom))
         textView.didChangeText()
         textView.setSelectedRange(NSRange(location: at.location + 1, length: 0))
+    }
+
+    /// A new widget already has a blank line below it. After a reload its neighbour may be right beside it.
+    func typeBelowBlock(endingAt end: Int) {
+        guard editing, let textView, let storage = textView.textStorage, end <= storage.length else { return }
+        if isBreak(end, in: storage), onEmptyLine(end + 1, in: storage) {
+            textView.setSelectedRange(NSRange(location: end + 1, length: 0))
+        } else {
+            textView.setSelectedRange(NSRange(location: end, length: 0))
+            lineAfter()
+        }
+        textView.typingAttributes = PageRenderer.typing(level: 0, quote: false, theme: theme, zoom: zoom)
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
+    /// Return leaves at the end, Escape from anywhere. Empty code has one invisible character.
+    func leaveCode(atEndOnly: Bool = false) -> Bool {
+        guard editing, kind == .markdown, let textView, let storage = textView.textStorage else { return false }
+        let caret = textView.selectedRange()
+        guard caret.length == 0, let entry = shown.order.first(where: { $0.range.location <= caret.location && caret.location <= NSMaxRange($0.range) }),
+              entry.range.location < storage.length,
+              storage.attribute(HBKey.kind, at: entry.range.location, effectiveRange: nil) as? String == "code" else { return false }
+        let end = NSMaxRange(entry.range)
+        if atEndOnly, caret.location != end {
+            let tail = NSRange(location: caret.location, length: end - caret.location)
+            guard tail.length == 1, (storage.string as NSString).substring(with: tail) == PageRenderer.emptyCode else { return false }
+        }
+        typeBelowBlock(endingAt: end)
+        return true
+    }
+
+    /// Open a line only when the slash is typed. A click alone must leave the document untouched.
+    func prepareSlashLine(at: Int) -> Bool {
+        guard let textView, let storage = textView.textStorage else { return false }
+        func widget(_ index: Int) -> Bool {
+            index >= 0 && index < storage.length && storage.attribute(HBKey.kind, at: index, effectiveRange: nil) as? String == "widget"
+                && storage.attribute(HBKey.part, at: index, effectiveRange: nil) == nil
+        }
+        if widget(at - 1) {
+            typeBelowBlock(endingAt: at)
+        } else if widget(at), at == 0 || isBreak(at - 1, in: storage) {
+            lineAfter()
+            textView.setSelectedRange(NSRange(location: at, length: 0))
+        }
+        return caretOnEmptyLine
     }
 
     // MARK: Paragraph, heading, list, quote, code
@@ -479,7 +517,7 @@ extension PageController {
             lineAfter()
             textView?.displayIfNeeded()
             widgets.liveViews.compactMap { $0 as? CalloutBlockView }.first { $0.blockID == id }?.focusBody()
-        case .html, .centered, .sizedPicture, .folding, .pictureGrid:
+        case .html, .centered, .folding:
             // Ready-made, and open in its editor with the part to type over selected.
             guard let template = item.template else { return }
             let id = UUID()

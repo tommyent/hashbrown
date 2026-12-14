@@ -248,6 +248,26 @@ final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDel
     var onDone: (() -> Void)?
     private var typing = false
 
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard command == #selector(NSResponder.insertNewline(_:)) || command == #selector(NSResponder.cancelOperation(_:)),
+              let pageView = superview as? HBTextView, let blockID else { return false }
+        if command == #selector(NSResponder.insertNewline(_:)),
+           NSApp.currentEvent?.modifierFlags.intersection([.shift, .option]).isEmpty == false {
+            textView.insertText("\n", replacementRange: textView.selectedRange())
+            return true
+        }
+        guard window?.makeFirstResponder(pageView) == true else { return false }
+        // Finishing the field can queue a rebuild. Locate the callout on the redrawn page.
+        RunLoop.main.perform(inModes: [.default]) { [weak pageView] in
+            MainActor.assumeIsolated {
+                guard let pageView, pageView.window?.firstResponder === pageView, let page = pageView.page,
+                      let range = page.shown.order.first(where: { $0.id == blockID.uuidString })?.range else { return }
+                page.typeBelowBlock(endingAt: NSMaxRange(range))
+            }
+        }
+        return true
+    }
+
     /// The document takes what's typed, now: see `PageController.typed`.
     func controlTextDidChange(_ obj: Notification) {
         guard body.isEditable, onChange != nil else { return }

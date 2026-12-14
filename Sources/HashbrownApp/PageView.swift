@@ -1425,6 +1425,7 @@ final class PageController: ObservableObject {
         let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
         let kindHere = storage.length > 0 ? storage.attribute(HBKey.kind, at: min(range.location, storage.length - 1), effectiveRange: nil) as? String : nil
         let kindBefore = range.location > 0 ? storage.attribute(HBKey.kind, at: range.location - 1, effectiveRange: nil) as? String : nil
+        if !shift, kindHere == "code" || kindBefore == "code", leaveCode(atEndOnly: true) { return true }
         if !shift, kindBefore == "list" || kindHere == "list" {
             return listReturn(range, storage: storage, textView: textView)
         }
@@ -2345,6 +2346,15 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             ?? (washedID.flatMap { page?.wasTransientlyClosed($0, by: event.eventNumber) == true ? $0 : nil })
         let clickedLink = washedID != nil && hasLink(at: clickPoint)
         super.mouseDown(with: event)
+        // TextKit picks the side of a wide attachment by x, even when the click was in the gap below it.
+        if page?.editing == true, event.clickCount == 1, selectedRange().length == 0 {
+            let at = selectedRange().location
+            if let frame = widgetFrame(at: at), clickPoint.y >= frame.maxY {
+                setSelectedRange(NSRange(location: at + 1, length: 0))
+            } else if at > 0, let frame = widgetFrame(at: at - 1), clickPoint.y < frame.minY {
+                setSelectedRange(NSRange(location: at - 1, length: 0))
+            }
+        }
         if let washedID, !clickedLink, selectedRange().length == 0 {
             if wasOpenCommentID == washedID {
                 page?.closeCommentPopover()
@@ -2835,10 +2845,12 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         if let text = string as? String, let page {
             let range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
             if range.length == 0, text == " ", page.typedMarker(before: range.location) { return }
-            if text == "/", range == selectedRange(), page.editing, page.kind == .markdown, page.caretOnEmptyLine {
+            if text == "/", range.length == 0, range == selectedRange(), page.editing, page.kind == .markdown,
+               page.prepareSlashLine(at: range.location) {
                 // The slash is typed, and a list of blocks opens under it that the next letters narrow (Slash.swift).
-                super.insertText(string, replacementRange: replacementRange)
-                page.beginSlash(at: range.location)
+                let start = selectedRange()
+                super.insertText(string, replacementRange: start)
+                page.beginSlash(at: start.location)
                 return
             }
             if text == "@", range == selectedRange(), page.editing, page.kind == .markdown, page.atWordStart(range.location) {
@@ -3438,6 +3450,7 @@ struct PageRepresentable: NSViewRepresentable {
         }
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if page.slashKey(commandSelector) { return true }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) { return page.leaveCode() }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 return page.handleNewline()
             }

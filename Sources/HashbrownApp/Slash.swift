@@ -41,7 +41,7 @@ struct SlashCommand {
         var errorDescription: String? { "Enter a full web address starting with https:// or http://, such as https://example.com." }
     }
 
-    static func webBlock(_ input: String, embed: Bool) throws -> MDBlock {
+    static func bookmark(_ input: String) throws -> MDBlock {
         let address = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard LinkCheck.isWeb(address), !address.contains(where: { $0.isWhitespace || $0 == "\\" }),
               let url = URL(string: address), let host = url.host(percentEncoded: true), !host.isEmpty, !host.contains("%"),
@@ -49,17 +49,8 @@ struct SlashCommand {
               HTMLSafe.allows(address, schemes: HTMLSafe.linkSchemes) else { throw InvalidAddress() }
         let target = url.absoluteString.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
         let name = host.replacingOccurrences(of: "&", with: "&amp;")
-        let label = embed ? "Open on \(name)" : name
-        let link = "<a href=\"\(target)\">\(label)</a>"
-        // These players need their own origin to initialize storage in an external viewer.
-        let path = url.path(percentEncoded: true)
-        let player = url.scheme?.lowercased() == "https" && url.port == nil
-            && ((["www.youtube.com", "www.youtube-nocookie.com"].contains(host.lowercased()) && path.wholeMatch(of: #/\/embed\/[a-zA-Z0-9_-]+/#) != nil)
-                || (host.lowercased() == "player.vimeo.com" && path.wholeMatch(of: #/\/video\/[0-9]+/#) != nil))
-        let sandbox = player ? "sandbox=\"allow-scripts allow-same-origin\"" : "sandbox"
-        // The native renderer skips frames. Keep a working link alongside the embed.
-        let source = embed ? "<div>\n<iframe src=\"\(target)\" title=\"Embedded content\" \(sandbox)></iframe>\n<p>\(link)</p>\n</div>"
-            : "<blockquote><strong>\(link)</strong><br>\(target)</blockquote>"
+        let link = "<a href=\"\(target)\">\(name)</a>"
+        let source = "<blockquote><strong>\(link)</strong><br>\(target)</blockquote>"
         return .html(id: UUID(), source: source)
     }
 
@@ -72,14 +63,6 @@ struct SlashCommand {
         }
         func insert(_ item: Insertable, _ keywords: [String]) -> SlashCommand {
             SlashCommand(title: item.title.replacingOccurrences(of: "…", with: ""), symbol: item.symbol, keywords: keywords) { $0.insert(item) }
-        }
-        func web(_ embed: Bool) -> SlashCommand {
-            let name = embed ? "Embed" : "Bookmark"
-            return SlashCommand(title: name + "…", symbol: embed ? "play.rectangle" : "bookmark", keywords: embed ? ["video", "iframe"] : ["card", "linkcard"], prompt: { _ in
-                let hint = embed ? "Paste an embed URL. Hashbrown shows a link. The HTML includes a sandboxed frame." : "Paste a web address to make a link card."
-                guard let block = Workspace.askName(name, hint: hint, placeholder: "https://", label: "Web address", button: "Insert", make: { try webBlock($0, embed: embed) }) else { return nil }
-                return { if $0.insert([block]) != nil { $0.lineAfter() } }
-            }) { _ in }
         }
         return [
             heading(1, ["h1", "title", "#"]),
@@ -95,8 +78,11 @@ struct SlashCommand {
             insert(.image, ["picture", "photo", "img"]),
             SlashCommand(title: "Link…", symbol: "link", keywords: ["link", "url"], detail: "⌘K") { $0.makeLink() },
             file,
-            web(false),
-            web(true),
+            SlashCommand(title: "Bookmark…", symbol: "bookmark", keywords: ["card", "linkcard"], prompt: { _ in
+                guard let block = Workspace.askName("Bookmark", hint: "Paste a web address to make a link card.",
+                    placeholder: "https://", label: "Web address", button: "Insert", make: bookmark) else { return nil }
+                return { if $0.insert([block]) != nil { $0.lineAfter() } }
+            }) { _ in },
             SlashCommand(title: "New Page…", symbol: "doc.badge.plus", keywords: ["page", "newnote"], prompt: { page in
                 var folder = page.baseURL
                 if folder == nil {
@@ -138,12 +124,9 @@ struct SlashCommand {
             insert(.important, []),
             insert(.warning, []),
             insert(.caution, ["danger"]),
-            // `/html` lists all five.
             insert(.html, ["html", "raw"]),
             insert(.centered, ["html", "center", "align", "middle"]),
-            insert(.sizedPicture, ["html", "width", "size", "resize"]),
-            insert(.folding, ["html", "details", "summary", "collapse", "fold", "toggle"]),
-            insert(.pictureGrid, ["html", "gallery", "side by side"])
+            insert(.folding, ["html", "details", "summary", "collapse", "fold", "toggle"])
         ]
     }()
 
