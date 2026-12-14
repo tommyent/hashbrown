@@ -1,12 +1,14 @@
 # Features
 
-## Keep agent-written Markdown in workspaces
+## Organize Markdown files in workspaces
 
 Add folders to a window's sidebar with **File → Add Folder to Sidebar…** (`⇧⌘O`). Hashbrown lists Markdown files and the subfolders that contain them, including supported hidden tool folders. The sidebar includes Markdown files that Git ignores and updates as files change. Right-click a folder and choose **Hide Folder** to leave it out of the workspace. Each window keeps its own folders.
 
 **File → Include JSON Files** and **File → Include HTML Files** add those file types to the sidebar. Both options start off and are saved with the workspace. JSON files open read-only, re-indented for reading. HTML files open read-only, so their source stays as written.
 
 Click a sidebar file to read it in the current tab. A tab with unsaved edits stays open, and the file opens in another tab. `⌘`-click opens a new tab. Press `⌥⌘F` to search folder and file paths. Words match in the order you type them. Press Return to open the first match, use Down and Return for another, or press Escape to clear the search. Press `⇧⌘F` to search inside files.
+
+Use `⌥⌘←` and `⌥⌘→` to switch tabs or `⌘1` through `⌘9` to jump by position. Right-click a tab and choose **Rename Tab…** to rename its file.
 
 Use **File → Save Workspace…** to name a window's folders. **File → Open Workspace** and the Dock menu open a saved workspace in a new window. Windows showing a workspace keep its folder list up to date. The start window offers **New Document**, **Open File…**, and **Open Folder…**. It also lists recent files, folders, and saved workspaces.
 
@@ -18,15 +20,15 @@ Hashbrown reads Markdown, Quarto `.qmd`, plain text, JSON, HTML, YAML, CSV, and 
 
 Pinch to zoom around the pointer, or use `⌘+`, `⌘−`, and `⌘0`. Find with `⌘F`, then move between matches with `⌘G` and `⇧⌘G`. `⌘R` puts the Markdown source beside the page.
 
-Press `⌥⌘I` or choose **View → Document Statistics** for the page's word count, character count (with and without spaces), and estimated reading time, plus the same counts for the current selection. **View → Show Word Count** keeps a floating word count pill in the bottom corner of the page that updates as you read, write, or select text; click it for the full breakdown. The pill starts off. Both commands are also in the command palette (`⇧⌘P`). LaTeX formulas and YAML front matter count as their source text. Selections in HTML Preview are not counted; switch to Source to count a selection there.
+Press `⌥⌘I` or choose **View → Document Statistics** for the page's word count, character count (with and without spaces), and estimated reading time, plus the same counts for the current selection. **View → Show Word Count** keeps a floating word count pill in the bottom corner of the page that updates as you read, write, or select text; click it for the full breakdown. The pill starts off. Both commands are also in the command palette (`⇧⌘P`). LaTeX formulas and YAML front matter count as their source text. Selections in HTML Preview are not counted; switch to Source to count a selection there. Hashbrown counts words on large pages in the background.
 
-**Settings → Appearance** has 55 themes. Counting a theme's light and dark looks apart, there are 83. **Match System** follows the Mac and uses the light and dark themes you chose. **View → Theme** lists the ones you used last. Web images load by default. Turn them off in **Settings → General**. See [Privacy](privacy.md) for network behavior.
+**Settings → Appearance** has 55 themes. Counting a theme's light and dark looks apart, there are 83. **Match System** follows the Mac and uses the themes you chose for light and dark mode. **View → Theme** lists the ones you used last. Web images load by default. Turn them off in **Settings → General**. See [Privacy](privacy.md) for network behavior.
 
 **View → Command Palette…** (`⇧⌘P`) lists commands. From there you can open headings (`⌃⌘O` opens them directly), recent files, and the Markdown files in the window's folders. **Change Theme** tries each theme on the front page as you move through the list.
 
-![The same rendered page in a dark theme](screenshots/reading-dark.png)
+![The same rendered page in dark mode](screenshots/reading-dark.png)
 
-Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the default light theme. Pages break between lines and table rows.
+Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the default theme for light mode. Pages break between lines and table rows.
 
 ## Typography
 
@@ -43,6 +45,8 @@ Turn on **Edit Page** (`⌘E`) to type directly into a Markdown page, tick task 
 Markdown markers become page structure as you type: `#` and a space start a heading, `-` starts a list, `1.` a numbered list, `[]` a task, and `>` a quote. A code fence or `---` followed by Return makes a code block or divider. Tab and Shift-Tab indent and outdent list items; Backspace at the start of one makes a paragraph.
 
 The **Insert** menu and the plus button add pictures, tables, code blocks, diagrams, formulas, dividers, and callouts. Type `/` on an empty line to see the list. Scroll and click a row, or type to narrow the list, choose with the arrow keys, and press Return.
+
+In the `/` menu and command palette, hover over a command to select it. You can move the pointer away and press Return to run it.
 
 Press Escape in a code block or callout to continue below it. Return does the same at the end of a code block or while editing a callout. Use Shift-Return for another line inside either block. To insert a command between two callouts, click the gap and type `/`.
 
