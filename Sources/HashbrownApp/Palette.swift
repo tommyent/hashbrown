@@ -6,8 +6,10 @@ import SwiftUI
 /// thin, so the checks can drive it as the keys do.
 @MainActor
 final class Palette: ObservableObject {
-    enum Step: Equatable {
+    enum Step: Hashable {
         case commands, themes, headings, recent, files, search, sidebar, zoom, rename, saveWorkspace
+        case font(WritableKeyPath<Typography, String>), headingFonts, headingColors, ink(Int)
+        case textSize, spacing, readingWidth, editingWidth, alignment, numbers, covers, indentWidth, appearance
     }
 
     struct Row: Identifiable {
@@ -21,6 +23,8 @@ final class Palette: ObservableObject {
         /// For a row that can be ticked: whether it is.
         var ticked: Bool?
         var paint: ThemePair?
+        var keywords = ""
+        var sampleFont: String?
         var run: () -> Void = {}
     }
 
@@ -40,6 +44,7 @@ final class Palette: ObservableObject {
     var onClose: () -> Void = {}
     /// The theme the page had as Change Theme opened, put back by Esc.
     private var themeBefore: HBTheme?
+    private var fontRows: [Row] = []
     private var searching: Task<Void, Never>?
     static let zoomLevels = [75, 90, 100, 110, 125, 150, 175, 200]
 
@@ -70,6 +75,18 @@ final class Palette: ObservableObject {
         switch step {
         case .commands: "Search commands…"
         case .themes: "Search themes…"
+        case .font: "Search fonts…"
+        case .headingFonts, .headingColors: "Choose a heading level…"
+        case .ink: "Choose a heading color…"
+        case .textSize: "Text size in points…"
+        case .spacing: "Line spacing in points…"
+        case .readingWidth: "Reading width in points…"
+        case .editingWidth: "Editing width in points…"
+        case .alignment: "Page alignment…"
+        case .numbers: "Editor line numbers…"
+        case .covers: "Note covers…"
+        case .indentWidth: "Spaces per heading level…"
+        case .appearance: "Choose light, dark or system appearance…"
         case .headings: "Go to a heading…"
         case .recent, .files: "Search files…"
         case .search: "Search inside this window’s folders…"
@@ -107,6 +124,7 @@ final class Palette: ObservableObject {
     /// Esc: back a step, or closes from the first. Leaving Change Theme puts the page's theme back.
     func back() {
         restoreTheme()
+        fontRows = []
         guard steps.count > 1 else { return close() }
         steps.removeLast()
         query = ""
@@ -126,6 +144,9 @@ final class Palette: ObservableObject {
             query = ""
         case .themes:
             themeBefore = page.theme
+            query = ""
+        case .font(let key):
+            fontRows = fonts(key)
             query = ""
         case .rename: query = page.fileURL?.lastPathComponent ?? ""
         case .saveWorkspace: query = workspace.wrappedValue.name ?? workspace.wrappedValue.folders.first?.lastPathComponent ?? ""
@@ -164,14 +185,41 @@ final class Palette: ObservableObject {
         case .zoom: return narrowed(zoom)
         case .rename: return rename
         case .saveWorkspace: return saveWorkspace
+        case .font: return narrowed(fontRows)
+        case .headingFonts, .headingColors:
+            let style = Typography.current
+            return narrowed(style.headings.indices.map { i in
+                let heading = style.headings[i]
+                return Row(id: "heading-\(i)", symbol: "textformat", title: "Heading \(i + 1)",
+                           detail: step == .headingFonts ? familyName(heading.family) : heading.ink.rawValue.capitalized,
+                           opens: step == .headingFonts ? .font(\.headings[i].family) : .ink(i), keywords: "h\(i + 1)")
+            })
+        case .ink(let i): return choices(\.headings[i].ink, Typography.Ink.allCases) { $0.rawValue.capitalized }
+        case .textSize: return points(\.size, 11...28)
+        case .spacing: return points(\.spacing, 0...16)
+        case .readingWidth: return points(\.readingWidth, 360...1600, by: 20)
+        case .editingWidth: return points(\.editingWidth, 360...1600, by: 20)
+        case .alignment: return choices(\.leftAligned, [false, true]) { $0 ? "Left" : "Center" }
+        case .numbers: return choices(\.lineNumbers, Typography.Numbers.allCases) { $0.rawValue.capitalized }
+        case .covers: return choices(\.covers, Typography.Covers.allCases) { $0.rawValue }
+        case .indentWidth: return choices(\.indentWidth, Array(1...8)) { "\($0)" }
+        case .appearance:
+            let app = AppState.shared
+            return narrowed(AppState.Appearance.allCases.map { mode in
+                Row(id: mode.rawValue, symbol: "circle.lefthalf.filled", title: mode.title,
+                    ticked: mode == app.appearance, run: closing { app.appearance = mode })
+            })
         }
     }
 
-    /// The rows whose titles hold every word typed, in their order.
+    /// Match common names too, e.g. “body font” for Page Font.
     private func narrowed(_ rows: [Row]) -> [Row] {
         let words = query.lowercased().split(separator: " ")
         guard !words.isEmpty else { return rows }
-        return rows.filter { row in words.allSatisfy { row.title.lowercased().contains($0) } }
+        return rows.filter { row in
+            let text = (row.title + " " + row.keywords).lowercased()
+            return words.allSatisfy { text.contains($0) }
+        }
     }
 
     private func closing(_ action: @escaping () -> Void) -> () -> Void {
@@ -185,6 +233,8 @@ final class Palette: ObservableObject {
         let page = page
         let folders = !workspace.wrappedValue.folders.isEmpty
         var rows = [Row(id: "theme", symbol: "paintpalette", title: "Change Theme", opens: .themes)]
+        rows.append(Row(id: "pageFont", symbol: "textformat", title: "Change Page Font", detail: familyName(Typography.current.text),
+                        opens: .font(\.text), keywords: "body text typeface"))
         if page.kind == .markdown, !page.headings.isEmpty { rows.append(Row(id: "headings", symbol: "number", title: "Go to Heading", key: "⌃⌘O", opens: .headings)) }
         rows.append(Row(id: "recent", symbol: "clock", title: "Open Recent", opens: .recent))
         rows.append(Row(id: "files", symbol: "doc", title: "Open File", opens: .files))
@@ -193,6 +243,7 @@ final class Palette: ObservableObject {
             rows.append(Row(id: "sidebar", symbol: "sidebar.leading", title: "Show in Sidebar", opens: .sidebar))
         }
         rows.append(Row(id: "zoom", symbol: "plus.magnifyingglass", title: "Zoom", detail: "\(page.zoomPercent)%", opens: .zoom))
+        rows.append(contentsOf: fontCommands)
         if page.fileURL != nil, page.windowDocument != nil { rows.append(Row(id: "rename", symbol: "character.cursor.ibeam", title: "Rename File…", opens: .rename)) }
         if folders { rows.append(Row(id: "saveWorkspace", symbol: "square.stack.3d.up", title: "Save Workspace…", opens: .saveWorkspace)) }
         if page.canToggleEditing {
@@ -226,7 +277,76 @@ final class Palette: ObservableObject {
             guard let name = saved.name else { continue }
             rows.append(Row(id: "workspace " + name, symbol: "square.stack.3d.up", title: "Open Workspace “\(name)”", run: closing { SidebarOpen.openWorkspace(saved) }))
         }
+        rows.append(contentsOf: layoutCommands)
+        for tab in SettingsTab.shown {
+            rows.append(Row(id: "settings \(tab.id)", symbol: tab.symbol, title: "Open \(tab.rawValue) Settings…",
+                            keywords: "preferences", run: closing {
+                AppState.shared.settingsTab = tab
+                SettingsView.open()
+            }))
+        }
         return rows
+    }
+
+    private func familyName(_ family: String) -> String { family.isEmpty ? "Default" : family }
+
+    private var fontCommands: [Row] {
+        let style = Typography.current
+        return [
+            Row(id: "codeFont", symbol: "chevron.left.forwardslash.chevron.right", title: "Change Code Font",
+                detail: familyName(style.mono), opens: .font(\.mono), keywords: "monospace fixed pitch typeface"),
+            Row(id: "interfaceFont", symbol: "sidebar.leading", title: "Change Sidebar and Tabs Font",
+                detail: familyName(style.interface), opens: .font(\.interface), keywords: "interface ui typeface"),
+            Row(id: "headingFont", symbol: "textformat", title: "Change Heading Font", opens: .headingFonts, keywords: "typeface"),
+            Row(id: "textSize", symbol: "textformat.size", title: "Change Text Size", detail: "\(Int(style.size)) pt",
+                opens: .textSize, keywords: "font"),
+            Row(id: "spacing", symbol: "line.3.horizontal", title: "Change Line Spacing", detail: "\(Int(style.spacing)) pt", opens: .spacing),
+            Row(id: "appearance", symbol: "circle.lefthalf.filled", title: "Change Appearance",
+                detail: AppState.shared.appearance.title, opens: .appearance, keywords: "light dark mode match system")
+        ]
+    }
+
+    private var layoutCommands: [Row] {
+        let style = Typography.current
+        var rows = [
+            Row(id: "readingWidth", symbol: "arrow.left.and.right", title: "Change Reading Width", detail: "\(Int(style.readingWidth)) pt", opens: .readingWidth),
+            Row(id: "editingWidth", symbol: "arrow.left.and.right", title: "Change Editing Width", detail: "\(Int(style.editingWidth)) pt", opens: .editingWidth),
+            Row(id: "alignment", symbol: "text.alignleft", title: "Change Page Alignment", detail: style.leftAligned ? "Left" : "Center", opens: .alignment),
+            Row(id: "numbers", symbol: "list.number", title: "Change Editor Line Numbers", detail: style.lineNumbers.rawValue.capitalized, opens: .numbers),
+            Row(id: "covers", symbol: "photo", title: "Change Note Covers", detail: style.covers.rawValue, opens: .covers),
+            Row(id: "headingColor", symbol: "paintbrush", title: "Change Heading Color", opens: .headingColors),
+            Row(id: "colorLevels", symbol: "paintpalette", title: "Color Headings by Level", ticked: style.colorHeadings,
+                run: closing { AppState.shared.typography.colorHeadings.toggle() }),
+            Row(id: "indent", symbol: "increase.indent", title: "Indent Sections by Heading Level", ticked: style.indentSections,
+                run: closing { AppState.shared.typography.indentSections.toggle() })
+        ]
+        if style.indentSections {
+            rows.append(Row(id: "indentWidth", symbol: "increase.indent", title: "Change Spaces per Level",
+                            detail: "\(style.indentWidth)", opens: .indentWidth, keywords: "indent width"))
+        }
+        return rows
+    }
+
+    private func fonts(_ key: WritableKeyPath<Typography, String>) -> [Row] {
+        let families = key == \.mono ? FontFamilies.fixed : FontFamilies.all
+        let current = Typography.current[keyPath: key]
+        return ([""] + families).map { family in
+            Row(id: "font \(family)", symbol: "textformat", title: familyName(family), ticked: family == current,
+                sampleFont: family, run: closing { AppState.shared.typography[keyPath: key] = family })
+        }
+    }
+
+    private func points(_ key: WritableKeyPath<Typography, CGFloat>, _ range: ClosedRange<Int>, by step: Int = 1) -> [Row] {
+        choices(key, stride(from: range.lowerBound, through: range.upperBound, by: step).map { CGFloat($0) }) { "\(Int($0)) pt" }
+    }
+
+    private func choices<T: Equatable>(_ key: WritableKeyPath<Typography, T>, _ values: [T], title: (T) -> String) -> [Row] {
+        let current = Typography.current[keyPath: key]
+        return narrowed(values.map { value in
+            let label = title(value)
+            return Row(id: label, symbol: "textformat", title: label, ticked: value == current,
+                       run: closing { AppState.shared.typography[keyPath: key] = value })
+        })
     }
 
     private var themes: [Row] {
@@ -503,6 +623,9 @@ struct PaletteView: View {
                 Text(row.detail).font(.system(size: 12)).foregroundStyle(muted).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
+            if let family = row.sampleFont, !family.isEmpty {
+                Text("Aa Bb 123").font(.custom(family, fixedSize: 14)).foregroundStyle(ink).lineLimit(1)
+            }
             if row.ticked == true, palette.step != .sidebar { Image(systemName: "checkmark").foregroundStyle(muted).accessibilityHidden(true) }
             if !row.key.isEmpty { Text(row.key).font(.system(size: 12)).foregroundStyle(muted).accessibilityHidden(true) }
             if row.opens != nil { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted).accessibilityHidden(true) }

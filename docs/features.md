@@ -26,6 +26,10 @@ Press `⌥⌘I` or choose **View → Document Statistics** for the page's word c
 
 **View → Command Palette…** (`⇧⌘P`) lists commands. From there you can open headings (`⌃⌘O` opens them directly), recent files, and the Markdown files in the window's folders. **Change Theme** tries each theme on the front page as you move through the list.
 
+Type `font` and choose **Change Page Font**, **Change Code Font**, **Change Sidebar and Tabs Font** or **Change Heading Font**. For a heading, choose its level first. Type part of a font name to narrow the list. Return applies the choice across windows. Escape goes back without applying it. **Default** resets just that font.
+
+Search for **Text Size**, **Line Spacing**, **Reading Width**, **Editing Width** or **Editor Line Numbers** to adjust the layout. **Change Appearance** switches between Light, Dark and Match System. Type `settings` to open a specific Settings tab.
+
 ![The same rendered page in dark mode](screenshots/reading-dark.png)
 
 Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the default theme for light mode. Pages break between lines and table rows.

@@ -136,13 +136,17 @@ final class CodeBox: NSTextBlock {
     }
 }
 
+@MainActor
+enum FontFamilies {
+    static let all = NSFontManager.shared.availableFontFamilies.sorted()
+    static let fixed = all.filter {
+        NSFontManager.shared.font(withFamily: $0, traits: [], weight: 5, size: 13)?.isFixedPitch == true
+    }
+}
+
 struct TypographySettings: View {
     @Binding var style: Typography
     @State private var section = "Fonts"
-    private static let families = NSFontManager.shared.availableFontFamilies.sorted()
-    private static let fixed = families.filter {
-        NSFontManager.shared.font(withFamily: $0, traits: [], weight: 5, size: 13)?.isFixedPitch == true
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -166,7 +170,7 @@ struct TypographySettings: View {
     private func family(_ name: String, _ value: Binding<String>, mono: Bool = false) -> some View {
         Picker(name, selection: value) {
             Text("Default").tag("")
-            ForEach(mono ? Self.fixed : Self.families, id: \.self) { Text($0) }
+            ForEach(mono ? FontFamilies.fixed : FontFamilies.all, id: \.self) { Text($0) }
         }
     }
 

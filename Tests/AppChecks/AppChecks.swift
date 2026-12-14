@@ -5010,6 +5010,77 @@ import WebKit
     /// step (↩ or →) and Esc comes back; Change Theme tries each theme on this page as the selection moves,
     /// puts the old one back on Esc and keeps the new one on ↩; ⌃⌘O's headings jump; Zoom, Show in Sidebar's
     /// ticks (which stay open), Save Workspace's name, and Search in Folder's lines, which open at their line.
+    static func checkPaletteTypography() {
+        let app = AppState.shared
+        let old = app.typography, oldMode = app.appearance
+        defer { app.typography = old; app.appearance = oldMode }
+        app.typography = Typography()
+        let source = "## Title\n\nText with **bold** and *italic*.\n"
+        let page = Page(source)
+        func command(_ query: String) -> Palette {
+            let menu = Palette(page: page.controller, workspace: .constant(Workspace()))
+            menu.query = query
+            expect(!menu.rows.isEmpty, "the palette finds \(query)")
+            menu.submit()
+            return menu
+        }
+        func pick(_ menu: Palette, _ name: String) {
+            menu.query = name
+            guard let index = menu.rows.firstIndex(where: { $0.title == name }) else {
+                return expect(false, "the palette offers \(name) in \(menu.step)")
+            }
+            menu.selected = index
+            menu.submit()
+        }
+        let fonts = command("body font")
+        expect(fonts.step == .font(\.text) && fonts.rows.first?.ticked == true, "page fonts open on Default")
+        fonts.query = "georgia"
+        fonts.back()
+        expect(fonts.step == .commands && app.typography == Typography(), "Esc leaves the page font alone")
+        var closed = false
+        fonts.onClose = { closed = true }
+        fonts.query = "page font"
+        expect(fonts.goIn(), "right arrow opens page fonts")
+        pick(fonts, "Georgia")
+        let again = command("page font")
+        expect(closed && again.rows[again.selected].title == "Georgia" && again.rows[again.selected].ticked == true,
+               "Return saves the page font and opens on it next time")
+        let code = command("code font")
+        expect(!code.rows.contains { $0.title == "Georgia" }, "code offers fixed pitch fonts only")
+        pick(code, "Menlo")
+        pick(command("tabs font"), "Helvetica")
+        let heading = command("heading font")
+        pick(heading, "Heading 2")
+        pick(heading, "Helvetica")
+        let colors = command("heading color")
+        pick(colors, "Heading 2")
+        pick(colors, "Accent")
+        pick(command("font size"), "19 pt")
+        pick(command("line spacing"), "8 pt")
+        pick(command("reading width"), "540 pt")
+        pick(command("editing width"), "440 pt")
+        pick(command("alignment"), "Left")
+        pick(command("line numbers"), "Relative")
+        pick(command("note covers"), "Pinned")
+        _ = command("indent sections")
+        pick(command("indent width"), "4")
+        let style = Typography.load(from: .hashbrown)
+        expect(style.text == "Georgia" && style.mono == "Menlo" && style.interface == "Helvetica" &&
+               style.headings[1].family == "Helvetica" && style.headings[1].ink == .accent && style.headings[0] == .init(),
+               "font choices and heading overrides persist independently")
+        expect(style.size == 19 && style.spacing == 8 && style.readingWidth == 540 && style.editingWidth == 440 &&
+               style.leftAligned && style.lineNumbers == .relative && style.covers == .pinned && style.indentSections && style.indentWidth == 4,
+               "the layout choices use the same settings as Typography")
+        page.controller.rebuild(keepUndo: true)
+        expect(page.saved.isEmpty && page.controller.sourceText == source, "applying the palette choices does not commit an edit")
+        page.type("!", after: "italic.")
+        expectSaved(page, source.replacingOccurrences(of: "*italic*.", with: "*italic*.!"), "typing with the new fonts preserves the original Markdown")
+        pick(again, "Default")
+        expect(app.typography.text.isEmpty && app.typography.mono == "Menlo", "Default resets just one font")
+        pick(command("dark mode"), "Dark")
+        expect(app.appearance == .dark, "Dark mode changes the appearance")
+    }
+
     static func checkPalette() {
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent("hashbrown-palette-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
@@ -11161,6 +11232,7 @@ import WebKit
         ("checkViewPill", checkViewPill),
         ("checkPaintBox", checkPaintBox),
         ("checkPalette", checkPalette),
+        ("checkPaletteTypography", checkPaletteTypography),
         ("checkWordCount", checkWordCount),
         ("checkSpellChecking", checkSpellChecking),
         ("checkAtLinks", checkAtLinks),
