@@ -399,7 +399,9 @@ extension PageController {
     /// Recomputes whole-page statistics. Markdown pages cache counts per block so typing only recounts
     /// the blocks that changed.
     private func refreshPageStatsNow() {
+        #if APP_CHECKS
         pageCountRuns += 1
+        #endif
         statsDirty = false
         switch kind {
         case .markdown:
@@ -516,7 +518,9 @@ extension PageController {
                 if selectionStats != nil { selectionStats = nil }
                 return
             }
+            #if APP_CHECKS
             selectionCountRuns += 1
+            #endif
             let counted: DocumentStats
             if kind == .markdown {
                 counted = countSelection(in: storage, range: range)
@@ -536,7 +540,9 @@ extension PageController {
                 if selectionStats != nil { selectionStats = nil }
                 return
             }
+            #if APP_CHECKS
             selectionCountRuns += 1
+            #endif
             let counted = DocumentStats.count(markdown: text.substring(with: clamped))
             if selectionStats != counted { selectionStats = counted }
         case .widget(let box):
@@ -554,7 +560,9 @@ extension PageController {
                 if selectionStats != nil { selectionStats = nil }
                 return
             }
+            #if APP_CHECKS
             selectionCountRuns += 1
+            #endif
             let selected = text.substring(with: clamped)
             let counted = (editing && isFieldEditorInsideLinkField(editor))
                 ? DocumentStats.count(markdown: selected)

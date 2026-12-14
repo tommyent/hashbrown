@@ -34,6 +34,13 @@ import WebKit
 
     /// Undo through things that re-render the page without changing it: Edit off and on, zoom, theme.
     static func checkUndo() {
+        let styled = "### \n\n[](#empty)\n\n- [ ] **`release(node)`**\n"
+        let roundTrip = Page(styled)
+        roundTrip.type("Q", after: "rel")
+        expect(roundTrip.saved.hasPrefix("### \n\n[](#empty)\n\n") && roundTrip.saved.contains("relQease"),
+               "editing another block keeps empty headings and link labels")
+        roundTrip.view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        expect(roundTrip.saved.utf8.elementsEqual(styled.utf8), "deleting a typed letter restores the exact source")
         func windowed(_ markdown: String) -> (Page, UndoManager, NSWindow) {
             let page = Page(markdown)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
@@ -65,7 +72,9 @@ import WebKit
         guard let note = page.view.subviews.compactMap({ $0 as? CalloutBlockView }).first else {
             return expect(false, "callout available for undo check")
         }
+        page.controller.fieldFocused(inTable: true)
         note.focusBody()
+        expect(!page.controller.format.inTable, "a callout takes the style menu out of Table")
         guard let body = window.firstResponder as? NSTextView, body !== page.view else {
             return expect(false, "callout has the keyboard for undo check")
         }
@@ -1669,6 +1678,27 @@ import WebKit
         if let view = block(quoted) { retype(view, ">A<", ">B<") }
         block(quoted)?.apply()
         expectSaved(quoted, "> Look:\n>\n> <p align=\"center\">B</p>\n\nBody.\n", "HTML inside a quote is edited in place")
+
+        for cancel in [false, true] {
+            let original = "> Look:\n>\n> <p align=\"center\">A</p>\n"
+            let draft = Page(original)
+            window.contentView = draft.view
+            guard let html = block(draft) else { return expect(false, "HTML in a quote has an editor") }
+            if !cancel { draft.type("X", after: "Look:") }
+            html.openEditor()
+            retype(html, ">A<", ">B<")
+            if cancel {
+                draft.type("X", after: "Look:")
+                html.cancel()
+            }
+            let end = NSMaxRange((draft.view.string as NSString).range(of: "Look:X"))
+            guard end != NSNotFound else { return expect(false, "the typed X is in the quote") }
+            draft.view.setSelectedRange(NSRange(location: end, length: 0))
+            draft.view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+            expectSaved(draft, cancel ? original : original.replacingOccurrences(of: ">A<", with: ">B<"),
+                        "restoring a quote’s text respects a nested source edit or cancellation")
+        }
+        window.contentView = page.view
 
         // While reading, a click is for the link under it, not for the source.
         let reading = Page(source)
@@ -3559,6 +3589,34 @@ import WebKit
         watcher.stop()
         wait(0.5); write("H"); wait(0.3)
         expect(!seen.contains("H"), "a stopped watcher stays stopped", "\(seen)")
+
+        let page = Page("Alpha\n")
+        let window = NSWindow(contentRect: page.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = page.view
+        let contents = DocumentContents(text: page.controller.rawText, pristine: nil)
+        page.controller.onCommit = { contents.edited($0) }
+        let doc = ContentsDocument(contents)
+        doc.addWindowController(NSWindowController(window: window))
+        NSDocumentController.shared.addDocument(doc)
+        defer { NSDocumentController.shared.removeDocument(doc) }
+        let tabs = WindowTabs()
+        tabs.attach(window)
+        let saving = FileWatch.Coordinator()
+        saving.page = page.controller
+        saving.watch(file)
+        defer { saving.stop() }
+        page.type("X", after: "Alpha")
+        // Typing and ⌘S are separate events. Finish the typing event's undo group before saving.
+        wait(0.05)
+        tabs.read()
+        expect(tabs.tabs.first?.edited == true, "typing marks the tab edited")
+        do {
+            try doc.writeSafely(to: file, ofType: "net.daringfireball.markdown", for: .saveOperation)
+            doc.updateChangeCount(.changeCleared)
+        } catch { return expect(false, "save immediately after typing", error.localizedDescription) }
+        wait(0.6)
+        expect((try? Data(contentsOf: file)) == Data("AlphaX\n".utf8) && tabs.tabs.first?.edited == false,
+               "an immediate save refreshes the edited dot without another keystroke")
     }
 
     /// The sidebar's scan and marks, and the history panel, on a repository whose own config names an fsmonitor,
@@ -3940,6 +3998,10 @@ import WebKit
     /// that changed and not the others; and the current-change highlight is on the added item, not the list's first
     /// bullet, in the history and with only the margin's marks.
     @MainActor static func checkChangesMarkedWhereTheyAre() {
+        let rewrite = Page(String(repeating: "New words.\n\n", count: 201))
+        rewrite.controller.headBlocks = Array(repeating: "Old words.", count: 201)
+        rewrite.controller.compareWithHead()
+        expect(rewrite.controller.reviewEdits.count == 402, "a large rewrite keeps all removals and additions")
         let committed = "# Features\n\n- Reader\n- Editor\n\n| Item | Price |\n| --- | --- |\n| Potato | $100 |\n| Onion | $25 |\n"
         let working = "# Features\n\n- Reader\n- Editor\n- Quick Look\n\n| Item | Price |\n| --- | --- |\n| Potato | $180 |\n| Onion | $25 |\n"
         let page = pageInHistory(working, committed: committed)
@@ -7239,6 +7301,16 @@ import WebKit
         source.string = "Alpha.\n\nBeta.\n"
         source.counterpartRange = NSRange(location: beta, length: 5)
         expect(source.jumpToCounterpart() && source.selectedRange().location == beta, "the source marker jumps to its block")
+        page.controller.sourceEdited("First", from: source)
+        page.controller.sourceEdited("Second", from: source)
+        expect(page.saved == "Second" && page.view.string.contains("Alpha"), "the file gets each key before the page redraws")
+        page.controller.toggleSource()
+        expect(page.view.string.contains("Second"), "closing the pane renders the last source edit")
+        page.controller.toggleSource()
+        page.controller.sourceEdited("Earlier page", from: source)
+        page.controller.load(text: "Another page", filename: "another.md", url: nil)
+        page.controller.finishSourceEdit()
+        expect(page.view.string.contains("Another page"), "pending source work cannot replace a new file")
     }
 
     static func checkMermaidSourceTyping() {
@@ -7866,16 +7938,18 @@ import WebKit
                "WordCountOverlay hides its pill while a reload notice is active and restores it after",
                "visible \(sizeWithPill), reloading \(sizeDuringReload), restored \(sizeRestored)")
 
-        // Command palette exposes Word Count & Statistics (refreshing stats even when pill and popover are hidden).
+        // Opening the palette must not count a hidden page or selection.
         AppState.shared.showWordCount = false
         let hiddenPlain = Page("")
         hiddenPlain.controller.load(text: "Alpha beta gamma\n", filename: "notes.txt", url: nil)
         expect(hiddenPlain.controller.pageCountRuns == 0, "plain file stays uncounted while hidden before palette opens")
+        hiddenPlain.view.selectAll(nil)
         let palette = Palette(page: hiddenPlain.controller, workspace: .constant(Workspace()), start: .commands)
         palette.query = "word"
         expect(palette.rows.map(\.title) == ["Word Count & Statistics", "Show Word Count"]
-               && palette.rows[0].detail == "3 words · < 1 min",
-               "command palette offers Word Count & Statistics with live summary and Show Word Count",
+               && palette.rows[0].detail.isEmpty && hiddenPlain.controller.pageCountRuns == 0
+               && hiddenPlain.controller.selectionCountRuns == 0,
+               "the palette offers both word count commands without counting hidden statistics",
                "\(palette.rows.map { "\($0.title): \($0.detail)" })")
         palette.selected = 1
         palette.submit()
@@ -8811,6 +8885,11 @@ import WebKit
             let tagGrammer = Page("Second with gram<b>mer</b> here and un<b>be</b>lievable too.\n")
             let tagNS = tagGrammer.view.string as NSString
             let merRange = tagNS.range(of: "mer")
+            tagGrammer.view.checkSpelling(in: NSRange(location: 0, length: tagNS.length))
+            expect(waitUntil {
+                let marks = spellingMarks(in: tagGrammer.view).map(\.text)
+                return marks.contains("gram") && marks.contains("mer") && !marks.contains("lievable")
+            }, "a misspelling split by tags is underlined on both sides")
             let lievableRange = tagNS.range(of: "lievable")
             expect(!tagGrammer.view.isValidWordAcrossInlineTags(merRange)
                    && tagGrammer.view.isValidWordAcrossInlineTags(lievableRange),
@@ -10465,7 +10544,9 @@ import WebKit
         nestedPage.view.setSelectedRange(NSRange(location: 0, length: firstParaEnd))
         let outerID = nestedPage.controller.addComment(text: "Whole paragraph", author: "tester", date: stamp, timeZone: utc, id: "bb0002")
         expect(outerID == "bb0002", "adding a second comment over an already-commented line start succeeds")
+        nestedPage.view.setHoveredComment("aa0001")
         expect(nestedPage.controller.resolveComment(id: "bb0002"), "resolving the outer line-start comment succeeds")
+        expect(nestedPage.view.hoveredCommentID == nil, "resolving a comment drops the old hover position")
         expect(!nestedPage.saved.contains("<span></span><span></span>")
                && nestedPage.saved.hasPrefix("<span></span><!--c:aa0001-->**The build**<!--/c:aa0001--> takes about four minutes."),
                "resolving the outer line-start comment leaves exactly one <span></span> before the inner comment",

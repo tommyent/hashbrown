@@ -56,6 +56,7 @@ enum HBKey {
     /// On a character the page shows for a tag and the file doesn't have: the line break after `<br>`, the
     /// picture after `<img>`. Its value is the tag's mark.
     static let shownForTag = NSAttributedString.Key("HBShownForTag")
+    static let emptyBlock = NSAttributedString.Key("HBEmptyBlock")
     /// A `ReferenceMark`, on a link written by reference (`[text][label]`), so saving writes it back that way.
     static let reference = NSAttributedString.Key("HBReference")
     /// On a link reference definition's line (`[label]: address`), which is saved exactly as it stands.
@@ -154,7 +155,16 @@ enum PageRenderer {
     static func blocks(_ blocks: [MDBlock], theme: HBTheme, zoom: CGFloat, baseURL: URL?, widgets: WidgetFactory) -> NSMutableAttributedString {
         let result = NSMutableAttributedString()
         for block in blocks {
+            let start = result.length
             append(block, to: result, theme: theme, zoom: zoom, baseURL: baseURL, widgets: widgets, quote: false, callout: nil)
+            // Even an empty heading or a link with no label needs a range to survive edits elsewhere.
+            if result.length == start {
+                var attrs = typing(level: 0, quote: false, theme: theme, zoom: zoom)
+                if case .heading(_, let level, _) = block { attrs = typing(level: level, quote: false, theme: theme, zoom: zoom) }
+                attrs[HBKey.block] = block.id.uuidString
+                attrs[HBKey.emptyBlock] = true
+                result.append(NSAttributedString(string: "\u{200B}", attributes: attrs))
+            }
             result.append(separator(theme: theme, zoom: zoom))
             // The separator closes the block's last paragraph, and TextKit gives the whole paragraph
             // its first character's style, so the gap between blocks has to live on that paragraph.
@@ -639,6 +649,8 @@ enum MarkdownBridge {
     struct Shown {
         var order: [(id: String, range: NSRange)] = []
         var runs: [String: NSAttributedString] = [:]
+        // The bridge can't infer every original Markdown construct from its rendered styles.
+        var originals: [String: (run: NSAttributedString, block: MDBlock)] = [:]
 
         /// Empty editing lines have no Markdown block. Keep their offsets so AppKit's typing undo ranges still fit.
         @MainActor
@@ -689,6 +701,7 @@ enum MarkdownBridge {
         let known = archive.merging(previous.blocks.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { _, current in current })
         var blocks: [MDBlock] = []
         var next = Shown()
+        next.originals = shown.originals
         var taken = Set<String>()
         let before = shown
 
@@ -708,7 +721,14 @@ enum MarkdownBridge {
                 let block: MDBlock?
                 if let old, kind == "widget" || before.runs[id!]?.isEqual(to: run) == true {
                     block = old
+                } else if !fresh, let original = before.originals[id!], original.run.isEqual(to: run) {
+                    block = original.block
                 } else {
+                    // A quote's attachment can keep the same run while its source editor changes the block.
+                    if let old, let id, let original = before.runs[id], before.originals[id] == nil,
+                       previous.sources[old.id] != nil, old.kindName != "quote" || !original.containsAttachments {
+                        next.originals[id] = (original, old)
+                    }
                     block = rebuild(storage, range: range, id: fresh ? UUID() : UUID(uuidString: id!)!, previous: old, shown: fresh ? nil : before.runs[id!])
                 }
                 guard let block else { return }
@@ -983,7 +1003,7 @@ enum MarkdownBridge {
             }
             lastFootnote = nil
             // The break after a `<br>` and the picture after an `<img>` are the page's; the file has the tag.
-            if attrs[.attachment] != nil || attrs[HBKey.shownForTag] != nil { return }
+            if attrs[.attachment] != nil || attrs[HBKey.shownForTag] != nil || attrs[HBKey.emptyBlock] != nil { return }
             let raw = (storage.string as NSString).substring(with: subrange)
             let font = attrs[.font] as? NSFont
             let traits = font.map { NSFontManager.shared.traits(of: $0) } ?? []

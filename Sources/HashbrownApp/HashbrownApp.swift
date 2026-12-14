@@ -509,10 +509,7 @@ struct HashbrownCommands: Commands {
     }
 
     private func showChangelog() {
-        let alert = NSAlert()
-        alert.messageText = "What’s new in Hashbrown"
-        alert.informativeText = ChangelogText.body
-        alert.addButton(withTitle: "Nice")
-        alert.runModal()
+        PendingDocument.prepare(ChangelogText.body)
+        newTab()
     }
 }

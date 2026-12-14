@@ -48,7 +48,7 @@ final class WidgetFactory {
         }
         view.onResize = { [weak self] in self?.page?.relayoutAttachments() }
         view.onCopyMarkdown = { [weak self] in self?.page?.copyMarkdown(block: id, section: false) }
-        view.onCellFocus = { [weak self] in self?.page?.tableCellFocused() }
+        view.onCellFocus = { [weak self] in self?.page?.fieldFocused(inTable: true) }
         view.openLink = { [weak self] link in self?.page?.open(link) ?? false }
         return attachment(view: view, block: id.uuidString, widthHint: 420, measure: { width in
             view.layout(width: width)
@@ -97,6 +97,7 @@ final class WidgetFactory {
 
     func callout(id: UUID, kind: CalloutKind, title: String, blocks: [MDBlock], body: NSAttributedString, theme: HBTheme, zoom: CGFloat) -> NSAttributedString {
         let view = CalloutBlockView(kind: kind, title: title, body: body, theme: theme, zoom: zoom)
+        view.onBodyFocus = { [weak self] in self?.page?.fieldFocused(inTable: false) }
         view.blockID = id
         view.openLink = { [weak self] link in self?.page?.open(link) ?? false }
         if editable {
@@ -328,6 +329,7 @@ final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDel
     private let theme: HBTheme
     private let zoom: CGFloat
     private let body = LinkField(labelWithString: "")
+    var onBodyFocus: (() -> Void)? { didSet { body.onFocus = onBodyFocus } }
     var openLink: (Any) -> Bool = { _ in false } { didSet { body.openLink = openLink } }
     var fittingHeight: CGFloat = 64
     private var titleHeight: CGFloat = 18

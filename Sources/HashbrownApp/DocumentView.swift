@@ -139,8 +139,10 @@ struct DocumentView: View {
     private var panelEdge: Color { Color(nsColor: page.theme.ink).opacity(0.14) }
 
     private var detailColumn: some View {
-        documentStack
-            .overlay(alignment: .bottom) { ReloadPill(page: page).padding(.bottom, 18) }
+        VStack(spacing: 0) {
+            documentStack
+            if page.reloadNotice != nil { ReloadPill(page: page).padding(.vertical, 6) }
+        }
             .overlay(alignment: .top) {
                 if let step = page.palette { PaletteHost(page: page, workspace: $workspace, start: step).id(step) }
             }
@@ -335,9 +337,7 @@ struct DocumentView: View {
                                 let pane = besideWidth(in: room)
                                 Group {
                                     if page.showSource {
-                                        SourcePane(text: $page.sourceText, editable: page.editing, theme: page.theme,
-                                                   matchingRange: page.matchingSourceRange, onEdit: { page.sourceEdited($0) },
-                                                   onSelection: { page.sourceSelectionChanged($0) })
+                                        SourcePane(page: page)
                                     } else {
                                         ComparePane(page: page)
                                     }
@@ -1420,32 +1420,15 @@ private struct LinkReportSheet: View {
     }
 }
 
-private struct SourcePane: View {
-    @Binding var text: String
-    var editable: Bool
-    var theme: HBTheme
-    var matchingRange: NSRange?
-    var onEdit: (String) -> Void
-    var onSelection: (NSRange) -> Void
-    var body: some View {
-        SourceRepresentable(text: text, editable: editable, theme: theme, matchingRange: matchingRange, onEdit: onEdit, onSelection: onSelection)
-    }
-}
-
 @MainActor
-private struct SourceRepresentable: NSViewRepresentable {
+private struct SourcePane: NSViewRepresentable {
     @ObservedObject private var app = AppState.shared
-    var text: String
-    var editable: Bool
-    var theme: HBTheme
-    var matchingRange: NSRange?
-    var onEdit: (String) -> Void
-    var onSelection: (NSRange) -> Void
+    @ObservedObject var page: PageController
     func makeNSView(context: Context) -> NSScrollView {
         let textView = SourceTextView()
         textView.allowsUndo = true
         textView.isRichText = false
-        textView.string = text
+        textView.string = page.sourceText
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
@@ -1460,49 +1443,44 @@ private struct SourceRepresentable: NSViewRepresentable {
         return scroll
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let textView = scroll.documentView as? NSTextView else { return }
+        guard let textView = scroll.documentView as? SourceTextView else { return }
+        let theme = page.theme, matchingRange = page.matchingSourceRange
         let font = Typography.font(13 * app.typography.size / 16, code: true)
         if textView.font != font { textView.font = font }
-        textView.isEditable = editable
+        textView.isEditable = page.editing
         textView.backgroundColor = theme.codeBackground
         textView.textColor = theme.codeInk
         textView.insertionPointColor = theme.accent
         textView.selectedTextAttributes = [.backgroundColor: theme.selection, .foregroundColor: theme.ink]
-        (textView as? SourceTextView)?.counterpartRange = matchingRange
-        context.coordinator.theme = theme
+        textView.counterpartRange = matchingRange
         textView.setAccessibilityHelp(matchingRange == nil ? nil : "Corresponding source block marked in the gutter. Click its marker to jump there.")
         var replaced = false
-        if textView.string != text, textView.window?.firstResponder !== textView {
-            (textView as? SourceTextView)?.replace(with: text)
+        if textView.string != page.sourceText {
+            textView.replace(with: page.sourceText)
             replaced = true
         }
-        // Typing colours as it goes (the coordinator); here, a new text or theme.
+        // A new text or theme. Typing is coloured when the page catches up.
         if replaced || context.coordinator.colouredTheme != theme.id {
             context.coordinator.colouredTheme = theme.id
             textView.colourMarkdown(theme: theme)
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onEdit: onEdit, onSelection: onSelection) }
+    func makeCoordinator() -> Coordinator { Coordinator(page: page) }
     final class Coordinator: NSObject, NSTextViewDelegate {
-        let onEdit: (String) -> Void
-        let onSelection: (NSRange) -> Void
-        var theme: HBTheme = .paper
+        let page: PageController
         var colouredTheme: String?
-        init(onEdit: @escaping (String) -> Void, onSelection: @escaping (NSRange) -> Void) {
-            self.onEdit = onEdit
-            self.onSelection = onSelection
-        }
+        init(page: PageController) { self.page = page }
         func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
-            view.colourMarkdown(theme: theme)
-            onEdit(view.string)
-            onSelection(view.selectedRange())
+            guard let view = notification.object as? SourceTextView else { return }
+            page.sourceEdited(view.string, from: view)
+            page.sourceSelectionChanged(view.selectedRange())
         }
         func textViewDidChangeSelection(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
-            onSelection(view.selectedRange())
+            guard let view = notification.object as? NSTextView, view.string == page.sourceText else { return }
+            page.sourceSelectionChanged(view.selectedRange())
         }
+        func textDidEndEditing(_ notification: Notification) { page.finishSourceEdit() }
     }
 }
 
@@ -1790,8 +1768,19 @@ struct FileWatch: NSViewRepresentable {
         }
 
         private func reload() {
-            guard let url, let data = try? Data(contentsOf: url), let disk = String(data: data, encoding: .utf8),
-                  disk != text, page?.windowDocument?.isDocumentEdited != true else { return }
+            guard let url, let data = try? Data(contentsOf: url), let disk = String(data: data, encoding: .utf8) else { return }
+            // A save can finish after the last application event that refreshed the tab's edited dot.
+            if disk == page?.rawText, let document = page?.windowDocument {
+                document.performActivity(withSynchronousWaiting: false) { [weak page] done in
+                    defer { done() }
+                    guard let window = page?.textView?.window else { return }
+                    for tab in window.tabGroup?.windows ?? [window] {
+                        WindowTabs.models.object(forKey: tab)?.read()
+                    }
+                }
+                return
+            }
+            guard disk != text, page?.windowDocument?.isDocumentEdited != true else { return }
             onChange(disk)
         }
     }

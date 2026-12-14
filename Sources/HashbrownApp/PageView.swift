@@ -43,7 +43,9 @@ final class PageController: ObservableObject {
     @Published var findOptions = TextSearch.Options() { didSet { if findOptions != oldValue { findPosition = 0; refreshFind() } } }
     /// What Replace puts in a match's place, while editing.
     @Published var replacement = ""
-    @Published var showSource = false
+    @Published var showSource = false {
+        willSet { if !newValue { finishSourceEdit() } }
+    }
     @Published var sourceText = ""
     @Published var stats = DocumentStats.zero
     @Published var selectionStats: DocumentStats?
@@ -63,8 +65,10 @@ final class PageController: ObservableObject {
     var statsDirty = true
     var selectionStatsWork: DispatchWorkItem?
     var lastSourceSelection: NSRange?
+    #if APP_CHECKS
     var pageCountRuns = 0
     var selectionCountRuns = 0
+    #endif
     private var widgetSelectionToken: NotificationToken?
     private var undoTokens: [NotificationToken] = []
     private var wordCountVisibilityToken: NotificationToken?
@@ -229,7 +233,15 @@ final class PageController: ObservableObject {
     private var editsSinceRead = 0
     /// Reads the whole page after every edit instead of just around it. For the checks, to compare the two.
     var readsWholePage = false
-    private(set) var rawText = ""
+    private(set) var rawText = "" {
+        willSet {
+            pendingSourceEdit?.cancel()
+            pendingSourceEdit = nil
+            pendingSourcePane = nil
+        }
+    }
+    private var pendingSourceEdit: DispatchWorkItem?
+    private weak var pendingSourcePane: SourceTextView?
     /// Whether this page has any text or blocks in it. An empty Markdown page holds one synthetic
     /// block break (`HBKey.sep`) in its text storage so the caret has a line to sit on; that isn't text.
     var hasText: Bool {
@@ -286,7 +298,7 @@ final class PageController: ObservableObject {
     }
     private var suppress = false
     fileprivate var userEditing = false
-    var userMayEdit: Bool { editing && !suppress }
+    var userMayEdit: Bool { allowEdit() && !suppress }
     func markUserEdit() {
         userEditing = true
     }
@@ -444,11 +456,20 @@ final class PageController: ObservableObject {
     }
 
     /// Every edit path asks here: edits land only while Edit is on.
-    func allowEdit() -> Bool { editing }
+    func allowEdit() -> Bool { editing && pendingSourceEdit == nil }
 
     /// Re-renders the page from the document. `keepUndo` is for changes that leave the text as it was
     /// (zoom, theme), so the undo history survives them.
     func rebuild(keepUndo: Bool = false, spellCheckDelay: TimeInterval = 0) {
+        let keepUndo = keepUndo && pendingSourceEdit == nil
+        if pendingSourceEdit != nil {
+            pendingSourceEdit?.cancel()
+            pendingSourceEdit = nil
+            pendingSourcePane?.colourMarkdown(theme: theme)
+            pendingSourcePane = nil
+            document = MDDocument.parse(rawText)
+            refreshComments()
+        }
         guard let textView else { return }
         suppress = true
         let selected = textView.selectedRange()
@@ -1296,12 +1317,11 @@ final class PageController: ObservableObject {
         if next != format { format = next }
     }
 
-    /// A table cell took the caret: the style menu says so, not the block the page's caret last stood in.
-    func tableCellFocused() {
+    func fieldFocused(inTable: Bool) {
         updateCanComment()
         guard editing else { return }
         var next = FormatBarState()
-        next.inTable = true
+        next.inTable = inTable
         if next != format { format = next }
     }
 
@@ -1371,7 +1391,8 @@ final class PageController: ObservableObject {
             // The marker belongs to a list item's bullet or box, never to the words after it; nor does its gray.
             var result = attrs.filter {
                 $0.key != HBKey.marker && $0.key != .attachment && (insideImage || $0.key != HBKey.image)
-                    && $0.key != HBKey.shownForTag && (insideTag || $0.key != HBKey.tag) && (insideVerbatim || $0.key != HBKey.verbatim)
+                    && $0.key != HBKey.shownForTag && $0.key != HBKey.emptyBlock
+                    && (insideTag || $0.key != HBKey.tag) && (insideVerbatim || $0.key != HBKey.verbatim)
             }
             if attrs[HBKey.marker] != nil || (attrs[HBKey.tag] != nil && !insideTag) { result[.foregroundColor] = theme.ink }
             // Words typed beside a footnote's label are words, in the page's size, not part of the label.
@@ -1616,19 +1637,29 @@ final class PageController: ObservableObject {
         }
     }
 
-    func sourceEdited(_ text: String) {
-        guard allowEdit() else { return }
+    /// Save each keystroke immediately. Only the rendered page and highlighting wait for a pause.
+    func sourceEdited(_ text: String, from pane: SourceTextView? = nil) {
+        guard editing else { return }
         rawText = text
         sourceText = text
-        document = MDDocument.parse(text)
-        refreshComments()
         commit(text)
+        let work = DispatchWorkItem { [weak self] in self?.finishSourceEdit() }
+        pendingSourceEdit = work
+        pendingSourcePane = pane
+        guard pane != nil else { return finishSourceEdit() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    func finishSourceEdit() {
+        guard pendingSourceEdit != nil else { return }
         rebuild(spellCheckDelay: 0.12)
+        if let selection = lastSourceSelection { sourceSelectionChanged(selection) }
     }
 
     func sourceSelectionChanged(_ selection: NSRange) {
         guard showSource else { return }
         sourceSelectionDidChangeForStats(selection)
+        guard pendingSourceEdit == nil else { return }
         let ranges = MarkdownSerializer.sourceRanges(document)
         let match = document.blocks.first { block in
             guard let range = ranges[block.id] else { return false }
@@ -1957,6 +1988,11 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         }
         let filtered = filterPageTextCheckingResults(results)
         super.handleTextCheckingResults(filtered, forRange: range, types: checkingTypes, options: options, orthography: orthography, wordCount: wordCount)
+        // AppKit checks the raw markup and can erase underlines for words that span tags.
+        if hasTags, isContinuousSpellCheckingEnabled, range.length > 0 {
+            lastCheckedVisibleRange = NSRange(location: 0, length: 0)
+            scheduleVisibleSpellCheck(delay: 0.15)
+        }
     }
 
     override func setSpellingState(_ value: Int, range charRange: NSRange) {

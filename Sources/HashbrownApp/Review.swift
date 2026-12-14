@@ -583,15 +583,24 @@ extension PageController {
                 var came: [Int] = []
                 while removed.contains(i) { gone.append(i); i += 1 }
                 while added.contains(j) { came.append(j); j += 1 }
+                // As in LineDiff, leave large rewrites as removals and additions.
+                let pair = gone.count * came.count <= LineDiff.pairLimit
+                let candidates = pair && !gone.isEmpty ? came.map { words(new[$0]) } : []
                 var matched = Set<Int>()
                 // The furthest block on the page that one of the run's earlier blocks became.
                 var reached: Int?
                 for index in gone {
-                    let before = words(old[index])
-                    let match = came.filter { !matched.contains($0) }.max { a, b in
-                        before.intersection(words(new[a])).count < before.intersection(words(new[b])).count
+                    let before = candidates.isEmpty ? [] : words(old[index])
+                    var match: Int?
+                    var best = gone.count == 1 && came.count == 1 ? -1 : 0
+                    for offset in candidates.indices where !matched.contains(came[offset]) {
+                        let score = before.intersection(candidates[offset]).count
+                        if score > best {
+                            best = score
+                            match = came[offset]
+                        }
                     }
-                    if let match, !before.isDisjoint(with: words(new[match])) || (gone.count == 1 && came.count == 1) {
+                    if let match {
                         let id = blocks[match].id.uuidString
                         changes[id] = .modified
                         matched.insert(match)

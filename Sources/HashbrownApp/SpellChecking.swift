@@ -833,7 +833,8 @@ extension HBTextView {
         let clamped = NSIntersectionRange(range, NSRange(location: 0, length: storage.length))
         guard clamped.length > 0 else { return }
         let snapshot = (storage.string as NSString).substring(with: clamped)
-        let snapshotLength = (snapshot as NSString).length
+        let prose = readText(in: clamped)
+        let snapshotLength = prose.text.utf16.count
         guard snapshotLength > 0 else { return }
 
         spellCheckRequestID += 1
@@ -842,7 +843,7 @@ extension HBTextView {
 
         let tag = spellCheckerDocumentTag
         _ = NSSpellChecker.shared.requestChecking(
-            of: snapshot,
+            of: prose.text,
             range: NSRange(location: 0, length: snapshotLength),
             types: Self.spellingOnlyCheckingTypes,
             options: [:],
@@ -896,11 +897,16 @@ extension HBTextView {
                     self.layoutManager?.removeTemporaryAttribute(.spellingState, forCharacterRange: clamped)
                     let flag = NSAttributedString.SpellingState.spelling.rawValue
                     for result in spellingResults {
-                        let pageRange = NSRange(location: clamped.location + result.range.location, length: result.range.length)
-                        guard NSMaxRange(pageRange) <= storage.length,
-                              !self.shouldSkipSpelling(in: pageRange),
-                              !self.isValidWordAcrossInlineTags(pageRange) else { continue }
-                        self.setSpellingState(flag, range: pageRange)
+                        let pageRange = prose.onPage(result.range)
+                        guard NSMaxRange(pageRange) <= storage.length else { continue }
+                        if pageRange.length == result.range.length {
+                            self.setSpellingState(flag, range: pageRange)
+                        } else {
+                            // Underline the word on both sides of each tag, never its markup.
+                            storage.enumerateAttribute(HBKey.tag, in: pageRange) { tag, part, _ in
+                                if tag == nil { self.setSpellingState(flag, range: part) }
+                            }
+                        }
                     }
                 }
             }

@@ -123,7 +123,6 @@ final class Palette: ObservableObject {
         steps.append(next)
         switch next {
         case .commands:
-            page.refreshStatsNow()
             query = ""
         case .themes:
             themeBefore = page.theme
@@ -212,7 +211,7 @@ final class Palette: ObservableObject {
         if ClosedTabs.shared.canReopen {
             rows.append(Row(id: "reopenTab", symbol: "arrow.uturn.backward", title: "Reopen Closed Tab", key: "⇧⌘T", run: closing { ClosedTabs.shared.reopen() }))
         }
-        rows.append(Row(id: "stats", symbol: "textformat.123", title: "Word Count & Statistics", detail: page.statsPillText, key: "⌥⌘I", run: closing { page.showStats = true }))
+        rows.append(Row(id: "stats", symbol: "textformat.123", title: "Word Count & Statistics", detail: page.statsVisible ? page.statsPillText : "", key: "⌥⌘I", run: closing { page.showStats = true }))
         rows.append(Row(id: "wordCount", symbol: "character.textbox", title: AppState.shared.showWordCount ? "Hide Word Count" : "Show Word Count", run: closing { AppState.shared.showWordCount.toggle() }))
         // The menus' workspace commands, so "workspace" typed here finds more than Save: each saved one by its name.
         let workspace = workspace

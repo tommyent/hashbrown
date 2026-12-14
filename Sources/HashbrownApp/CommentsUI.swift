@@ -984,6 +984,7 @@ extension PageController {
         guard kind == .markdown, !lossy else { return false }
         guard let updated = MarkdownComments.resolve(in: rawText, id: id) else { return false }
         if activeCommentID == id { closeCommentPopover() }
+        textView?.setHoveredComment(nil)
         applyCommentEdit(updated, name: "Resolve Comment")
         return true
     }
