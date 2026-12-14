@@ -47,7 +47,7 @@ The **Insert** menu and the plus button add pictures, tables, code blocks, diagr
 - `/h1` through `/h6` start headings. `/today` inserts the local date as YYYY-MM-DD. `/date` opens a calendar.
 - `/link` opens the link dialog. Use `/file` or **Link to File…** in the `@` list to choose a file anywhere on your Mac.
 - `/page` creates a Markdown file and inserts a link to it. Undo removes the link and leaves the file in place.
-- `/bookmark` makes an HTML link card. `/embed` writes a sandboxed HTML frame and a link. Enter a full address including `https://` or `http://`. Hashbrown shows the link and leaves the frame inactive. For HTTPS player links on `www.youtube.com/embed/`, `www.youtube-nocookie.com/embed/` and `player.vimeo.com/video/`, the saved frame permits scripts when opened in an external HTML viewer. Other frames keep scripts disabled.
+- `/bookmark` makes an HTML link card. `/embed` writes a sandboxed HTML frame and a link. Enter a full address including `https://` or `http://`. Hashbrown shows the link and leaves the frame inactive. For video, paste the HTTPS player address from the site's embed code. In an external HTML viewer, frames for `www.youtube.com/embed/`, `www.youtube-nocookie.com/embed/` and `player.vimeo.com/video/` can run scripts and use the player's own storage. Other frames keep scripts disabled.
 
 Drop or paste a picture to place it on the page. Hashbrown copies it into `images/` beside the page unless it is already in the page's folder, its repository, or a sidebar folder. A dropped file becomes a link. A pasted web address becomes a link named for the page's title, or links the selected text. Pasted Markdown with structure arrives as blocks.
 

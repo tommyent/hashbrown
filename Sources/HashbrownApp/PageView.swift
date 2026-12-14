@@ -1087,9 +1087,11 @@ final class PageController: ObservableObject {
         func toggled(_ attrs: [NSAttributedString.Key: Any]) -> NSFont {
             let font = (attrs[.font] as? NSFont) ?? Typography.font(Typography.body(zoom))
             let wanted = NSFontManager.shared.traits(of: font).symmetricDifference(trait)
+            let kind = attrs[HBKey.kind] as? String
+            let mono = kind == "code" || attrs[HBKey.code] as? Bool == true || (attrs[HBKey.fromTag] as? Int ?? 0) & TagEffect.mono != 0
             return Typography.font(font.pointSize, level: attrs[HBKey.level] as? Int ?? 0,
                                    bold: wanted.contains(.boldFontMask), italic: wanted.contains(.italicFontMask),
-                                   code: attrs[HBKey.code] as? Bool == true, list: attrs[HBKey.kind] as? String == "list")
+                                   code: mono, list: kind == "list")
         }
         let range = selection
         // With nothing selected the words typed next take it, as ⌘B before typing does in any other editor.

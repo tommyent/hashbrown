@@ -159,6 +159,8 @@ public struct MDSource: Equatable, Sendable {
     /// The line of the file the block starts on, counting from 1, as it was read. (Not part of what makes two
     /// sources equal: it says where, not what.)
     public var line = 0
+    /// Offsets of the visible blocks inside a quote, including nested quotes in reading order.
+    var quoteOffsets: [Int] = []
 
     public static func == (a: MDSource, b: MDSource) -> Bool {
         a.raw == b.raw && a.canonical == b.canonical && a.gap == b.gap && a.previous == b.previous && a.kinds == b.kinds
@@ -548,6 +550,7 @@ public enum MarkdownParser {
             guard let span = parser.spans[block.id] else { continue }
             var source = MDSource(raw: lines[span].joined(separator: "\n"), canonical: MarkdownSerializer.serialize([block]))
             source.line = span.lowerBound + 1
+            source.quoteOffsets = parser.quoteOffsets[block.id] ?? []
             if let previous {
                 source.gap = "\n" + lines[previous.end..<span.lowerBound].map { $0 + "\n" }.joined()
                 source.previous = previous.id
@@ -568,6 +571,7 @@ final class BlockParser {
     var index = 0
     /// The lines each top-level block came from, less trailing blank lines.
     private(set) var spans: [UUID: Range<Int>] = [:]
+    private(set) var quoteOffsets: [UUID: [Int]] = [:]
     /// Link reference definitions' addresses by `MarkdownParser.referenceKey`, which references are read with.
     let definitions: [String: String]
 
@@ -939,9 +943,15 @@ final class BlockParser {
             }
             break
         }
-        let blocks = BlockParser(lines: inner, definitions: definitions).parse()
+        let nested = BlockParser(lines: inner, definitions: definitions)
+        let blocks = nested.parse()
         if let callout = callout(from: blocks) { return callout }
-        return .quote(id: UUID(), blocks: blocks)
+        let id = UUID()
+        quoteOffsets[id] = blocks.flatMap { child -> [Int] in
+            let start = nested.spans[child.id]?.lowerBound ?? 0
+            return (nested.quoteOffsets[child.id] ?? [0]).map { start + $0 }
+        }
+        return .quote(id: id, blocks: blocks)
     }
 
     private func quoteText(_ line: String) -> String? {

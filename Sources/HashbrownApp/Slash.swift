@@ -44,17 +44,19 @@ struct SlashCommand {
     static func webBlock(_ input: String, embed: Bool) throws -> MDBlock {
         let address = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard LinkCheck.isWeb(address), !address.contains(where: { $0.isWhitespace || $0 == "\\" }),
-              let url = URL(string: address), let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              let url = URL(string: address), let host = url.host(percentEncoded: true), !host.isEmpty, !host.contains("%"),
+              url.user == nil, url.password == nil,
               HTMLSafe.allows(address, schemes: HTMLSafe.linkSchemes) else { throw InvalidAddress() }
         let target = url.absoluteString.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
-        let label = embed ? "Open on \(host)" : host
+        let name = host.replacingOccurrences(of: "&", with: "&amp;")
+        let label = embed ? "Open on \(name)" : name
         let link = "<a href=\"\(target)\">\(label)</a>"
-        // Only these HTTPS player paths get scripts, with no same-origin privileges.
-        let parts = url.pathComponents
-        let player = url.scheme?.lowercased() == "https" && url.port == nil && parts.count == 3
-            && ((["www.youtube.com", "www.youtube-nocookie.com"].contains(host.lowercased()) && parts[1] == "embed")
-                || (host.lowercased() == "player.vimeo.com" && parts[1] == "video" && parts[2].allSatisfy(\.isNumber)))
-        let sandbox = player ? "sandbox=\"allow-scripts\"" : "sandbox"
+        // These players need their own origin to initialize storage in an external viewer.
+        let path = url.path(percentEncoded: true)
+        let player = url.scheme?.lowercased() == "https" && url.port == nil
+            && ((["www.youtube.com", "www.youtube-nocookie.com"].contains(host.lowercased()) && path.wholeMatch(of: #/\/embed\/[a-zA-Z0-9_-]+/#) != nil)
+                || (host.lowercased() == "player.vimeo.com" && path.wholeMatch(of: #/\/video\/[0-9]+/#) != nil))
+        let sandbox = player ? "sandbox=\"allow-scripts allow-same-origin\"" : "sandbox"
         // The native renderer skips frames. Keep a working link alongside the embed.
         let source = embed ? "<div>\n<iframe src=\"\(target)\" title=\"Embedded content\" \(sandbox)></iframe>\n<p>\(link)</p>\n</div>"
             : "<blockquote><strong>\(link)</strong><br>\(target)</blockquote>"

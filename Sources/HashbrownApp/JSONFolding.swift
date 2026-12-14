@@ -66,26 +66,52 @@ extension PageController {
         let file = ranges.map { (text: rawText, ranges: $0) } ?? MarkdownSerializer.documentTextAndRanges(document)
         let source = file.text as NSString
         var row = 0, offset = 0, number = 1
-        var result = Array(repeating: 1, count: lineStarts.count)
+        var result: [Int] = []
+        result.reserveCapacity(lineStarts.count)
+        // Return leaves a blank row without a block until the first character is typed.
+        func blanks(before end: Int, limit: Int) {
+            while row < lineStarts.count && lineStarts[row] < end {
+                result.append(min((result.last ?? 0) + 1, limit))
+                row += 1
+            }
+        }
         for entry in shown.order {
             guard let id = UUID(uuidString: entry.id), let range = file.ranges[id] else { continue }
             while offset < range.location {
                 if source.character(at: offset) == 10 { number += 1 }
                 offset += 1
             }
-            var visible = number
-            if entry.range.length > 0, view.textStorage?.attribute(HBKey.kind, at: entry.range.location, effectiveRange: nil) as? String == "code" {
-                visible += 1 // The opening fence isn't drawn.
+            blanks(before: entry.range.location, limit: number - 1)
+            var offsets: [Int] = []
+            if entry.range.length > 0, view.textStorage?.attribute(HBKey.part, at: entry.range.location, effectiveRange: nil) != nil {
+                let raw = source.substring(with: range).replacingOccurrences(of: "\r\n", with: "\n")
+                if let original = document.sources[id], raw == original.raw {
+                    offsets = original.quoteOffsets
+                } else {
+                    let parser = BlockParser(lines: raw.components(separatedBy: "\n"))
+                    if let quote = parser.parse().first { offsets = parser.quoteOffsets[quote.id] ?? [] }
+                }
             }
+            var visible = number, child = -1
+            var previous: [Int]?
             while row < lineStarts.count && lineStarts[row] < NSMaxRange(entry.range) {
                 let start = lineStarts[row]
-                if start > entry.range.location, view.textStorage?.attribute(HBKey.shownForTag, at: start - 1, effectiveRange: nil) == nil {
+                let part = offsets.isEmpty ? nil : view.textStorage?.attribute(HBKey.part, at: start, effectiveRange: nil) as? [Int]
+                if start == entry.range.location || (part != nil && part != previous) {
+                    child += 1
+                    if offsets.indices.contains(child) { visible = number + offsets[child] }
+                    if view.textStorage?.attribute(HBKey.kind, at: start, effectiveRange: nil) as? String == "code" {
+                        visible += 1 // The opening fence isn't drawn.
+                    }
+                } else if start > 0, view.textStorage?.attribute(HBKey.shownForTag, at: start - 1, effectiveRange: nil) == nil {
                     visible += 1
                 }
-                result[row] = visible
+                previous = part
+                result.append(visible)
                 row += 1
             }
         }
+        blanks(before: Int.max, limit: Int.max)
         return result
     }
 
@@ -143,6 +169,7 @@ extension HBTextView {
             // A wrapped line's later parts get no number.
             guard page.lineStarts[row] == start else { return }
             let line = page.sourceLines.isEmpty ? row + 1 : page.sourceLines[row]
+            guard line > 0 else { return }
             if row > 0 && !page.sourceLines.isEmpty && page.sourceLines[row - 1] == line { return }
             let value = relative && line != current ? abs(line - current) : line
             let label = NSAttributedString(string: "\(value)", attributes: number)

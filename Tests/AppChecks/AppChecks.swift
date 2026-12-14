@@ -7364,6 +7364,26 @@ import WebKit
         expect(line("one") == 8 && line("two") == 9 && line("Next") == 12, "source numbers include blank lines, tables and code fences")
         lines.type("!", after: "Top")
         expect(line("Next") == 12, "typing keeps source line numbers")
+        let quoted = Page("> alpha\n>\n> bravo\n>\n> ```\n> echo\n> ```\n>\n> > end\n\n# Next\n")
+        expect(quoted.controller.sourceLines == [1, 3, 6, 9, 11], "quoted paragraphs, fences and nested quotes follow source lines", "\(quoted.controller.sourceLines)")
+        quoted.type("!", after: "alpha")
+        expect(quoted.controller.sourceLines == [1, 3, 6, 9, 11], "editing a quote keeps its file numbers", "\(quoted.controller.sourceLines)")
+        let blank = Page("# Top\n\nalpha\n\nbravo\n")
+        blank.pressReturn(after: "bravo")
+        expect(blank.controller.sourceLines == [1, 3, 5, 6], "Return at the end continues the file count", "\(blank.controller.sourceLines)")
+        blank.pressReturn(after: "alpha")
+        expect(blank.controller.sourceLines == [1, 3, 4, 5, 6], "a blank row leaves the next block its number", "\(blank.controller.sourceLines)")
+        let code = Page("Press <kbd>key</kbd> and <code>value</code>\n\n```\ncommand\n```\n")
+        for word in ["key", "value", "command"] {
+            let range = (code.view.string as NSString).range(of: word)
+            code.view.setSelectedRange(range)
+            for trait in [NSFontTraitMask.boldFontMask, .italicFontMask] {
+                code.controller.toggleTrait(trait)
+                let font = code.view.textStorage!.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
+                expect(font?.familyName == "Menlo", "formatting keeps the code font on \(word)")
+                code.controller.toggleTrait(trait)
+            }
+        }
         for name in ["demo.swift", "demo.yaml", "demo.txt"] {
             lines.controller.load(text: "a\nb\nc\n", filename: name, url: nil)
             lines.controller.setEditing(true)
@@ -7381,10 +7401,16 @@ import WebKit
         }
         let map = frame("https://example.org/map")
         expect(map.contains("sandbox") && !map.contains("video") && !map.contains("allow-scripts"), "generic frames have neutral text and stay restricted")
-        expect(frame("https://www.youtube-nocookie.com/embed/demo").contains("allow-scripts")
-            && frame("https://player.vimeo.com/video/123").contains("allow-scripts")
+        let permissions = "sandbox=\"allow-scripts allow-same-origin\""
+        expect(frame("https://www.youtube-nocookie.com/embed/demo").contains(permissions)
+            && frame("https://www.youtube.com/embed/a_B-123?start=10").contains(permissions)
+            && frame("https://player.vimeo.com/video/123").contains(permissions)
+            && !frame("https://www.youtube.com/embed/..").contains("allow-scripts")
+            && !frame("https://www.youtube.com/embed/%2e%2e").contains("allow-scripts")
+            && !frame("https://www.youtube.com:8080/embed/demo").contains("allow-scripts")
             && !frame("https://player.vimeo.com.example.org/video/123").contains("allow-scripts")
             && !frame("https://www.youtube.com/other").contains("allow-scripts"), "only recognized player URLs opt into scripting")
+        expect(!frame("https://%3Ctag%3E.com").contains("<tag>"), "a pasted host cannot add HTML to a link label")
         style = Typography()
         style.indentSections = true
         style.indentWidth = 8

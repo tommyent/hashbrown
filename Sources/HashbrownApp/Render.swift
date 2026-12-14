@@ -69,6 +69,7 @@ enum TagEffect {
     static let italic = 2
     static let strike = 4
     static let link = 8
+    static let mono = 16
 }
 
 /// One HTML tag in a sentence on the page. Each is its own object, so `<b><i>` stays two tags.
@@ -398,6 +399,7 @@ enum PageRenderer {
             if tags.italic, !italic, !code { added |= TagEffect.italic }
             if tags.strike, !strike { added |= TagEffect.strike }
             if tags.link != nil, link == nil { added |= TagEffect.link }
+            if tags.code || tags.key { added |= TagEffect.mono }
             if added != 0 { text.addAttribute(HBKey.fromTag, value: added, range: whole) }
             guard !plain, var font = text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont else { return text }
             if tags.code || tags.key {
