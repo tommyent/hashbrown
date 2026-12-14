@@ -456,7 +456,7 @@ final class PageController: ObservableObject {
         sourceRuns = [:]
         widgets.editable = editing
         widgets.retire(from: textView)
-        let rendered: NSAttributedString
+        var rendered: NSAttributedString
         switch kind {
         case .markdown:
             rendered = PageRenderer.markdown(document, theme: theme, zoom: zoom, baseURL: baseURL, widgets: widgets)
@@ -474,7 +474,12 @@ final class PageController: ObservableObject {
             rendered = PageRenderer.plain(rawText, theme: theme, zoom: zoom, mono: true, language: nil, highlight: false)
         }
         let undo = textView.undoManager
-        let sameText = textView.string == rendered.string
+        var sameText = textView.string.utf16.elementsEqual(rendered.string.utf16)
+        if keepUndo, !sameText, kind == .markdown, let storage = textView.textStorage,
+           let aligned = shown.keepingEmptyLines(in: rendered, matching: storage, theme: theme, zoom: zoom) {
+            rendered = aligned
+            sameText = true
+        }
         undo?.disableUndoRegistration()
         textView.textStorage?.setAttributedString(kind == .markdown ? historyDisplay(rendered) : rendered)
         undo?.enableUndoRegistration()

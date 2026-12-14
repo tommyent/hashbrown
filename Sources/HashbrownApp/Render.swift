@@ -639,6 +639,29 @@ enum MarkdownBridge {
     struct Shown {
         var order: [(id: String, range: NSRange)] = []
         var runs: [String: NSAttributedString] = [:]
+
+        /// Empty editing lines have no Markdown block. Keep their offsets so AppKit's typing undo ranges still fit.
+        @MainActor
+        func keepingEmptyLines(in rendered: NSAttributedString, matching storage: NSTextStorage,
+                               theme: HBTheme, zoom: CGFloat) -> NSAttributedString? {
+            guard !order.isEmpty else { return nil }
+            let result = NSMutableAttributedString()
+            let line = PageRenderer.separator(theme: theme, zoom: zoom)
+            var start = 0
+            for (_, range) in order {
+                // Each freshly rendered block has one closing separator, even at the end of the page.
+                let end = start + range.length
+                guard end < rendered.length, rendered.attribute(HBKey.sep, at: end, effectiveRange: nil) as? Bool == true,
+                      range.location >= result.length, NSMaxRange(range) <= storage.length else { return nil }
+                while result.length < range.location { result.append(line) }
+                let closes = NSMaxRange(range) < storage.length
+                result.append(rendered.attributedSubstring(from: NSRange(location: start, length: range.length + (closes ? 1 : 0))))
+                start = end + 1
+            }
+            guard start == rendered.length else { return nil }
+            while result.length < storage.length { result.append(line) }
+            return result.string.utf16.elementsEqual(storage.string.utf16) ? result : nil
+        }
     }
 
     /// One change since the page was last read: where, how many characters went, and how many came.

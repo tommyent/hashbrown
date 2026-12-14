@@ -55,6 +55,42 @@ import WebKit
         undo.redo()
         expectSaved(page, "AlphaX\n", "and redo")
 
+        // A callout exit opens a line that is absent from the saved Markdown. Redrawing used to drop typing undo.
+        let original = "Alpha\n\n> [!NOTE]\n> First\n\nOmega\n"
+        (page, undo, window) = windowed(original)
+        page.view.layoutManager?.ensureLayout(for: page.view.textContainer!)
+        if let bitmap = page.view.bitmapImageRepForCachingDisplay(in: page.view.bounds) {
+            page.view.cacheDisplay(in: page.view.bounds, to: bitmap)
+        }
+        guard let note = page.view.subviews.compactMap({ $0 as? CalloutBlockView }).first else {
+            return expect(false, "callout available for undo check")
+        }
+        note.focusBody()
+        guard let body = window.firstResponder as? NSTextView, body !== page.view else {
+            return expect(false, "callout has the keyboard for undo check")
+        }
+        undo.beginUndoGrouping()
+        body.insertText("Edited", replacementRange: body.selectedRange())
+        body.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        finishQueuedWork()
+        undo.endUndoGrouping()
+        let edited = "AlphaX\n\n> [!NOTE]\n> Edited\n\nOmega\n"
+        expectSaved(page, edited, "the line under the edited callout adds no Markdown")
+        page.controller.setEditing(false)
+        page.controller.setEditing(true)
+        expect(page.controller.caretOnEmptyLine, "the empty editing line survives a redraw")
+        undo.undo()
+        finishQueuedWork()
+        expectSaved(page, original.replacingOccurrences(of: "Alpha", with: "AlphaX"), "undo just the callout")
+        undo.undo()
+        finishQueuedWork()
+        expectSaved(page, original, "undo reaches the typing before the callout")
+        undo.redo()
+        finishQueuedWork()
+        undo.redo()
+        finishQueuedWork()
+        expectSaved(page, edited, "redo restores both edits after a callout exit")
+
         // A table or diagram step undone in the same group as typing re-renders the page mid-undo. Clearing the
         // history then used to send the undo round in circles for ever.
         (page, undo, window) = windowed("Alpha\n\n```mermaid\nflowchart TD\nA-->B\n```\n")
