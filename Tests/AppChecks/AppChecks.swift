@@ -1655,6 +1655,8 @@ import WebKit
         expect(block(page)?.find("Centered") == 1, "and the page shows the old HTML again")
         undo.redo()
         expectSaved(page, source.replacingOccurrences(of: "Centered", with: "Middle"), "and Redo applies it again")
+        // The quote drafts below reuse this window for ordinary typing.
+        undo.groupsByEvent = true
 
         // An edit that leaves the source as it was isn't an edit.
         let same = Page(source)
@@ -2484,7 +2486,8 @@ import WebKit
         try? Data("# Report\n\nMore.\n".utf8).write(to: a)
         trees.scan(folder)
         settle { !trees.unread.isEmpty }
-        expect(trees.unread == [a.path], "a file changed since it was read is marked, and only that one", "\(trees.unread)")
+        expect(trees.unread == [a.path], "a file changed since it was read is marked, and only that one",
+               "unread \(trees.unread), stored \(String(describing: ReadRecord.dates()[a.path])), expected \(String(describing: dates[a.path]))")
         ReadRecord.mark(a)
         settle { trees.unread.isEmpty }
         expect(trees.unread.isEmpty, "reading it again takes the mark off", "\(trees.unread)")
@@ -7980,7 +7983,8 @@ import WebKit
         palette.selected = 1
         palette.submit()
         expect(AppState.shared.showWordCount && UserDefaults.hashbrown.bool(forKey: "showWordCount"),
-               "Show Word Count toggles and persists through UserDefaults.hashbrown")
+               "Show Word Count toggles and persists through UserDefaults.hashbrown",
+               "state \(AppState.shared.showWordCount), stored \(String(describing: UserDefaults.hashbrown.object(forKey: "showWordCount")))")
 
         // VoiceOver accessibility and offscreen layout of WordCountPill and WordCountPopover.
         func findStatsView(_ view: NSView) -> WordCountStatsView? {
@@ -8359,7 +8363,8 @@ import WebKit
         expect(!page.view.isContinuousSpellCheckingEnabled && spellingMarks(in: page.view).isEmpty
                && UserDefaults.hashbrown.object(forKey: "checkSpellingWhileTyping") as? Bool == false
                && page.controller.canSpellCheck,
-               "turning Check Spelling While Typing off clears underlines and persists while keeping manual check enabled")
+               "turning Check Spelling While Typing off clears underlines and persists while keeping manual check enabled",
+               "enabled \(page.view.isContinuousSpellCheckingEnabled), marks \(spellingMarks(in: page.view)), stored \(String(describing: UserDefaults.hashbrown.object(forKey: "checkSpellingWhileTyping"))), manual \(page.controller.canSpellCheck)")
         page.view.setSelectedRange(NSRange(location: 0, length: 0))
         page.controller.checkNextSpelling()
         expect(pageNS.substring(with: page.view.selectedRange()) == "recieve",
