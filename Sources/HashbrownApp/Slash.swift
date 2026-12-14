@@ -7,7 +7,7 @@ struct SlashCommand {
     let symbol: String
     /// What people type for it besides its title: `h1`, `todo`, `hr`.
     let keywords: [String]
-    /// Drawn in the symbol's place, in a size of its own: the headings' H1 to H4, largest first.
+    /// Drawn in the symbol's place, largest first.
     var badge: (text: String, size: CGFloat)? = nil
     /// Said after the title, quieter: the folder an `@` row's file is in.
     var detail: String? = nil
@@ -16,32 +16,109 @@ struct SlashCommand {
     var prepare: (@MainActor (PageController) -> String?)? = nil
     /// Whether this row must be chosen explicitly (arrow keys or click) instead of being auto-selected for Return/Tab.
     var explicitPick = false
+    /// Ask before consuming the trigger, so Cancel leaves the typed text intact.
+    var prompt: (@MainActor (PageController) -> Action?)? = nil
+    typealias Action = @MainActor (PageController) -> Void
     let run: @MainActor (PageController) -> Void
+
+    static let file = SlashCommand(title: "Link to File…", symbol: "doc", keywords: ["file", "attach"], detail: "@", prompt: { page in
+        let panel = NSOpenPanel()
+        panel.directoryURL = page.baseURL
+        panel.prompt = "Link"
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return { $0.insertLink(text: url.deletingPathExtension().lastPathComponent, target: $0.linkPath(to: url)) }
+    }) { _ in }
+
+    static func dateText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    static func webBlock(_ input: String, embed: Bool) throws -> MDBlock {
+        let address = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard LinkCheck.isWeb(address), let url = URL(string: address), let host = url.host, !host.isEmpty,
+              HTMLSafe.allows(address, schemes: HTMLSafe.linkSchemes) else { throw URLError(.badURL) }
+        let target = url.absoluteString.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+        let label = embed ? "Open video on \(host)" : host
+        let link = "<a href=\"\(target)\">\(label)</a>"
+        // The native renderer skips frames. Keep a working link alongside the embed.
+        let source = embed ? "<div>\n<iframe src=\"\(target)\" title=\"Embedded content\" sandbox></iframe>\n<p>\(link)</p>\n</div>"
+            : "<blockquote><strong>\(link)</strong><br>\(target)</blockquote>"
+        return .html(id: UUID(), source: source)
+    }
 
     static let all: [SlashCommand] = {
         func style(_ style: BlockStyle, _ symbol: String, _ keywords: [String]) -> SlashCommand {
             SlashCommand(title: style.title, symbol: symbol, keywords: keywords) { $0.setStyle(style) }
         }
         func heading(_ level: Int, _ keywords: [String]) -> SlashCommand {
-            SlashCommand(title: BlockStyle.heading(level).title, symbol: "", keywords: keywords, badge: ("H\(level)", 15.5 - CGFloat(level) * 1.5)) { $0.setStyle(.heading(level)) }
+            SlashCommand(title: BlockStyle.heading(level).title, symbol: "", keywords: keywords, badge: ("H\(level)", max(9, 15.5 - CGFloat(level) * 1.5))) { $0.setStyle(.heading(level)) }
         }
         func insert(_ item: Insertable, _ keywords: [String]) -> SlashCommand {
             SlashCommand(title: item.title.replacingOccurrences(of: "…", with: ""), symbol: item.symbol, keywords: keywords) { $0.insert(item) }
+        }
+        func web(_ embed: Bool) -> SlashCommand {
+            let name = embed ? "Embed" : "Bookmark"
+            return SlashCommand(title: name + "…", symbol: embed ? "play.rectangle" : "bookmark", keywords: embed ? ["video", "iframe"] : ["card", "linkcard"], prompt: { _ in
+                let hint = embed ? "Paste an embed URL. Hashbrown shows a link. The HTML includes a sandboxed frame." : "Paste a web address to make a link card."
+                guard let block = Workspace.askName(name, hint: hint, placeholder: "https://", label: "Web address", button: "Insert", make: { try webBlock($0, embed: embed) }) else { return nil }
+                return { if $0.insert([block]) != nil { $0.lineAfter() } }
+            }) { _ in }
         }
         return [
             heading(1, ["h1", "title", "#"]),
             heading(2, ["h2", "##"]),
             heading(3, ["h3", "###"]),
             heading(4, ["h4", "####"]),
+            heading(5, ["h5", "#####"]),
+            heading(6, ["h6", "######"]),
             style(.bullets, "list.bullet", ["bullets", "list", "ul"]),
             style(.numbers, "list.number", ["numbers", "ol", "1"]),
             style(.tasks, "checklist", ["todo", "checkbox", "check"]),
             style(.quote, "text.quote", ["blockquote"]),
             insert(.image, ["picture", "photo", "img"]),
+            SlashCommand(title: "Link…", symbol: "link", keywords: ["link", "url"], detail: "⌘K") { $0.makeLink() },
+            file,
+            web(false),
+            web(true),
+            SlashCommand(title: "New Page…", symbol: "doc.badge.plus", keywords: ["page", "newnote"], prompt: { page in
+                var folder = page.baseURL
+                if folder == nil {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.prompt = "Choose Folder"
+                    guard panel.runModal() == .OK else { return nil }
+                    folder = panel.url
+                }
+                guard let folder, let url = Workspace.askName("New page in “\(folder.lastPathComponent)”", hint: "Create a Markdown file and insert a link to it.", placeholder: "Untitled.md", label: "Page name", make: {
+                    try Workspace.create(PageController.plannedCreatePath(for: $0), in: folder)
+                }) else { return nil }
+                FolderTrees.scanAll(containing: url)
+                return { $0.insertLink(text: url.deletingPathExtension().lastPathComponent, target: $0.linkPath(to: url)) }
+            }) { _ in },
+            SlashCommand(title: "Today", symbol: "calendar", keywords: ["today"]) { $0.insertDate(Date()) },
+            SlashCommand(title: "Date…", symbol: "calendar.badge.clock", keywords: ["date", "calendar"], prompt: { _ in
+                let picker = NSDatePicker()
+                picker.datePickerStyle = .clockAndCalendar
+                picker.datePickerElements = .yearMonthDay
+                picker.dateValue = Date()
+                picker.sizeToFit()
+                let alert = NSAlert()
+                alert.messageText = "Insert date"
+                alert.accessoryView = picker
+                alert.addButton(withTitle: "Insert")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+                return { $0.insertDate(picker.dateValue) }
+            }) { _ in },
             insert(.table, ["grid"]),
             insert(.code, ["pre", "snippet"]),
             insert(.diagram, ["mermaid", "chart", "flow"]),
-            insert(.math, ["math", "latex", "equation"]),
+            insert(.math, ["math", "mathblock", "latex", "equation"]),
             insert(.divider, ["hr", "rule", "line", "separator"]),
             insert(.note, ["callout", "info"]),
             insert(.tip, ["hint"]),
@@ -78,8 +155,11 @@ struct SlashCommand {
 /// The list under a `/` being typed. The page keeps the keyboard; this only shows the matches and takes clicks.
 final class SlashList: NSView {
     var commands: [SlashCommand] = [] { didSet { needsDisplay = true } }
+    var query: String?
     /// The highlighted row, or nil when only explicit-pick rows are shown and the user hasn't arrowed to one.
-    var selected: Int? = 0 { didSet { needsDisplay = true } }
+    var selected: Int? = 0 {
+        didSet { revealSelection() }
+    }
     var theme: HBTheme = .paper
     var onPick: ((Int) -> Void)?
     static let rowHeight: CGFloat = 28
@@ -104,13 +184,27 @@ final class SlashList: NSView {
     }
 
     /// Rows in view: all of them up to nine; past that nine and a half, so the half row says there are more.
-    private var rowsInView: CGFloat {
-        commands.count > Self.maxRows ? CGFloat(Self.maxRows) + 0.5 : CGFloat(commands.count)
+    var capacity = CGFloat(maxRows) + 0.5 { didSet { revealSelection() } }
+    private var rowsInView: CGFloat { min(capacity, CGFloat(commands.count)) }
+    private(set) var offset: CGFloat = 0
+
+    private func revealSelection() {
+        offset = min(offset, CGFloat(commands.count) - rowsInView)
+        if let selected, commands.indices.contains(selected) {
+            offset = min(CGFloat(selected), max(offset, CGFloat(selected + 1) - rowsInView))
+        }
+        needsDisplay = true
     }
 
-    /// How many rows are scrolled off the top (half a row at the end), so the highlighted one is always wholly in view.
-    private var offset: CGFloat {
-        max(0, min(CGFloat((selected ?? 0) - Self.maxRows + 1), CGFloat(commands.count) - rowsInView))
+    override func scrollWheel(with event: NSEvent) {
+        guard CGFloat(commands.count) > rowsInView else { return }
+        let delta = event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? Self.rowHeight : 1)
+        offset = min(max(0, offset - delta), CGFloat(commands.count) - rowsInView)
+        if let selected, CGFloat(selected) < offset || CGFloat(selected + 1) > offset + rowsInView {
+            let nearest = CGFloat(selected) < offset ? Int(ceil(offset)) : Int(floor(offset + rowsInView)) - 1
+            self.selected = commands[nearest].explicitPick ? nil : nearest
+        }
+        needsDisplay = true
     }
 
     var listSize: NSSize {
@@ -200,12 +294,18 @@ final class SlashList: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let row = Int(((convert(event.locationInWindow, from: nil).y - 4) / Self.rowHeight + offset).rounded(.down))
+        let point = convert(event.locationInWindow, from: nil)
+        guard bounds.insetBy(dx: 0, dy: 4).contains(point) else { return }
+        let row = Int(((point.y - 4) / Self.rowHeight + offset).rounded(.down))
         if commands.indices.contains(row) { onPick?(row) }
     }
 }
 
 extension PageController {
+    func insertDate(_ date: Date) {
+        textView?.insertText(SlashCommand.dateText(date), replacementRange: selection)
+    }
+
     /// A `/` was typed on an empty line, at `start`. What's typed after it narrows the list: `/h2`, `/table`.
     func beginSlash(at start: Int, trigger: Character = "/") {
         // Code is typed as it is: an @ in a code block listed the files, and Return put a link in the code.
@@ -256,6 +356,11 @@ extension PageController {
             if hit(name) { rows.append(row) } else if inPath.count < 60 { inPath.append(row) }
         }
         var result = rows + inPath.prefix(max(60 - rows.count, 0))
+        if query.isEmpty {
+            var chooser = SlashCommand.file
+            chooser.explicitPick = true
+            result.append(chooser)
+        }
         if fileURL != nil, let base = baseURL, !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.hasSuffix("/") {
             let planned = Self.plannedCreatePath(for: trimmed)
             let plannedLower = planned.lowercased()
@@ -321,7 +426,7 @@ extension PageController {
     /// Called after every edit and caret move while a slash is open: shows the matches, or closes the list.
     func updateSlash() {
         guard slashStart != nil else { return }
-        guard let query = slashQuery, let textView, let layout = textView.layoutManager, let container = textView.textContainer, let start = slashStart else {
+        guard let query = slashQuery, let textView else {
             endSlash()
             return
         }
@@ -345,27 +450,35 @@ extension PageController {
             slashList = list
         }
         list.theme = theme
-        list.width = slashTrigger == "@" ? 340 : SlashList.width
         list.setAccessibilityLabel(slashTrigger == "@" ? "Headings and files matching what you typed after the @" : "Blocks matching what you typed after the slash")
-        list.commands = matches
-        if matches.allSatisfy(\.explicitPick) {
-            list.selected = nil
-        } else if let current = list.selected {
-            list.selected = min(current, matches.count - 1)
-        } else {
-            list.selected = 0
+        let changed = list.query != query || !list.commands.elementsEqual(matches) {
+            $0.title == $1.title && $0.detail == $1.detail && $0.explicitPick == $1.explicitPick
         }
+        list.query = query
+        list.commands = matches
+        if changed { list.selected = matches.firstIndex { !$0.explicitPick } }
         list.isHidden = false
+        placeSlash()
+    }
+
+    /// Resizing a pane moves the caret without changing the query. Avoid a file search on every resize.
+    func placeSlash() {
+        guard let list = slashList, !list.isHidden, let start = slashStart, let textView,
+              start < (textView.textStorage?.length ?? 0), let layout = textView.layoutManager, let container = textView.textContainer else { return }
+        list.width = min(slashTrigger == "@" ? 340 : SlashList.width, max(140, textView.bounds.width - 16))
         // Under the slash, or above it when the window ends first.
         let line = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: NSRange(location: start, length: 1), actualCharacterRange: nil), in: container)
             .offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
-        let size = list.listSize
         // Under the last line of what's typed: a long path after an @ wraps, and the list lay over its second line
         // (seen on the test Mac, 2026-12-09).
         let typed = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: NSRange(location: start, length: max(textView.selectedRange().location - start, 1)), actualCharacterRange: nil), in: container)
             .offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
         let below = typed.maxY + 4
-        let fits = below + size.height <= textView.visibleRect.maxY
+        let aboveRoom = line.minY - 4 - textView.visibleRect.minY
+        let belowRoom = textView.visibleRect.maxY - below
+        list.capacity = min(CGFloat(SlashList.maxRows) + 0.5, max(2, (max(aboveRoom, belowRoom) - 8) / SlashList.rowHeight))
+        let size = list.listSize
+        let fits = belowRoom >= size.height || belowRoom >= aboveRoom
         list.frame = NSRect(x: min(line.minX, max(8, textView.bounds.width - size.width - 8)), y: fits ? below : line.minY - 4 - size.height, width: size.width, height: size.height)
     }
 
@@ -403,6 +516,12 @@ extension PageController {
         guard let start = slashStart, let list = slashList, list.commands.indices.contains(index),
               let textView, let storage = textView.textStorage else { return }
         let command = list.commands[index]
+        let action: SlashCommand.Action
+        if let prompt = command.prompt {
+            let query = slashQuery
+            guard let picked = prompt(self), self.slashList === list, slashQuery == query, query != nil else { return }
+            action = picked
+        } else { action = command.run }
         if let problem = command.prepare?(self) {
             list.commands = [SlashCommand(title: problem, symbol: "exclamationmark.triangle", keywords: [], prepare: { _ in problem }, explicitPick: true) { _ in }]
             list.selected = nil
@@ -420,6 +539,6 @@ extension PageController {
         textView.didChangeText()
         textView.setSelectedRange(NSRange(location: start, length: 0))
         textView.window?.makeFirstResponder(textView)
-        command.run(self)
+        action(self)
     }
 }

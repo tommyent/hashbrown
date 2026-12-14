@@ -488,7 +488,7 @@ private struct LiftedTab: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: "doc.text").font(.system(size: 13))
-            Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.tail)
+            Text(title).font(Typography.current.interfaceFont(weight: .medium)).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
         }
         .foregroundStyle(Color(nsColor: theme.ink))
@@ -504,6 +504,7 @@ private struct LiftedTab: View {
 /// is dragged along the row to reorder it, and down or up off the row: first as a pill under the pointer, then
 /// as a window of its own, which follows the pointer too (`WindowTabs.lifting`).
 struct TabStrip: View {
+    @ObservedObject private var app = AppState.shared
     let theme: HBTheme
     @ObservedObject var tabs: WindowTabs
     /// The tabs are listed in the sidebar (`OpenTabs`), and the bar is left empty.
@@ -585,7 +586,7 @@ struct TabStrip: View {
         let pointed = hovered == tab.id && drag == nil
         return HStack(spacing: 7) {
             Image(systemName: "doc.text").font(.system(size: 13))
-            Text(tab.title).font(.system(size: 13, weight: tab.selected ? .medium : .regular)).lineLimit(1).truncationMode(.tail)
+            Text(tab.title).font(app.typography.interfaceFont(weight: tab.selected ? .medium : .regular)).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
             TabClose(tab: tab, tabs: tabs, pointed: pointed)
         }

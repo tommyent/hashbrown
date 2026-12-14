@@ -336,6 +336,24 @@ import WebKit
 
         // The slash list: what's typed after / narrows it, and Return makes the first match.
         expectSaved(typed(["/", "h", "2", "\n", "Head"]), "## Head\n", "/h2 and Return starts a second-level heading")
+        expectSaved(typed(["/", "h6", "\n", "Small"]), "###### Small\n", "/h6 starts a sixth-level heading")
+        expectSaved(typed(["/", "today", "\n"]), SlashCommand.dateText(Date()) + "\n", "/today inserts the local calendar date")
+        for name in ["link", "file", "bookmark", "embed", "page", "date"] {
+            expect(SlashCommand.matching(name).first?.title.lowercased().contains(name) == true, "/\(name) finds its command")
+        }
+        expect((try? SlashCommand.webBlock("javascript:alert(1)", embed: true)) == nil, "embeds require a web address")
+        for embed in [false, true] {
+            let address = "https://example.org/view?a=1&b=2"
+            guard let block = try? SlashCommand.webBlock(address, embed: embed) else { return expect(false, "web block accepted") }
+            let page = Page("")
+            _ = page.controller.insert([block])
+            let saved = page.saved
+            let reopened = Page(saved + "\nAfter\n")
+            reopened.type("!", after: "After")
+            expect(saved.contains("a=1&amp;b=2") && saved.contains("<iframe") == embed && reopened.saved == saved + "\nAfter!\n", "web block survives a save", reopened.saved)
+        }
+        let noFiles = typed(["@"])
+        expect(noFiles.controller.slashList?.commands.last?.title == "Link to File…" && noFiles.controller.slashList?.selected == nil, "bare @ offers a file picker without hijacking Return")
         expectSaved(typed(["/", "t", "o", "d", "o", "\n", "buy milk"]), "- [ ] buy milk\n", "/todo starts a task")
         expectSaved(typed(["/", "h", "r", "\n", "After"]), "---\n\nAfter\n", "/hr makes a divider")
         expect(typed(["/", "t", "a", "b", "\n"]).saved.hasPrefix("| Column 1 | Column 2 | Column 3 |"), "/tab makes a table")
@@ -1039,7 +1057,7 @@ import WebKit
         let after = (text as NSString).range(of: "\"after\"").location
         expect(page.controller.jsonFolds.count == 2 && abs((open - folded) / line - 41) < 0.5 && page.view.string == text,
                "folding an array takes its lines off the page and leaves the text alone", "\(page.controller.jsonFolds.count) folds; \(open) then \(folded) tall, \((open - folded) / line) lines")
-        expect(page.controller.lineNumber(at: after) == 45 && page.view.jsonGutter > 20 && page.view.textContainerOrigin.x >= page.view.jsonGutter,
+        expect(page.controller.lineNumber(at: after) == 45 && page.view.numberGutter > 20 && page.view.textContainerOrigin.x >= page.view.numberGutter,
                "a later line keeps its number, and the text sits right of the numbers", "line \(page.controller.lineNumber(at: after)), text at \(page.view.textContainerOrigin.x)")
         page.controller.query = "item-20"
         page.controller.refreshFind()
@@ -4282,7 +4300,7 @@ import WebKit
             let storage = NSTextStorage()
             let layout = NSLayoutManager()
             storage.addLayoutManager(layout)
-            let container = NSTextContainer(size: NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude))
+            let container = PageColumn(size: NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude))
             layout.addTextContainer(container)
             view = HBTextView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), textContainer: container)
             view.isRichText = true
@@ -5136,7 +5154,7 @@ import WebKit
         AppState.supporterReady = false
         defer { AppState.supporterReady = prior }
         expect(!AppState.shared.showsSupporter, "the unconfigured supporter switch hides the spot")
-        expect(SettingsTab.shown == [.general, .appearance, .quickLook, .commandLine], "and Settings has no Supporter tab", "\(SettingsTab.shown)")
+        expect(SettingsTab.shown == [.general, .appearance, .typography, .quickLook, .commandLine], "and Settings has no Supporter tab", "\(SettingsTab.shown)")
         AppState.supporterReady = true
         expect(AppState.shared.showsSupporter, "one readiness switch restores the real supporter path")
         expect(SettingsTab.shown.last == .supporter, "and Settings shows the Supporter tab", "\(SettingsTab.shown)")
@@ -6836,6 +6854,22 @@ import WebKit
         let all = SlashCommand.all
         let tall = SlashList(frame: .zero)
         tall.commands = all
+        func wheel(_ delta: Int32) {
+            guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)) else { return expect(false, "wheel event") }
+            tall.scrollWheel(with: event)
+        }
+        wheel(-2000)
+        expect(tall.offset == CGFloat(all.count) - 9.5, "scrolling down reaches the last command")
+        tall.selected = all.count - 1
+        tall.capacity = 2
+        expect(tall.offset == CGFloat(all.count - 2), "resizing to two rows keeps the last choice in view")
+        tall.capacity = 9.5
+        expect(tall.offset == CGFloat(all.count) - 9.5, "growing again fills the list above the last row")
+        tall.selected = 0
+        expect(tall.offset == 0, "keyboard navigation reveals the first command")
+        tall.selected = all.count - 1
+        wheel(2000)
+        expect(tall.offset == 0, "scrolling up returns to the top")
         expect(all.count > SlashList.maxRows && tall.listSize.height == (CGFloat(SlashList.maxRows) + 0.5) * row + 8,
                "a list with more than nine rows shows nine and a half", "\(tall.listSize.height) points for \(all.count) rows")
         if let bitmap = drawn(all, selected: 0) {
@@ -7287,6 +7321,59 @@ import WebKit
     /// Settings: on every tab, light and dark, nothing is drawn against an edge of the window. A label cut
     /// off on the left, a caption running out on the right or a control past the bottom all show up as ink
     /// in the margin, where there should be nothing but the window's own colour.
+    static func checkTypography() {
+        let app = AppState.shared
+        let old = app.typography
+        defer { app.typography = old }
+        var style = Typography()
+        style.size = 19
+        style.text = "Georgia"
+        style.mono = "Menlo"
+        style.spacing = 8
+        style.colorHeadings = true
+        style.headings[1].family = "Helvetica"
+        style.headings[1].ink = .link
+        style.readingWidth = 540
+        style.editingWidth = 440
+        style.leftAligned = true
+        style.indentSections = true
+        style.lineNumbers = .relative
+        style.covers = .scroll
+        app.typography = style
+        expect(Typography.load(from: .hashbrown) == style, "typography choices survive a reload")
+        let source = "# Top\n\n## Part\n\nText **bold** and *italic* with " + "\u{60}code\u{60} here.\n\n# Next\n"
+        let page = Page(source)
+        let storage = page.view.textStorage!
+        func at(_ needle: String) -> Int { (page.view.string as NSString).range(of: needle).location }
+        func font(_ needle: String) -> NSFont { storage.attribute(.font, at: at(needle), effectiveRange: nil) as! NSFont }
+        func inset(_ needle: String) -> CGFloat {
+            let layout = page.view.layoutManager!
+            return layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: at(needle)), effectiveRange: nil).minX
+        }
+        let zoom = page.controller.zoom
+        expect(font("Text").familyName == "Georgia" && abs(font("Text").pointSize - 19 * zoom) < 0.01 && font("code").familyName == "Menlo",
+               "body and code fonts are independent", "\(font("Text")) \(font("code"))")
+        expect(font("Part").familyName == "Helvetica" && storage.attribute(.foregroundColor, at: at("Part"), effectiveRange: nil) as? NSColor == page.controller.theme.link, "a heading can override its theme color and font")
+        expect((storage.attribute(.paragraphStyle, at: at("Text"), effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing == 8, "page spacing follows the setting")
+        expect(inset("Part") > inset("Top") && inset("Text") == inset("Part") && inset("Next") == inset("Top"),
+               "a heading indents its section until the next peer or parent", "\(inset("Top")) \(inset("Part")) \(inset("Text")) \(inset("Next"))")
+        expect(page.view.measure == 440 * zoom && page.view.textContainerOrigin.x == 64 && page.controller.lineNumber(at: at("Next")) == 4, "Edit has its own width and numbered lines")
+        page.type("!", after: "here.")
+        expectSaved(page, source.replacingOccurrences(of: "here.", with: "here.!"), "custom fonts preserve Markdown emphasis and the original headings")
+        page.controller.setEditing(false)
+        expect(page.view.measure == 540 * zoom && page.view.numberGutter == 0, "Read has its own width and no editor numbers")
+        let file = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("notes.md")
+        let note = "---\ncover: Resources/AppIcon.png\n---\n\nHello\n"
+        page.controller.load(text: note, filename: "notes.md", url: file)
+        expect(page.controller.cover != nil && page.view.textContainerInset.height > 144, "local front matter cover scrolls with the page")
+        app.typography.covers = .pinned
+        page.controller.rebuild(keepUndo: true)
+        expect(page.controller.cover != nil && page.view.textContainerInset.height == 36, "a pinned cover leaves the text inset alone")
+        app.typography.covers = .hidden
+        page.controller.rebuild(keepUndo: true)
+        expect(page.controller.cover == nil && page.controller.sourceText == note, "hiding a cover keeps its source")
+    }
+
     static func checkSettings() {
         for tab in SettingsTab.allCases {
             for dark in [false, true] {
@@ -10761,6 +10848,15 @@ import WebKit
         if let flag = CommandLine.arguments.firstIndex(of: "--workspace-header-pictures"), CommandLine.arguments.count > flag + 1 {
             exit(workspaceHeaderPictures(to: CommandLine.arguments[flag + 1]) ? 0 : 2)
         }
+        if CommandLine.arguments.contains("--editor-checks") {
+            checkTypography()
+            checkBlocks()
+            checkSlashListLooks()
+            checkAtLinks()
+            checkAtCreateAndLink()
+            checkSettings()
+            exit(failures == 0 ? 0 : 1)
+        }
         if CommandLine.arguments.contains("--html-checks") {
             checkHTMLFile()
             checkHTMLWebKit()
@@ -11074,6 +11170,7 @@ import WebKit
         checkUndo()
         checkWatcher()
         checkReloadSaysWhatChanged()
+        checkTypography()
         checkSettings()
         checkHelpPage()
         checkKnowsItOpensMarkdown()

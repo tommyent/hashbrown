@@ -160,7 +160,7 @@ extension PageController {
     }
 
     /// Opens an empty line under the block the caret ends: somewhere to type after a table or a divider.
-    private func lineAfter() {
+    func lineAfter() {
         guard let textView, let storage = textView.textStorage else { return }
         let at = NSRange(location: min(textView.selectedRange().location, storage.length), length: 0)
         guard textView.shouldChangeText(in: at, replacementString: "\n") else { return }

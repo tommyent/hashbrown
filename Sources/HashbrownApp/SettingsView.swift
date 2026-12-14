@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general = "General", appearance = "Appearance", quickLook = "Quick Look", commandLine = "Command Line", supporter = "Supporter"
+    case general = "General", appearance = "Appearance", typography = "Typography", quickLook = "Quick Look", commandLine = "Command Line", supporter = "Supporter"
 
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .general: "gearshape"
         case .appearance: "paintpalette"
+        case .typography: "textformat.size"
         case .quickLook: "eye"
         case .commandLine: "terminal"
         case .supporter: "heart"
@@ -65,6 +66,7 @@ struct SettingsView: View {
             switch tab {
             case .general: general
             case .appearance: PaintBox()
+            case .typography: TypographySettings(style: $app.typography)
             case .quickLook: quickLook
             case .commandLine: commandLine
             case .supporter: supporter

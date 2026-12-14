@@ -89,7 +89,29 @@ final class PageController: ObservableObject {
     /// A JSON page's folds, the ones folded (by opening line), and where its lines start, for the gutter's numbers.
     @Published var jsonFolds: [JSONFold] = []
     @Published var foldedLines: Set<Int> = []
-    var jsonLineStarts: [Int] = []
+    var lineStarts: [Int] = []
+    @Published private(set) var cover: NSImage?
+    private var coverPath: String?
+
+    private func refreshCover(force: Bool = false) {
+        let mode = Typography.current.covers
+        var path: String?
+        if mode != .hidden, kind == .markdown, case .code(_, MDBlock.frontMatter, let yaml) = document.blocks.first,
+           let line = yaml.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("cover: ") }) {
+            path = line.dropFirst(6).trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        }
+        guard force || path != coverPath else { return }
+        coverPath = path
+        var image: NSImage?
+        if let path, !path.isEmpty, !path.hasPrefix("/"), !path.contains(":"), let root = baseURL?.resolvingSymlinksInPath() {
+            let file = root.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+            if file.path.hasPrefix(root.path + "/"), UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true {
+                image = NSImage(contentsOf: file)
+            }
+        }
+        if cover !== image { cover = image }
+        textView?.setCover(mode == .scroll ? image : nil)
+    }
 
     /// The caret where the JSON stops parsing, in view.
     func revealJSONProblem() {
@@ -380,7 +402,6 @@ final class PageController: ObservableObject {
         htmlHiddenNote = kind == .html ? HTMLFilePreview.hiddenNote(HTMLFilePreview.hidden(rawText)) : nil
         jsonProblem = kind == .json ? FilePrep.jsonProblem(rawText) : nil
         jsonFolds = kind == .json && jsonProblem == nil ? JSONFolds.find(in: rawText) : []
-        jsonLineStarts = kind == .json ? JSONFolds.lineStarts(in: rawText) : []
         foldedLines = foldedLines.filter { line in jsonFolds.contains { $0.openLine == line } }
         jsonKeyQuery = ""
         selectedJSONField = nil
@@ -496,7 +517,8 @@ final class PageController: ObservableObject {
             .cursor: NSCursor.pointingHand
         ]
         textView.typingAttributes = readableTypingAttributes()
-        textView.measure = kind == .markdown || kind == .plain ? HBMetrics.measure(zoom) : nil
+        refreshCover(force: true)
+        refreshLayout()
         let maxLoc = (textView.string as NSString).length
         let safeLoc = textView.skipHiddenCommentMarkersForward(from: min(selected.location, maxLoc))
         textView.setSelectedRange(NSRange(location: safeLoc, length: 0))
@@ -508,6 +530,20 @@ final class PageController: ObservableObject {
         updateCanComment()
         if !query.isEmpty { refreshFind() }
         markLinks()
+    }
+
+    private func refreshLayout() {
+        guard let textView else { return }
+        let style = Typography.current
+        let prose = kind == .markdown || kind == .plain
+        let numbered = kind == .json || (prose && editing && style.lineNumbers != .off)
+        lineStarts = numbered ? JSONFolds.lineStarts(in: textView.string) : []
+        textView.measure = prose ? (editing ? style.editingWidth : style.readingWidth) * zoom : nil
+        textView.invalidateTextContainerOrigin()
+        if let container = textView.textContainer as? PageColumn {
+            container.indent(self, enabled: kind == .markdown && style.indentSections)
+        }
+        textView.needsDisplay = true
     }
 
     func textDidChange() {
@@ -539,6 +575,8 @@ final class PageController: ObservableObject {
         }
         sourceText = rawText
         commit(rawText)
+        if Typography.current.covers != .hidden { refreshCover() }
+        if !lineStarts.isEmpty || Typography.current.indentSections { refreshLayout() }
         if !query.isEmpty { refreshFind() }
         // The block the caret is in may have just become a heading or a list.
         updateSlash()
@@ -1044,7 +1082,7 @@ final class PageController: ObservableObject {
             guard editing, kind == .markdown, let textView else { return }
             if case .code? = currentStyle { return }
             var attrs = textView.typingAttributes
-            let font = (attrs[.font] as? NSFont) ?? NSFont.systemFont(ofSize: HBMetrics.body(zoom))
+            let font = (attrs[.font] as? NSFont) ?? Typography.font(Typography.body(zoom))
             attrs[.font] = NSFontManager.shared.traits(of: font).contains(trait)
                 ? NSFontManager.shared.convert(font, toNotHaveTrait: trait)
                 : NSFontManager.shared.convert(font, toHaveTrait: trait)
@@ -1054,7 +1092,7 @@ final class PageController: ObservableObject {
         }
         restyle(range) { storage in
             storage.enumerateAttribute(.font, in: range) { value, sub, _ in
-                let font = (value as? NSFont) ?? NSFont.systemFont(ofSize: HBMetrics.body(zoom))
+                let font = (value as? NSFont) ?? Typography.font(Typography.body(zoom))
                 let has = NSFontManager.shared.traits(of: font).contains(trait)
                 let next = has
                     ? NSFontManager.shared.convert(font, toNotHaveTrait: trait)
@@ -1083,13 +1121,13 @@ final class PageController: ObservableObject {
             let on = (storage.attribute(HBKey.code, at: range.location, effectiveRange: nil) as? Bool) == true
             if on {
                 storage.removeAttribute(HBKey.code, range: range)
-                storage.addAttribute(.font, value: NSFont.systemFont(ofSize: HBMetrics.body(zoom)), range: range)
+                storage.addAttribute(.font, value: Typography.font(Typography.body(zoom)), range: range)
                 storage.removeAttribute(.backgroundColor, range: range)
                 storage.addAttribute(.foregroundColor, value: theme.ink, range: range)
             } else {
                 turnedOn = true
                 storage.addAttribute(HBKey.code, value: true, range: range)
-                storage.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: HBMetrics.code(zoom), weight: .regular), range: range)
+                storage.addAttribute(.font, value: Typography.font(Typography.code(zoom), code: true), range: range)
                 storage.addAttribute(.backgroundColor, value: theme.codeBackground, range: range)
                 storage.addAttribute(.foregroundColor, value: theme.codeInk, range: range)
             }
@@ -1112,17 +1150,19 @@ final class PageController: ObservableObject {
             setStyle(level == 0 ? .paragraph : .heading(level))
             return
         }
-        let size = level == 0 ? HBMetrics.body(zoom) : HBMetrics.heading(level, zoom: zoom)
+        let size = level == 0 ? Typography.body(zoom) : Typography.heading(level, zoom: zoom)
         restyle(range) { storage in
             storage.enumerateAttributes(in: range) { attrs, span, _ in
                 let old = attrs[.font] as? NSFont
                 let traits = old.map { NSFontManager.shared.traits(of: $0) } ?? []
                 // In a heading everything is semibold; the bold mark remembers what was **bold** before it.
                 let bold = kind == "heading" ? (attrs[HBKey.strong] as? Bool) == true : traits.contains(.boldFontMask)
-                var font = (attrs[HBKey.code] as? Bool) == true
-                    ? NSFont.monospacedSystemFont(ofSize: size * 0.86, weight: .regular)
-                    : NSFont.systemFont(ofSize: size, weight: level > 0 || bold ? .semibold : .regular)
-                if traits.contains(.italicFontMask) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+                let code = (attrs[HBKey.code] as? Bool) == true
+                let font = Typography.font(code ? size * 0.86 : size, level: level, bold: !code && (level > 0 || bold),
+                                           italic: traits.contains(.italicFontMask), code: code)
+                if !code && attrs[.link] == nil {
+                    storage.addAttribute(.foregroundColor, value: Typography.current.color(level, theme: theme), range: span)
+                }
                 storage.addAttribute(.font, value: font, range: span)
                 if bold { storage.addAttribute(HBKey.strong, value: true, range: span) } else { storage.removeAttribute(HBKey.strong, range: span) }
             }
@@ -1189,7 +1229,7 @@ final class PageController: ObservableObject {
     func clearFormatting() {
         let range = selection.length > 0 ? selection : (currentBlockRange() ?? selection)
         restyle(range) { storage in
-            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: HBMetrics.body(zoom)), range: range)
+            storage.addAttribute(.font, value: Typography.font(Typography.body(zoom)), range: range)
             storage.addAttribute(.foregroundColor, value: theme.ink, range: range)
             storage.removeAttribute(.strikethroughStyle, range: range)
             storage.removeAttribute(.link, range: range)
@@ -1202,7 +1242,7 @@ final class PageController: ObservableObject {
 
     func readableTypingAttributes() -> [NSAttributedString.Key: Any] {
         [
-            .font: NSFont.systemFont(ofSize: HBMetrics.body(zoom)),
+            .font: Typography.font(Typography.body(zoom)),
             .foregroundColor: theme.ink
         ]
     }
@@ -1210,6 +1250,7 @@ final class PageController: ObservableObject {
     func selectionChanged() {
         guard let textView else { return }
         if kind == .json { selectJSONField(at: textView.selectedRange().location) }
+        else if !lineStarts.isEmpty && Typography.current.lineNumbers == .relative { textView.needsDisplay = true }
         updateSourceMarker()
         selectionDidChangeForStats()
         // Only when it changes: setting typing attributes ends undo's grouping of the word being typed.
@@ -1391,7 +1432,7 @@ final class PageController: ObservableObject {
         let replacement = NSMutableAttributedString(string: "\n", attributes: [
             HBKey.sep: true,
             HBKey.kind: "sep",
-            .font: NSFont.systemFont(ofSize: HBMetrics.body(zoom)),
+            .font: Typography.font(Typography.body(zoom)),
             .foregroundColor: theme.ink
         ])
         let tail = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: tailRange))
@@ -1400,7 +1441,7 @@ final class PageController: ObservableObject {
             tail.addAttribute(HBKey.block, value: UUID().uuidString, range: whole)
             tail.addAttribute(HBKey.kind, value: "paragraph", range: whole)
             if kindHere == "heading" {
-                tail.addAttribute(.font, value: NSFont.systemFont(ofSize: HBMetrics.body(zoom)), range: whole)
+                tail.addAttribute(.font, value: Typography.font(Typography.body(zoom)), range: whole)
                 tail.addAttribute(HBKey.level, value: 0, range: whole)
             }
         }
@@ -1432,7 +1473,7 @@ final class PageController: ObservableObject {
             let changed = NSRange(location: start, length: lineEnd - start)
             let sep = NSAttributedString(string: "\n", attributes: [
                 HBKey.sep: true, HBKey.kind: "sep",
-                .font: NSFont.systemFont(ofSize: HBMetrics.body(zoom)), .foregroundColor: theme.ink
+                .font: Typography.font(Typography.body(zoom)), .foregroundColor: theme.ink
             ])
             guard textView.shouldChangeText(in: changed, replacementString: sep.string) else { return true }
             storage.replaceCharacters(in: changed, with: sep)
@@ -1454,7 +1495,7 @@ final class PageController: ObservableObject {
         textView.didChangeText()
         textView.setSelectedRange(NSRange(location: range.location + insert.length, length: 0))
         textView.typingAttributes = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: HBMetrics.body(zoom), weight: .regular),
+            .font: Typography.font(Typography.body(zoom), list: true),
             .foregroundColor: theme.ink,
             .paragraphStyle: marker.attribute(.paragraphStyle, at: 0, effectiveRange: nil) ?? NSParagraphStyle.default,
             HBKey.block: block, HBKey.kind: "list", HBKey.depth: depth, HBKey.checked: checked, HBKey.ordered: ordered
@@ -2013,6 +2054,22 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     }
     /// Longest line for prose; wider windows get wider margins instead of longer lines.
     var measure: CGFloat? { didSet { fitColumn() } }
+    private var banner: NSView?
+    func setCover(_ image: NSImage?) {
+        guard image != nil || banner != nil else { return }
+        banner?.removeFromSuperview()
+        banner = nil
+        textContainerInset.height = image == nil ? 36 : 180
+        guard let image else { return }
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: bounds.width, height: 144))
+        view.autoresizingMask = [.width, .maxYMargin]
+        view.wantsLayer = true
+        view.layer?.contents = image
+        view.layer?.contentsGravity = .resizeAspectFill
+        view.layer?.masksToBounds = true
+        addSubview(view)
+        banner = view
+    }
 
     // Undo and Redo wait while reading for typing edits, so text changes aren't lost; comment actions
     // added/replied/resolved while reading still undo and redo cleanly.
@@ -2102,7 +2159,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         guard let container = textContainer else { return }
         // A JSON page's gutter (line numbers, fold triangles) sits in the left margin, widening it when it must.
         let side = max(textContainerInset.width, HBMetrics.pageMargin(width: frame.width))
-        let full = max(80, frame.width - side - max(side, jsonGutter))
+        let full = max(80, frame.width - side - max(side, numberGutter))
         let width = min(measure ?? full, full)
         guard abs(container.size.width - width) > 0.5 else { return }
         container.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
@@ -2111,7 +2168,10 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
 
     override var textContainerOrigin: NSPoint {
         let width = textContainer?.size.width ?? 0
-        return NSPoint(x: max(jsonGutter, textContainerInset.width, ((bounds.width - width) / 2).rounded()), y: textContainerInset.height)
+        if measure != nil && Typography.current.leftAligned {
+            return NSPoint(x: max(numberGutter, textContainerInset.width, HBMetrics.pageMargin(width: bounds.width)), y: textContainerInset.height)
+        }
+        return NSPoint(x: max(numberGutter, textContainerInset.width, ((bounds.width - width) / 2).rounded()), y: textContainerInset.height)
     }
 
     /// A JSON page's folded ranges, in order and not overlapping: no glyphs and no height (`JSONFolding.swift`).
@@ -2821,7 +2881,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        if page?.kind == .json { drawJSONGutter(in: rect) }
+        drawNumberGutter(in: rect)
         guard let page, page.kind == .markdown, let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return }
         let origin = textContainerOrigin
         let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
@@ -3214,7 +3274,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         updated.addAttribute(HBKey.checked, value: next, range: NSRange(location: 0, length: updated.length))
         let box = (updated.string as NSString).range(of: "\u{FFFC}")
         guard box.location != NSNotFound else { return false }
-        updated.addAttribute(.attachment, value: PageRenderer.checkbox(next == 1, theme: page.theme, size: HBMetrics.body(page.zoom)), range: box)
+        updated.addAttribute(.attachment, value: PageRenderer.checkbox(next == 1, theme: page.theme, size: Typography.body(page.zoom)), range: box)
         guard shouldChangeText(in: prefix, replacementString: updated.string) else { return true }
         storage.replaceCharacters(in: prefix, with: updated)
         didChangeText()
@@ -3300,7 +3360,7 @@ struct PageRepresentable: NSViewRepresentable {
         let storage = NSTextStorage()
         let layout = NSLayoutManager()
         storage.addLayoutManager(layout)
-        let container = NSTextContainer(size: NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude))
+        let container = PageColumn(size: NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = false
         container.heightTracksTextView = false
         layout.addTextContainer(container)
@@ -3331,6 +3391,8 @@ struct PageRepresentable: NSViewRepresentable {
         scroll.drawsBackground = true
         scroll.documentView = text
         scroll.contentView.postsBoundsChangedNotifications = true
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.resized), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         context.coordinator.textView = text
         page.attach(text)
@@ -3371,8 +3433,14 @@ struct PageRepresentable: NSViewRepresentable {
             page.noteEdit(range, added: (text as NSString?)?.length ?? range.length)
             return true
         }
+        @objc func resized(_ note: Notification) {
+            guard page.slashList != nil else { return }
+            // The clip changes size before the page has rewrapped to its new width.
+            DispatchQueue.main.async { [weak page] in page?.placeSlash() }
+        }
         @objc func scrolled(_ note: Notification) {
             guard let view = note.object as? NSClipView else { return }
+            if page.slashList != nil { page.placeSlash() }
             let moved = view.bounds.origin.y > 2
             if page.scrolled != moved { page.scrolled = moved }
             page.updateCurrentHeading()

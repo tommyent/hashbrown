@@ -28,13 +28,24 @@ Press `⌥⌘I` or choose **View → Document Statistics** for the page's word c
 
 Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the default light theme. Pages break between lines and table rows.
 
+## Typography
+
+In **Settings → Typography**, choose fonts for the sidebar and tabs, page text, and code. Set text size and line spacing under **Fonts**. Under **Headings**, choose a font and theme color for each level. **Layout** sets separate reading and editing widths, page alignment, section indentation, and absolute or relative line numbers for the page in Edit. Wrapped lines keep one number.
+
+To show a note cover, put a line such as `cover: images/banner.jpg` in the YAML front matter. Use an image in the note’s folder or a subfolder. Under **Layout**, choose **Scroll with page** or **Pinned**. The default, **Hidden**, keeps the image path in your file.
+
 ## Edit on the page
 
 Turn on **Edit Page** (`⌘E`) to type directly into a Markdown page, tick task boxes, or use the format bar and **Format** menu. They offer bold, italic, strike, code, links, headings, lists, quotes, and code blocks. A new page is ready to edit and saves as Markdown. Saving rewrites changed blocks while keeping untouched Markdown, spacing, and line endings. Undo remains available after leaving Edit, zooming, or changing themes; the source pane has its own undo. While editing, misspelled words on the page, in table cells, and in callouts are underlined with spelling suggestions on right-click and are never autocorrected. Checking starts on. Code, math, link targets, and inline HTML tags stay unmarked, and reading mode shows no spell-check marks. Use **Edit → Spelling and Grammar** (`⌘:` for the Spelling and Grammar panel, `⌘;` to jump to the next misspelling, or **Check Spelling While Typing**) to review and accept fixes.
 
 Markdown markers become page structure as you type: `#` and a space start a heading, `-` starts a list, `1.` a numbered list, `[]` a task, and `>` a quote. A code fence or `---` followed by Return makes a code block or divider. Tab and Shift-Tab indent and outdent list items; Backspace at the start of one makes a paragraph.
 
-The **Insert** menu and the plus button add pictures, tables, code blocks, diagrams, formulas, dividers, and callouts. Type `/` on an empty line to see the same blocks. Continue typing to narrow the list, use the arrow keys to choose, and press Return.
+The **Insert** menu and the plus button add pictures, tables, code blocks, diagrams, formulas, dividers, and callouts. Type `/` on an empty line to see the list. Scroll and click a row, or type to narrow the list, choose with the arrow keys, and press Return.
+
+- `/h1` through `/h6` start headings. `/today` inserts the local date as YYYY-MM-DD. `/date` opens a calendar.
+- `/link` opens the link dialog. Use `/file` or **Link to File…** in the `@` list to choose a file anywhere on your Mac.
+- `/page` creates a Markdown file and inserts a link to it. Undo removes the link and leaves the file in place.
+- `/bookmark` makes an HTML link card. `/embed` writes a sandboxed HTML frame and a link. Hashbrown shows the link and leaves the frame inactive.
 
 Drop or paste a picture to place it on the page. Hashbrown copies it into `images/` beside the page unless it is already in the page's folder, its repository, or a sidebar folder. A dropped file becomes a link. A pasted web address becomes a link named for the page's title, or links the selected text. Pasted Markdown with structure arrives as blocks.
 

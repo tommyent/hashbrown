@@ -173,7 +173,7 @@ enum PageRenderer {
 
     /// What text typed into an empty block is styled as: a paragraph, a heading, or a quote's first paragraph.
     static func typing(level: Int, quote: Bool, theme: HBTheme, zoom: CGFloat) -> [NSAttributedString.Key: Any] {
-        let size = level == 0 ? HBMetrics.body(zoom) : HBMetrics.heading(level, zoom: zoom)
+        let size = level == 0 ? Typography.body(zoom) : Typography.heading(level, zoom: zoom)
         var attrs = styled("x", kind: level == 0 ? "paragraph" : "heading", block: UUID().uuidString, theme: theme, size: size, bold: level > 0,
                            italic: false, strike: false, code: false, link: nil, quote: quote, callout: nil, level: level).attributes(at: 0, effectiveRange: nil)
         if quote { attrs[HBKey.part] = [0] }
@@ -181,10 +181,10 @@ enum PageRenderer {
     }
 
     static func plain(_ text: String, theme: HBTheme, zoom: CGFloat, mono: Bool, language: String?, highlight: Bool) -> NSAttributedString {
-        let size = mono ? HBMetrics.code(zoom) : HBMetrics.body(zoom)
-        let font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: .regular) : NSFont.systemFont(ofSize: size)
+        let size = mono ? Typography.code(zoom) : Typography.body(zoom)
+        let font = Typography.font(size, code: mono)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = mono ? 3 : 6
+        paragraph.lineSpacing = mono ? 3 : Typography.current.spacing + 1
         let result = NSMutableAttributedString(string: text, attributes: [
             .font: font,
             .foregroundColor: mono ? theme.codeInk : theme.ink,
@@ -202,9 +202,9 @@ enum PageRenderer {
         let id = block.id.uuidString
         switch block {
         case .heading(_, let level, let inlines):
-            result.append(inlinesAttr(inlines, kind: "heading", block: id, theme: theme, zoom: zoom, size: HBMetrics.heading(level, zoom: zoom), bold: true, quote: quote, callout: callout, level: level, baseURL: baseURL))
+            result.append(inlinesAttr(inlines, kind: "heading", block: id, theme: theme, zoom: zoom, size: Typography.heading(level, zoom: zoom), bold: true, quote: quote, callout: callout, level: level, baseURL: baseURL))
         case .paragraph(_, let inlines):
-            result.append(inlinesAttr(inlines, kind: "paragraph", block: id, theme: theme, zoom: zoom, size: HBMetrics.body(zoom), bold: false, quote: quote, callout: callout, level: 0, baseURL: baseURL))
+            result.append(inlinesAttr(inlines, kind: "paragraph", block: id, theme: theme, zoom: zoom, size: Typography.body(zoom), bold: false, quote: quote, callout: callout, level: 0, baseURL: baseURL))
         case .code(_, let language, let text):
             if language?.lowercased() == "mermaid" {
                 result.append(widgets.mermaid(text, block: block.id, theme: theme, zoom: zoom))
@@ -247,7 +247,7 @@ enum PageRenderer {
             if offset > 0 { result.append(innerBreak(theme: theme, zoom: zoom, block: block)) }
             let checked = item.checked.map { $0 ? 1 : 0 } ?? -1
             let line = listPrefix(depth: depth, ordered: ordered, number: start &+ offset, checked: checked, block: block, theme: theme, zoom: zoom)
-            let body = inlinesAttr(item.inlines, kind: "list", block: block, theme: theme, zoom: zoom, size: HBMetrics.body(zoom), bold: false, quote: false, callout: nil, level: 0, baseURL: baseURL)
+            let body = inlinesAttr(item.inlines, kind: "list", block: block, theme: theme, zoom: zoom, size: Typography.body(zoom), bold: false, quote: false, callout: nil, level: 0, baseURL: baseURL)
             body.addAttribute(HBKey.depth, value: depth, range: NSRange(location: 0, length: body.length))
             body.addAttribute(HBKey.checked, value: checked, range: NSRange(location: 0, length: body.length))
             body.addAttribute(HBKey.ordered, value: ordered, range: NSRange(location: 0, length: body.length))
@@ -269,10 +269,10 @@ enum PageRenderer {
     static func listPrefix(depth: Int, ordered: Bool, number: Int, checked: Int, block: String, theme: HBTheme, zoom: CGFloat) -> NSMutableAttributedString {
         let marker = checked >= 0 ? "\u{FFFC}  " : ordered ? "\(number).  " : "•  "
         let prefix = String(repeating: "    ", count: depth) + marker
-        let line = NSMutableAttributedString(attributedString: text(prefix, kind: "list", block: block, theme: theme, zoom: zoom, size: HBMetrics.body(zoom), color: theme.muted))
+        let line = NSMutableAttributedString(attributedString: text(prefix, kind: "list", block: block, theme: theme, zoom: zoom, size: Typography.body(zoom), color: theme.muted))
         if checked >= 0 {
             let box = (line.string as NSString).range(of: "\u{FFFC}")
-            line.addAttribute(.attachment, value: checkbox(checked == 1, theme: theme, size: HBMetrics.body(zoom)), range: box)
+            line.addAttribute(.attachment, value: checkbox(checked == 1, theme: theme, size: Typography.body(zoom)), range: box)
         }
         let whole = NSRange(location: 0, length: line.length)
         line.addAttribute(HBKey.marker, value: prefix.count, range: whole)
@@ -301,7 +301,7 @@ enum PageRenderer {
 
     static func innerBreak(theme: HBTheme, zoom: CGFloat, block: String) -> NSAttributedString {
         NSAttributedString(string: "\n", attributes: [
-            .font: NSFont.systemFont(ofSize: HBMetrics.body(zoom)),
+            .font: Typography.font(Typography.body(zoom)),
             .foregroundColor: theme.ink,
             HBKey.block: block,
             HBKey.kind: "list"
@@ -322,14 +322,14 @@ enum PageRenderer {
         image.accessibilityDescription = checked ? "Done" : "Not done"
         let attachment = NSTextAttachment()
         attachment.image = image
-        let capHeight = NSFont.systemFont(ofSize: size).capHeight
+        let capHeight = Typography.font(size).capHeight
         attachment.bounds = CGRect(x: 0, y: (capHeight - symbol.size.height) / 2, width: symbol.size.width, height: symbol.size.height)
         return attachment
     }
 
     /// A table cell's inline Markdown as styled text, links included.
     static func cellText(_ inlines: [MDInline], header: Bool, alignment: NSTextAlignment, theme: HBTheme, zoom: CGFloat, baseURL: URL? = nil) -> NSAttributedString {
-        let text = inlinesAttr(inlines, kind: "cell", block: "", theme: theme, zoom: zoom, size: HBMetrics.body(zoom), bold: header, quote: false, callout: nil, level: 0)
+        let text = inlinesAttr(inlines, kind: "cell", block: "", theme: theme, zoom: zoom, size: Typography.body(zoom), bold: header, quote: false, callout: nil, level: 0)
         // A picture in a cell is shown, where it can be had at once: a file by the page, or a web picture
         // already fetched. Anything else keeps its alt text. The cell's Markdown is what's edited and saved,
         // so this is only how it looks.
@@ -361,18 +361,18 @@ enum PageRenderer {
 
     /// A callout's body with each paragraph's inlines styled, links included. Other blocks show as their text.
     static func calloutBody(_ blocks: [MDBlock], theme: HBTheme, zoom: CGFloat) -> NSAttributedString {
-        let plain: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: HBMetrics.body(zoom)), .foregroundColor: theme.ink]
+        let plain: [NSAttributedString.Key: Any] = [.font: Typography.font(Typography.body(zoom)), .foregroundColor: theme.ink]
         let body = NSMutableAttributedString()
         for block in blocks {
             if body.length > 0 { body.append(NSAttributedString(string: "\n", attributes: plain)) }
             if case .paragraph(_, let inlines) = block {
-                body.append(inlinesAttr(inlines, kind: "callout", block: "", theme: theme, zoom: zoom, size: HBMetrics.body(zoom), bold: false, quote: false, callout: nil, level: 0))
+                body.append(inlinesAttr(inlines, kind: "callout", block: "", theme: theme, zoom: zoom, size: Typography.body(zoom), bold: false, quote: false, callout: nil, level: 0))
             } else {
                 body.append(NSAttributedString(string: block.plainText, attributes: plain))
             }
         }
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = 4
+        style.lineSpacing = max(0, Typography.current.spacing - 1)
         body.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: body.length))
         return body
     }
@@ -532,23 +532,16 @@ enum PageRenderer {
     }
 
     private static func styled(_ string: String, kind: String, block: String, theme: HBTheme, size: CGFloat, bold: Bool, italic: Bool, strike: Bool, code: Bool, link: String?, quote: Bool, callout: CalloutKind?, level: Int) -> NSAttributedString {
-        var font = code
-            ? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-            : NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        if italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+        let font = Typography.font(size, level: level, bold: bold, italic: italic, code: code, list: kind == "list")
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = kind == "heading" ? 2 : 5
+        paragraph.lineSpacing = kind == "heading" ? 2 : Typography.current.spacing
         paragraph.paragraphSpacing = kind == "heading" ? 8 : 2
         paragraph.paragraphSpacingBefore = kind == "heading" ? size * 0.5 : 0
         paragraph.headIndent = quote || callout != nil ? 16 : 0
         paragraph.firstLineHeadIndent = paragraph.headIndent
-        if kind == "list" {
-            font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: bold ? .semibold : .regular)
-            if italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
-        }
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: link != nil ? theme.link : (kind == "heading" && level == 6 ? theme.muted : theme.ink),
+            .foregroundColor: link != nil ? theme.link : Typography.current.color(level, theme: theme),
             .paragraphStyle: paragraph,
             HBKey.block: block,
             HBKey.kind: kind,
@@ -574,7 +567,7 @@ enum PageRenderer {
     nonisolated static let emptyCode = "\u{200B}"
 
     private static func codeAttr(_ text: String, language: String?, block: String, theme: HBTheme, zoom: CGFloat) -> NSAttributedString {
-        let size = HBMetrics.code(zoom)
+        let size = Typography.code(zoom)
         // One text block for the whole snippet, so the background is a single box rather than a ragged edge per line.
         let box = NSTextBlock()
         box.backgroundColor = theme.codeBackground
@@ -589,7 +582,7 @@ enum PageRenderer {
         // An empty block needs a character to carry its box; the bridge drops it again (emptyCode).
         let value = text.isEmpty ? emptyCode : text
         let result = NSMutableAttributedString(string: value, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular),
+            .font: Typography.font(size, code: true),
             .foregroundColor: theme.codeInk,
             .paragraphStyle: paragraph,
             HBKey.block: block,
@@ -629,7 +622,7 @@ enum PageRenderer {
         let paragraph = NSMutableParagraphStyle()
         paragraph.paragraphSpacing = 10 * zoom
         return NSAttributedString(string: "\n", attributes: [
-            .font: NSFont.systemFont(ofSize: HBMetrics.body(zoom)),
+            .font: Typography.font(Typography.body(zoom)),
             .foregroundColor: theme.ink,
             .paragraphStyle: paragraph,
             HBKey.sep: true,

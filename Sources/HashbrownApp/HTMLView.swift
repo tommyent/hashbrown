@@ -77,7 +77,7 @@ final class HTMLBlockView: NSView, PageWidget, FindableWidget, NSTextViewDelegat
         setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Edit HTML") { [weak self] in
             MainActor.assumeIsolated { self?.openEditor() ?? false }
         }])
-        editor.font = NSFont.monospacedSystemFont(ofSize: 12 * zoom, weight: .regular)
+        editor.font = Typography.font(12 * zoom, code: true)
         editor.isRichText = false
         editor.allowsUndo = true
         editor.isAutomaticQuoteSubstitutionEnabled = false
@@ -348,7 +348,7 @@ final class HTMLTextPiece: NSView, HTMLPiece {
 
     init(_ runs: [HTMLRun], align: Align?, heading: Int, bold: Bool, context: HTMLContext) {
         super.init(frame: .zero)
-        let size = heading == 0 ? HBMetrics.body(context.zoom) : HBMetrics.heading(heading, zoom: context.zoom)
+        let size = heading == 0 ? Typography.body(context.zoom) : Typography.heading(heading, zoom: context.zoom)
         field.showLinks(HTMLDrawing.attributed(runs, size: size, bold: bold || heading > 0, theme: context.theme, align: align))
         field.openLink = { [weak context] link in context?.openLink(link) ?? false }
         if heading > 0 { field.setAccessibilityRole(.staticText); field.setAccessibilityRoleDescription("heading level \(heading)") }
@@ -592,7 +592,7 @@ final class HTMLDetailsPiece: NSView, HTMLPiece {
 
     private func show() {
         button.attributedTitle = NSAttributedString(string: (open ? "▾ " : "▸ ") + summary, attributes: [
-            .font: NSFont.systemFont(ofSize: HBMetrics.body(context.zoom), weight: .semibold), .foregroundColor: context.theme.ink
+            .font: NSFont.systemFont(ofSize: Typography.body(context.zoom), weight: .semibold), .foregroundColor: context.theme.ink
         ])
         // On the cell too: it's what an assistive app is handed, and it was read with no name (B8.3).
         button.setAccessibilityLabel(summary)
@@ -630,7 +630,7 @@ final class HTMLListPiece: NSView, HTMLPiece {
         indent = 24 * context.zoom
         self.items = items.enumerated().map { index, item in
             let mark = NSTextField(labelWithString: ordered ? "\(index + 1)." : "•")
-            mark.font = NSFont.systemFont(ofSize: HBMetrics.body(context.zoom))
+            mark.font = Typography.font(Typography.body(context.zoom))
             mark.textColor = context.theme.muted
             return (mark, HTMLFlowView(item, context: context))
         }
@@ -694,7 +694,7 @@ final class HTMLCodePiece: NSView, HTMLPiece {
 
     init(_ text: String, context: HTMLContext) {
         label = NSTextField(wrappingLabelWithString: text)
-        label.font = NSFont.monospacedSystemFont(ofSize: HBMetrics.code(context.zoom), weight: .regular)
+        label.font = Typography.font(Typography.code(context.zoom), code: true)
         label.textColor = context.theme.codeInk
         label.isSelectable = true
         fill = context.theme.codeBackground

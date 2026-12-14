@@ -72,6 +72,7 @@ struct DocumentView: View {
                     DocumentSidebar(workspace: $workspace, query: $sidebarQuery, current: fileURL, searchRequests: searchRequests,
                                     page: page, outlineHeight: $outlineHeight, outlineExpanded: $outlineExpanded, tabs: tabsListed ? tabs : nil,
                                     onSaveWorkspace: { next in switchAfterSave = next; savingWorkspace = true })
+                        .font(app.typography.interfaceFont())
                         .scrollContentBackground(.hidden)
                         .frame(maxWidth: .infinity)
                         // Under the window's buttons and the sidebar's own.
@@ -386,9 +387,17 @@ struct DocumentView: View {
     }
 
     private var pageView: some View {
-        PageRepresentable(page: page)
-            .overlay(alignment: .topTrailing) { findBar }
-            .overlay(alignment: .bottomTrailing) { WordCountOverlay(page: page) }
+        VStack(spacing: 0) {
+            if app.typography.covers == .pinned, let cover = page.cover {
+                GeometryReader { box in
+                    Image(nsImage: cover).resizable().scaledToFill()
+                        .frame(width: box.size.width, height: box.size.height).clipped()
+                }.frame(height: 144)
+            }
+            PageRepresentable(page: page)
+                .overlay(alignment: .topTrailing) { findBar }
+                .overlay(alignment: .bottomTrailing) { WordCountOverlay(page: page) }
+        }
     }
 
     /// Find floats over the page's top corner, so the page stays where it is as it comes and goes; over the page
@@ -783,6 +792,7 @@ private struct DocumentChrome: ViewModifier {
             .onChange(of: app.showsDark) { _, new in page.setTheme(dark: new) }
             .onChange(of: [app.lightTheme, app.darkTheme]) { _, _ in page.setTheme(dark: app.showsDark) }
             .onChange(of: app.spaceBelow) { _, _ in page.rebuild(keepUndo: true) }
+            .onChange(of: app.typography) { _, _ in page.rebuild(keepUndo: true) }
             .onChange(of: app.remoteImages) { _, _ in page.rebuild(keepUndo: true) }
             .sheet(isPresented: $aboutSpot) { SupporterSheet().tint(Color(nsColor: page.theme.accent)) }
             // The Hashbrown menu's item opens the same sheet, in the front window.
@@ -1424,6 +1434,7 @@ private struct SourcePane: View {
 
 @MainActor
 private struct SourceRepresentable: NSViewRepresentable {
+    @ObservedObject private var app = AppState.shared
     var text: String
     var editable: Bool
     var theme: HBTheme
@@ -1434,7 +1445,6 @@ private struct SourceRepresentable: NSViewRepresentable {
         let textView = SourceTextView()
         textView.allowsUndo = true
         textView.isRichText = false
-        textView.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         textView.string = text
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
@@ -1451,6 +1461,8 @@ private struct SourceRepresentable: NSViewRepresentable {
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let textView = scroll.documentView as? NSTextView else { return }
+        let font = Typography.font(13 * app.typography.size / 16, code: true)
+        if textView.font != font { textView.font = font }
         textView.isEditable = editable
         textView.backgroundColor = theme.codeBackground
         textView.textColor = theme.codeInk

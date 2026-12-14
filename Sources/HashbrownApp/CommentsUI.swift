@@ -144,7 +144,7 @@ extension HBTextView {
         let glyphRange = visibleGlyphRange(for: span.textRange)
         guard glyphRange.length > 0 else { return [] }
         let origin = textContainerOrigin
-        let fallbackFont = NSFont.systemFont(ofSize: HBMetrics.body(page?.zoom ?? 1))
+        let fallbackFont = Typography.font(Typography.body(page?.zoom ?? 1))
         var rects: [NSRect] = []
         var lineStart = glyphRange.location
         let glyphEnd = NSMaxRange(glyphRange)
@@ -671,7 +671,7 @@ extension PageController {
             for key in structuralKeys {
                 if let value = source[key] { attrs[key] = value }
             }
-            var font = NSFont.systemFont(ofSize: HBMetrics.body(zoom), weight: (!isHeading && bold) ? .bold : .regular)
+            var font = NSFont.systemFont(ofSize: Typography.body(zoom), weight: (!isHeading && bold) ? .bold : .regular)
             if italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
             attrs[.font] = font
             if isHeading && bold { attrs[HBKey.strong] = true }

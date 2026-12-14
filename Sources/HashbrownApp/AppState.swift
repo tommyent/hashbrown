@@ -46,6 +46,9 @@ final class AppState: ObservableObject {
     @Published private(set) var recentThemes: [String] { didSet { defaults.set(recentThemes, forKey: "recentThemes") } }
     /// The Settings tab showing, so View › Theme › All Themes… can open Appearance.
     @Published var settingsTab = SettingsTab.general
+    @Published var typography = Typography.load(from: .hashbrown) {
+        didSet { defaults.set(try? JSONEncoder().encode(typography), forKey: "typography") }
+    }
     @Published var qlMarkdown: Bool { didSet { persistQL() } }
     @Published var qlQuarto: Bool { didSet { persistQL() } }
     @Published var qlJSON: Bool { didSet { persistQL() } }

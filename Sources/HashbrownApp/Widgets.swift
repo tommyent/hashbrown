@@ -325,7 +325,7 @@ final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDel
         setAccessibilityLabel(title)
         self.body.cell = TableFieldCell(textCell: "")
         self.body.isBordered = false
-        self.body.font = NSFont.systemFont(ofSize: HBMetrics.body(zoom))
+        self.body.font = Typography.font(Typography.body(zoom))
         self.body.textColor = theme.ink
         self.body.showLinks(body)
         self.body.isHidden = body.length == 0
@@ -348,7 +348,7 @@ final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDel
             attributes: [.font: titleFont]
         ).height)
         // An empty body still gets a line, for its "Write here".
-        let line = ceil(NSFont.systemFont(ofSize: HBMetrics.body(zoom)).boundingRectForFont.height)
+        let line = ceil(Typography.font(Typography.body(zoom)).boundingRectForFont.height)
         bodyHeight = body.isHidden ? 0 : max(line, ceil(body.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth, height: 4000)).height ?? 0))
         body.frame = NSRect(x: 16, y: 12 + titleHeight + 6, width: textWidth, height: bodyHeight)
         fittingHeight = 12 + titleHeight + (body.isHidden ? 0 : 6 + bodyHeight) + 12
@@ -560,7 +560,7 @@ final class LinkField: NSTextField {
             // Plain Markdown in the cell's own size.
             let size = attributedStringValue.length > 0
                 ? (attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize ?? 16 : 16
-            attributedStringValue = NSAttributedString(string: source, attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: textColor ?? .textColor])
+            attributedStringValue = NSAttributedString(string: source, attributes: [.font: Typography.font(size), .foregroundColor: textColor ?? .textColor])
             onFocus?()
         }
         return super.becomeFirstResponder()
@@ -950,9 +950,9 @@ final class TableBlockView: NSView, NSTextFieldDelegate, PageWidget, FindableWid
         var rowEdges: [CGFloat] = []
         for (row, line) in fields.enumerated() {
             let startY = y
-            var textHeight = ceil(NSFont.systemFont(ofSize: HBMetrics.body(zoom)).boundingRectForFont.height)
+            var textHeight = ceil(Typography.font(Typography.body(zoom)).boundingRectForFont.height)
             for (column, field) in line.enumerated() where column < used.count {
-                let font: [NSAttributedString.Key: Any] = [.font: field.font ?? NSFont.systemFont(ofSize: HBMetrics.body(zoom))]
+                let font: [NSAttributedString.Key: Any] = [.font: field.font ?? Typography.font(Typography.body(zoom))]
                 let longToken = field.stringValue.split(whereSeparator: \.isWhitespace)
                     .contains { (String($0) as NSString).size(withAttributes: font).width > used[column] - padX * 2 }
                 field.cell?.lineBreakMode = longToken ? .byCharWrapping : .byWordWrapping
@@ -1077,7 +1077,7 @@ final class TableBlockView: NSView, NSTextFieldDelegate, PageWidget, FindableWid
         func add(_ value: MDCell, row: Int, column: Int, headerRow: Bool) -> LinkField {
             let field = LinkField(labelWithString: "")
             field.cell = TableFieldCell(textCell: "")
-            field.font = NSFont.systemFont(ofSize: HBMetrics.body(zoom), weight: headerRow ? .semibold : .regular)
+            field.font = Typography.font(Typography.body(zoom), bold: headerRow)
             field.textColor = theme.ink
             field.alignment = alignment(column)
             field.showLinks(PageRenderer.cellText(value.inlines, header: headerRow, alignment: alignment(column), theme: theme, zoom: zoom, baseURL: baseURL))
@@ -1652,7 +1652,7 @@ final class MermaidBlockView: NSView, NSTextViewDelegate, PageWidget, FindableWi
         }
         wantsLayer = true
         layer?.cornerRadius = 10
-        editor.font = NSFont.monospacedSystemFont(ofSize: 12 * zoom, weight: .regular)
+        editor.font = Typography.font(12 * zoom, code: true)
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
@@ -1984,7 +1984,7 @@ final class MathBlockView: NSView, PageWidget {
     var fittingHeight: CGFloat
 
     init(latex: String, theme: HBTheme, zoom: CGFloat) {
-        image = MathRenderer.image(latex: latex, fontSize: HBMetrics.body(zoom), color: theme.ink, display: true)
+        image = MathRenderer.image(latex: latex, fontSize: Typography.body(zoom), color: theme.ink, display: true)
         fittingHeight = image.size.height + 8
         super.init(frame: NSRect(x: 0, y: 0, width: max(40, image.size.width), height: fittingHeight))
         setAccessibilityElement(true)

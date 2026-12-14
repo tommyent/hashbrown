@@ -63,11 +63,11 @@ extension PageController {
 
     /// The line `index` is on, from 1, as the gutter numbers it.
     func lineNumber(at index: Int) -> Int {
-        var low = 0, high = jsonLineStarts.count - 1
+        var low = 0, high = lineStarts.count - 1
         guard high >= 0 else { return 1 }
         while low < high {
             let middle = (low + high + 1) / 2
-            if jsonLineStarts[middle] <= index { low = middle } else { high = middle - 1 }
+            if lineStarts[middle] <= index { low = middle } else { high = middle - 1 }
         }
         return low + 1
     }
@@ -85,31 +85,34 @@ extension HBTextView {
         return false
     }
 
-    /// The gutter's width for this page: room for the last line's number and a fold triangle. None but for JSON.
-    var jsonGutter: CGFloat {
-        guard let page, page.kind == .json, !page.jsonLineStarts.isEmpty else { return 0 }
-        let digits = CGFloat(String(page.jsonLineStarts.count).count)
-        return ceil(digits * 7.2 * page.zoom + 30 * page.zoom)
+    /// Leave space between the numbers and the JSON triangles or Markdown change bars.
+    var numberGutter: CGFloat {
+        guard let page, !page.lineStarts.isEmpty else { return 0 }
+        let digits = CGFloat(String(page.lineStarts.count).count)
+        return ceil(digits * 7.2 * page.zoom + (page.kind == .json ? 30 * page.zoom : 34))
     }
 
     /// The line numbers and fold triangles beside the lines in `rect`, and a folded object's closing ("… },") after
     /// its opening line.
-    func drawJSONGutter(in rect: NSRect) {
-        guard let page, let layoutManager, let textContainer, !page.jsonLineStarts.isEmpty else { return }
+    func drawNumberGutter(in rect: NSRect) {
+        guard let page, let layoutManager, let textContainer, !page.lineStarts.isEmpty else { return }
         let origin = textContainerOrigin
         let zoom = page.zoom
         let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
         let number: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11 * zoom, weight: .regular), .foregroundColor: page.theme.muted]
         let closing: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: HBMetrics.body(zoom) * 0.9, weight: .regular), .foregroundColor: page.theme.muted]
         let folds = Dictionary(page.jsonFolds.map { ($0.openLine, $0) }, uniquingKeysWith: { first, _ in first })
-        let right = origin.x - 8 * zoom
+        let right = origin.x - (page.kind == .json ? 8 * zoom : 24)
+        let relative = page.kind != .json && Typography.current.lineNumbers == .relative
+        let current = page.lineNumber(at: selectedRange().location)
         layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, used, _, range, _ in
             guard fragment.height > 0 else { return }
             let start = layoutManager.characterIndexForGlyph(at: range.location)
             let line = page.lineNumber(at: start)
             // A wrapped line's later parts get no number.
-            guard page.jsonLineStarts[line - 1] == start else { return }
-            let label = NSAttributedString(string: "\(line)", attributes: number)
+            guard page.lineStarts[line - 1] == start else { return }
+            let value = relative && line != current ? abs(line - current) : line
+            let label = NSAttributedString(string: "\(value)", attributes: number)
             let size = label.size()
             let y = origin.y + fragment.minY + (fragment.height - size.height) / 2
             label.draw(at: NSPoint(x: right - size.width, y: y))
@@ -149,7 +152,7 @@ extension HBTextView {
         let used = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
         let line = page.lineNumber(at: layoutManager.characterIndexForGlyph(at: glyph)) - 1
         guard let fold = page.jsonFolds.first(where: { $0.openLine == line }) else { return nil }
-        let inGutter = point.x < origin.x && point.x >= origin.x - jsonGutter
+        let inGutter = point.x < origin.x && point.x >= origin.x - numberGutter
         let onClosing = page.foldedLines.contains(line) && point.x > origin.x + used.maxX
         return inGutter || onClosing ? fold.openLine : nil
     }
