@@ -61,7 +61,9 @@ final class PageController: ObservableObject {
             if htmlSource { selectionDidChangeForStats() } else { clearSelectionStats() }
         }
     }
-    var blockStatsCache: [UUID: (block: MDBlock, stats: DocumentStats)] = [:]
+    typealias BlockStatsCache = [UUID: (block: MDBlock, stats: DocumentStats)]
+    var blockStatsCache: BlockStatsCache = [:]
+    @Published var pageStatsWork: Task<Void, Never>?
     var statsDirty = true
     var selectionStatsWork: DispatchWorkItem?
     var lastSourceSelection: NSRange?

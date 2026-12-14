@@ -352,15 +352,15 @@ extension PageController {
     }
 
     var statsPillText: String {
-        stats.pillText(selection: selectionStats)
+        pageStatsWork == nil ? stats.pillText(selection: selectionStats) : "Counting…"
     }
 
     var statsTooltip: String {
-        stats.summary(selection: selectionStats) + ". Click for document statistics (⌥⌘I)."
+        statsAccessibilityLabel + ". Click for document statistics (⌥⌘I)."
     }
 
     var statsAccessibilityLabel: String {
-        stats.summary(selection: selectionStats)
+        pageStatsWork == nil ? stats.summary(selection: selectionStats) : "Counting words"
     }
 
     func toggleStats() {
@@ -370,24 +370,49 @@ extension PageController {
     /// Marks the page count stale and recounts only while the pill or popover is shown.
     func markStatsDirty() {
         statsDirty = true
-        if statsVisible { refreshPageStatsNow() }
+        if pageStatsWork != nil {
+            statsVisibilityChanged()
+        } else if statsVisible {
+            refreshPageStatsNow()
+        }
     }
 
     func statsVisibilityChanged() {
         if statsVisible {
-            refreshStatsNow()
+            refreshStatsNow(allowBackground: !showStats)
         } else {
-            selectionStatsWork?.cancel()
-            selectionStatsWork = nil
+            cancelStatsWork()
         }
     }
 
-    /// Counts the page (if stale) and active selection right away, cancelling any pending coalesced recount.
-    func refreshStatsNow() {
-        selectionStatsWork?.cancel()
-        selectionStatsWork = nil
+    func refreshStatsNow(allowBackground: Bool = false) {
+        cancelStatsWork()
+        // Turning on the pill reaches every open page in the same event.
+        if allowBackground, statsDirty, rawText.utf8.count >= 64 * 1024 {
+            // Capture the page here so even a temporary strong reference stays on the main actor.
+            let finish = { @MainActor [weak self] (result: (DocumentStats, BlockStatsCache)) in
+                guard !Task.isCancelled, let self else { return }
+                self.pageStatsWork = nil
+                self.applyPageCount(result)
+                self.refreshSelectionStatsNow()
+            }
+            pageStatsWork = Task.detached(priority: .userInitiated) { [kind, htmlSource, rawText, document, blockStatsCache] in
+                guard !Task.isCancelled else { return }
+                let result = Self.countPage(kind, htmlSource, rawText, document, blockStatsCache, cancellable: true)
+                await finish(result)
+            }
+            return
+        }
         if statsDirty { refreshPageStatsNow() }
         refreshSelectionStatsNow()
+    }
+
+    private func cancelStatsWork() {
+        selectionStatsWork?.cancel()
+        selectionStatsWork = nil
+        guard let pageStatsWork else { return }
+        pageStatsWork.cancel()
+        self.pageStatsWork = nil
     }
 
     func clearSelectionStats() {
@@ -399,16 +424,28 @@ extension PageController {
     /// Recomputes whole-page statistics. Markdown pages cache counts per block so typing only recounts
     /// the blocks that changed.
     private func refreshPageStatsNow() {
+        applyPageCount(Self.countPage(kind, htmlSource, rawText, document, blockStatsCache))
+    }
+
+    private func applyPageCount(_ result: (DocumentStats, BlockStatsCache)) {
         #if APP_CHECKS
         pageCountRuns += 1
         #endif
         statsDirty = false
+        blockStatsCache = result.1
+        if stats != result.0 { stats = result.0 }
+    }
+
+    private nonisolated static func countPage(_ kind: FileKind, _ htmlSource: Bool, _ rawText: String,
+                                             _ document: MDDocument, _ blockStatsCache: BlockStatsCache,
+                                             cancellable: Bool = false) -> (DocumentStats, BlockStatsCache) {
         switch kind {
         case .markdown:
-            var nextCache: [UUID: (block: MDBlock, stats: DocumentStats)] = [:]
+            var nextCache: BlockStatsCache = [:]
             nextCache.reserveCapacity(document.blocks.count)
             var total = DocumentStats.zero
             for block in document.blocks {
+                if cancellable && Task.isCancelled { break }
                 let counted: DocumentStats
                 if let cached = blockStatsCache[block.id], cached.block == block {
                     counted = cached.stats
@@ -418,16 +455,11 @@ extension PageController {
                 nextCache[block.id] = (block, counted)
                 total += counted
             }
-            blockStatsCache = nextCache
-            if stats != total { stats = total }
+            return (total, nextCache)
         case .html:
-            blockStatsCache.removeAll()
-            let total = htmlSource ? DocumentStats.count(text: rawText) : DocumentStats.count(html: rawText)
-            if stats != total { stats = total }
+            return (htmlSource ? DocumentStats.count(text: rawText) : DocumentStats.count(html: rawText), [:])
         default:
-            blockStatsCache.removeAll()
-            let total = DocumentStats.count(text: rawText)
-            if stats != total { stats = total }
+            return (DocumentStats.count(text: rawText), [:])
         }
     }
 
@@ -467,6 +499,7 @@ extension PageController {
     }
 
     private func scheduleSelectionStats(from source: SelectionSource) {
+        guard pageStatsWork == nil else { return }
         selectionStatsWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
@@ -522,7 +555,9 @@ extension PageController {
             selectionCountRuns += 1
             #endif
             let counted: DocumentStats
-            if kind == .markdown {
+            if !statsDirty, !showHistory, range.location == 0, range.length == storage.length {
+                counted = stats
+            } else if kind == .markdown {
                 counted = countSelection(in: storage, range: range)
             } else {
                 let clamped = NSIntersectionRange(range, NSRange(location: 0, length: storage.length))
@@ -605,7 +640,18 @@ extension PageController {
         var at = clamped.location
         let end = NSMaxRange(clamped)
 
+        // Reuse complete blocks in long drags. History can add deleted text to the rendered page.
+        var blocks = clamped.length >= 8192 && !statsDirty && !showHistory ? shown.order[...] : []
+        var cached = DocumentStats.zero
         while at < end {
+            while let first = blocks.first, first.range.location < at { blocks.removeFirst() }
+            if let first = blocks.first, first.range.location == at, first.range.length > 0, NSMaxRange(first.range) <= end,
+               let id = UUID(uuidString: first.id), let count = blockStatsCache[id] {
+                cached += count.stats
+                segments.append(.boundary)
+                at = NSMaxRange(first.range)
+                continue
+            }
             var run = NSRange()
             let attrs = storage.attributes(at: at, effectiveRange: &run)
             let pieceEnd = min(NSMaxRange(run), end)
@@ -681,6 +727,6 @@ extension PageController {
             at = pieceEnd
         }
 
-        return DocumentStats.count(segments: segments)
+        return cached + DocumentStats.count(segments: segments)
     }
 }

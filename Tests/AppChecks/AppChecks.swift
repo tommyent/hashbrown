@@ -7657,6 +7657,25 @@ import WebKit
         }
         AppState.shared.showWordCount = false
 
+        // A cold count must follow the current page and selection, even if the file changes before it finishes.
+        let large = Page(String(repeating: "one two three\n\n", count: 5000))
+        let replaced = Page(String(repeating: "old text ", count: 8000))
+        AppState.shared.showWordCount = true
+        expect(large.controller.statsDirty && replaced.controller.statsDirty, "large pages defer the first pill count")
+        large.view.selectAll(nil)
+        replaced.controller.load(text: "New page", filename: "new.md", url: nil)
+        let deadline = Date().addingTimeInterval(5)
+        while large.controller.statsDirty && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        expect(large.controller.stats.words == 15000 && large.controller.selectionStats == large.controller.stats,
+               "the first count picks up Select All while counting")
+        let middle = NSRange(location: 4, length: large.view.textStorage!.length - 11)
+        large.view.setSelectedRange(middle)
+        large.controller.refreshStatsNow()
+        expect(large.controller.selectionStats?.words == 14998, "a long selection counts both partial paragraphs and the blocks between")
+        expect(replaced.controller.stats.words == 2 && replaced.controller.pageCountRuns == 1,
+               "a cancelled count cannot overwrite the replacement page")
+        AppState.shared.showWordCount = false
+
         let markdown = """
         # Title
 
