@@ -33,6 +33,8 @@ public enum LinkCheck {
                 case .link(let text, let url), .reference(let text, _, let url, _):
                     found.append(DocumentLink(text: text.plain, target: url, block: block, image: false))
                     visit(text, block)
+                case .wiki(let wiki):
+                    found.append(DocumentLink(text: wiki.words, target: wiki.source, block: block, image: false))
                 case .image(let alt, let url):
                     found.append(DocumentLink(text: alt, target: url, block: block, image: true))
                 case .emphasis(let inner), .strong(let inner), .strike(let inner):
@@ -124,7 +126,17 @@ public enum LinkCheck {
 
     /// What's wrong with a link to a file or a section, or nil if it leads somewhere. Web links aren't touched:
     /// `checkWeb` asks their servers. `own` is this document's anchors, and `others` remembers other files'.
-    public static func problem(with target: String, base: URL?, own: Set<String>, others: inout [URL: Set<String>]) -> String? {
+    public static func problem(with target: String, base: URL?, own: Set<String>, others: inout [URL: Set<String>], wikiFiles: WikiFiles? = nil) -> String? {
+        if let wiki = WikiLink(target) {
+            if wiki.page.isEmpty, let heading = wiki.heading {
+                return own.contains(slug(heading)) ? nil : "No heading “\(heading)” on this page"
+            }
+            let files = wikiFiles ?? WikiFiles(base.map(WikiFiles.beside) ?? [])
+            let matches = files.matches(wiki, beside: base)
+            guard let file = matches.first else { return "No note named “\(wiki.page)”" }
+            guard matches.count == 1 else { return "Several notes match “\(wiki.page)”. Include a folder name." }
+            return headingProblem(wiki.heading, in: file, others: &others)
+        }
         let target = target.trimmingCharacters(in: .whitespaces)
         if target.isEmpty { return "The link has no destination" }
         // A line of a file must be there; a line of this page isn't counted here.
@@ -145,18 +157,25 @@ public enum LinkCheck {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: file.url.path, isDirectory: &isFolder) else { return "No file at \(file.url.path)" }
         guard let anchor = file.anchor, !anchor.isEmpty, !isFolder.boolValue, FilePrep.detect(filename: file.url.lastPathComponent).isMarkdown else { return nil }
-        if others[file.url] == nil {
-            others[file.url] = (try? Data(contentsOf: file.url)).map { anchors(in: MDDocument.parse(FilePrep.decode($0))) } ?? []
+        return headingProblem(anchor, in: file.url, others: &others)
+    }
+
+    private static func headingProblem(_ heading: String?, in file: URL, others: inout [URL: Set<String>]) -> String? {
+        guard let heading else { return nil }
+        if others[file] == nil {
+            others[file] = (try? Data(contentsOf: file)).map { anchors(in: MDDocument.parse(FilePrep.decode($0))) } ?? []
         }
-        return others[file.url]!.contains(slug(anchor.removingPercentEncoding ?? anchor)) ? nil : "No heading “\(anchor)” in \(file.url.lastPathComponent)"
+        return others[file]!.contains(slug(heading.removingPercentEncoding ?? heading)) ? nil : "No heading “\(heading)” in \(file.lastPathComponent)"
     }
 
     /// Links to files that aren't there and to sections that don't exist, here or in another Markdown file.
-    public static func localIssues(in document: MDDocument, base: URL?) -> [LinkIssue] {
+    public static func localIssues(in document: MDDocument, base: URL?, wikiFiles: WikiFiles? = nil) -> [LinkIssue] {
         let own = anchors(in: document)
         var others: [URL: Set<String>] = [:]
+        var files = wikiFiles
         return links(in: document).compactMap { link in
-            problem(with: link.target, base: base, own: own, others: &others).map { LinkIssue(link: link, problem: $0) }
+            if files == nil, link.target.hasPrefix("[["), let base { files = WikiFiles(WikiFiles.beside(base)) }
+            return problem(with: link.target, base: base, own: own, others: &others, wikiFiles: files).map { LinkIssue(link: link, problem: $0) }
         }
     }
 

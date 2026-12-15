@@ -255,6 +255,7 @@ public struct DocumentStats: Equatable, Sendable {
                     visit(inner)
                 case .link(let text, _), .reference(let text, _, _, _):
                     visit(text)
+                case .wiki(let link): out += link.words
                 case .definition:
                     break
                 case .image(let alt, _):

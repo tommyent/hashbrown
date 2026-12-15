@@ -12,6 +12,16 @@ Use `⌥⌘←` and `⌥⌘→` to switch tabs or `⌘1` through `⌘9` to jump 
 
 Use **File → Save Workspace…** to name a window's folders. **File → Open Workspace** and the Dock menu open a saved workspace in a new window. Windows showing a workspace keep its folder list up to date. The start window offers **New Document**, **Open File…**, and **Open Folder…**. It also lists recent files, folders, and saved workspaces.
 
+## Wiki links and backlinks
+
+Type `[[North bank]]` to link to a Markdown note by filename. Use `[[Pilot notes#Low water|the plan]]` to show “the plan” and open the Low water heading. Use `[[#Reports]]` for a heading on this page.
+
+Hashbrown looks beside the open note and in the window’s folders. A file in the same folder takes priority. If several notes still match, include the folder, as in `[[East/North bank]]`. **Check Links** reports missing notes, headings and ambiguous names. Following a link never creates a file.
+
+Choose **View → Show Backlinks** or search for `backlinks` in the command palette. Hashbrown reads saved Markdown notes on demand. Each note appears once, whether it uses a wiki link or a regular Markdown link. Code examples and hidden folders stay out. Choose a result to open the note.
+
+PDF and HTML exports show the words of links to other wiki notes. The HTML export also links to headings within the page.
+
 ## Review a folder
 
 Open a note and choose **File → Review This Folder**, or search for **Review This Folder** in the command palette. To start from another folder, right-click it in the sidebar and choose **Review This Folder**. The queue includes Markdown files in subfolders, in sidebar order. Folders hidden in the workspace stay out.

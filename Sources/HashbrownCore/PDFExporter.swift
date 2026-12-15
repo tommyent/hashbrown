@@ -789,6 +789,8 @@ final class PDFWriter {
                     append(inner, bold: bold, italic: italic, strike: true, link: link)
                 case .link(let text, let url), .reference(let text, _, let url, _):
                     append(text, bold: bold, italic: italic, strike: strike, link: url)
+                case .wiki(let wiki):
+                    append([.text(wiki.words)], bold: bold, italic: italic, strike: strike, link: nil)
                 case .definition(let raw):
                     // As the page shows it: the line as written, in the quiet colour.
                     result.append(NSAttributedString(string: raw, attributes: [.font: font(bold: false, italic: false, mono: false), .foregroundColor: theme.muted]))

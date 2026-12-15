@@ -435,6 +435,8 @@ struct HashbrownCommands: Commands {
             Button("Go to Heading…") { page?.palette = .headings }
                 .keyboardShortcut("o", modifiers: [.control, .command])
                 .disabled(page?.kind != .markdown || page?.headings.isEmpty != false)
+            Button("Show Backlinks") { page?.palette = .backlinks }
+                .disabled(page?.kind != .markdown || page?.fileURL == nil)
             // ⌘R, as in iA Writer's side-by-side preview. ⌘\ is 1Password's default Autofill key and never arrives.
             Button("Markdown Beside the Page") { page?.toggleSource() }
                 .keyboardShortcut("r")

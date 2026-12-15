@@ -902,6 +902,8 @@ public enum MarkdownComments {
                     walkInlines(inner, active: &active)
                 case .link(let text, _), .reference(let text, _, _, _):
                     walkInlines(text, active: &active)
+                case .wiki(let link):
+                    for key in active.keys { active[key, default: ""] += link.words }
                 case .image(let alt, _):
                     for key in active.keys { active[key, default: ""] += alt }
                 case .footnote(let label, _):

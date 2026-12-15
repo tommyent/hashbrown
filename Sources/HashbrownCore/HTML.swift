@@ -876,6 +876,7 @@ final class FlowBuilder {
             case .link(let text, let url), .reference(let text, _, let url, _):
                 if HTMLSafe.allows(url, schemes: HTMLSafe.linkSchemes) { style.link = style.link ?? url }
                 add(text, style)
+            case .wiki(let wiki): add([.text(wiki.words)], style)
             case .image(let alt, let url):
                 if HTMLSafe.allows(url, schemes: HTMLSafe.pictureSchemes) {
                     add(HTMLPicture(source: url, alt: alt, link: style.link ?? tags.link))

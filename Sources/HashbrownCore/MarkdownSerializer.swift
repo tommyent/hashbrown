@@ -228,6 +228,7 @@ public enum MarkdownSerializer {
             return wrap(serializeInlines(inner), in: "~~")
         case .link(let text, let url):
             return "[\(serializeInlines(text))](\(url))"
+        case .wiki(let link): return link.source
         case .reference(let text, let label, _, let written):
             return written ?? "[\(serializeInlines(text))]" + (label.map { "[\($0)]" } ?? "")
         case .definition(let raw), .verbatim(let raw):

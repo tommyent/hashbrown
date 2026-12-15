@@ -11247,6 +11247,7 @@ import WebKit
         ("checkInlineHTML", checkInlineHTML),
         ("checkFootnotes", checkFootnotes),
         ("checkReferenceLinks", checkReferenceLinks),
+        ("checkWikiLinks", checkWikiLinks),
         ("checkHTMLEditing", checkHTMLEditing),
         ("checkWideTables", checkWideTables),
         ("checkWideTableReads", checkWideTableReads),

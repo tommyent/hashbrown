@@ -9,7 +9,7 @@ import SwiftUI
 final class Palette: ObservableObject {
     enum Step: Hashable {
         case templates
-        case commands, themes, headings, recent, files, search, sidebar, zoom, rename, saveWorkspace
+        case commands, themes, headings, recent, files, search, backlinks, sidebar, zoom, rename, saveWorkspace
         case font(WritableKeyPath<Typography, String>), fileFont, headingFonts, headingColors, ink(Int)
         case textSize, spacing, readingWidth, editingWidth, alignment, numbers, covers, indentWidth, appearance
     }
@@ -104,6 +104,7 @@ final class Palette: ObservableObject {
         case .indentWidth: "Spaces per heading level…"
         case .appearance: "Choose light, dark or system appearance…"
         case .headings: "Go to a heading…"
+        case .backlinks: "Filter backlinks…"
         case .recent, .files: "Search files…"
         case .search: "Search inside this window’s folders…"
         case .sidebar: "Show in the sidebar…"
@@ -178,6 +179,9 @@ final class Palette: ObservableObject {
         case .fileFont:
             fontRows = fileFonts
             query = ""
+        case .backlinks:
+            query = ""
+            listBacklinks()
         case .files, .search:
             query = ""
             listFolders()
@@ -267,6 +271,7 @@ final class Palette: ObservableObject {
         case .templates: return narrowed(templateRows)
         case .themes: return narrowed(themes)
         case .headings: return headings
+        case .backlinks: return narrowed(fileRows)
         case .recent: return narrowed(StartPane.recent(StartPane.recentFiles(), limit: 30).map(fileRow))
         case .files: return fileRows + [Row(id: "choose", symbol: "folder", title: "Choose a File…", key: "⌘O") { [weak self] in
             self?.close()
@@ -332,6 +337,9 @@ final class Palette: ObservableObject {
                             detail: page.pageOptions.fontFamily.map(fileFamilyName) ?? "Global", opens: .fileFont, keywords: "page text typeface"))
         }
         if page.kind == .markdown, !page.headings.isEmpty { rows.append(Row(id: "headings", symbol: "number", title: "Go to Heading", key: "⌃⌘O", opens: .headings)) }
+        if page.kind == .markdown, page.fileURL != nil {
+            rows.append(Row(id: "backlinks", symbol: "link", title: "Show Backlinks", opens: .backlinks, keywords: "wiki incoming links references linked notes"))
+        }
         rows.append(Row(id: "recent", symbol: "clock", title: "Open Recent", opens: .recent))
         rows.append(Row(id: "files", symbol: "doc", title: "Open File", opens: .files))
         if page.folderReview != nil {
@@ -539,8 +547,23 @@ final class Palette: ObservableObject {
         }
     }
 
+    private func listBacklinks() {
+        guard let current = page.fileURL else { return }
+        let scope = WikiScope(page)
+        searchPending = true
+        searching = Task { [weak self] in
+            let scan = Task.detached(priority: .userInitiated) { scope.notes().backlinks(to: current) }
+            let files = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+            guard !Task.isCancelled, let self, self.step == .backlinks else { return }
+            self.searchPending = false
+            guard self.page.fileURL == current, self.page.workspaceFolders == scope.folders,
+                  (self.page.workspaceTrees?.hidden ?? []) == scope.hidden else { return }
+            self.fileRows = files.map(self.fileRow)
+        }
+    }
+
     func stopListing() {
-        guard listing != nil else { return }
+        guard listing != nil || step == .backlinks else { return }
         listing = nil
         heldFolders.take([], from: nil)
         searching?.cancel()
@@ -744,6 +767,7 @@ struct PaletteView: View {
                     LazyVStack(spacing: 0) {
                         if rows.isEmpty {
                             Text(palette.searchPending ? "Searching…" :
+                                 palette.step == .backlinks && palette.query.isEmpty ? "No notes link to this page." :
                                  palette.step == .search && !palette.query.isEmpty ? "No lines hold that." : "Nothing matches.")
                                 .font(.system(size: 13)).foregroundStyle(color(theme.muted))
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).frame(height: Self.rowHeight)

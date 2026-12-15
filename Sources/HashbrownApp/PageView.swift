@@ -197,6 +197,7 @@ final class PageController: ObservableObject {
     var fileName: String?
     /// The window's sidebar folders, and the top of the repository this file is in.
     var workspaceFolders: [URL] = []
+    var workspaceTrees: FolderTrees?
     @Published var folderReview: FolderReview?
     var repoRoot: URL?
     /// Only a committed file has version history. Local comparisons have a single starting point.
@@ -683,7 +684,8 @@ final class PageController: ObservableObject {
         guard let storage = textView?.textStorage else { return }
         var renewed: [ObjectIdentifier: ReferenceMark] = [:]
         storage.enumerateAttribute(HBKey.reference, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            guard let mark = value as? ReferenceMark, let url = definitions[mark.key], url != mark.url else { return }
+            guard let mark = value as? ReferenceMark, mark.wiki == nil,
+                  let url = definitions[mark.key], url != mark.url else { return }
             let new = renewed[ObjectIdentifier(mark)] ?? ReferenceMark(label: mark.label, words: mark.words, written: mark.written, url: url)
             renewed[ObjectIdentifier(mark)] = new
             storage.addAttributes([.link: url, HBKey.reference: new], range: range)
@@ -823,6 +825,10 @@ final class PageController: ObservableObject {
 
     @discardableResult
     func open(_ link: Any) -> Bool {
+        if let text = (link as? String) ?? (link as? URL)?.relativeString.removingPercentEncoding, let wiki = WikiLink(text) {
+            openWiki(wiki)
+            return true
+        }
         if let target = link as? String, target.hasPrefix("footnote:") || target.hasPrefix("footnote-back:"), let colon = target.firstIndex(of: ":") {
             return revealFootnote(String(target[target.index(after: colon)...]), definition: target.hasPrefix("footnote:"))
         }
@@ -1297,7 +1303,7 @@ final class PageController: ObservableObject {
             // Named after the file or heading it goes to; a web address is its own name.
             let path = target.hasPrefix("#") ? String(target.dropFirst()) : (target.removingPercentEncoding ?? target)
             let name = LinkCheck.isWeb(target) ? target : ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-            insertLink(text: name.isEmpty ? target : name, target: target)
+            insertLink(text: WikiLink(target)?.words ?? (name.isEmpty ? target : name), target: target)
         }
     }
 
@@ -2951,6 +2957,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         if let text = string as? String, let page {
             let range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+            if text == "]", range.length == 0, range == selectedRange(), page.completeWikiLink(before: range.location) { return }
             if range.length == 0, text == " ", page.typedMarker(before: range.location) { return }
             if text == "/", range.length == 0, range == selectedRange(), page.editing, page.kind == .markdown,
                page.prepareSlashLine(at: range.location) {

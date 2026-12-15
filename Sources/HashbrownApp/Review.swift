@@ -720,8 +720,10 @@ extension PageController {
         var others: [URL: Set<String>] = [:]
         let warning = theme.calloutColor(.caution)
         storage.enumerateAttribute(.link, in: all) { value, range, _ in
-            guard let target = (value as? String) ?? (value as? URL)?.absoluteString,
-                  LinkCheck.problem(with: target, base: baseURL, own: own, others: &others) != nil else { return }
+            guard let target = (value as? String) ?? (value as? URL)?.absoluteString else { return }
+            // A workspace lookup belongs to Check Links, never to typing or redrawing a page.
+            if let wiki = WikiLink(target), !wiki.page.isEmpty { return }
+            guard LinkCheck.problem(with: target, base: baseURL, own: own, others: &others) != nil else { return }
             layout.addTemporaryAttributes([.underlineColor: warning, .underlineStyle: NSUnderlineStyle.thick.rawValue | NSUnderlineStyle.patternDot.rawValue], forCharacterRange: range)
         }
     }
@@ -730,7 +732,20 @@ extension PageController {
     func checkLinks() {
         guard kind == .markdown else { return }
         let links = LinkCheck.links(in: document)
-        linkReport = LinkReport(issues: LinkCheck.localIssues(in: document, base: baseURL), total: links.count, web: links.filter { LinkCheck.isWeb($0.target) }.count)
+        var report = LinkReport(total: links.count, web: links.filter { LinkCheck.isWeb($0.target) }.count)
+        guard links.contains(where: { $0.target.hasPrefix("[[") }) else {
+            report.issues = LinkCheck.localIssues(in: document, base: baseURL)
+            linkReport = report
+            return
+        }
+        let scope = WikiScope(self), original = document, current = fileURL
+        Task { [weak self] in
+            report.issues = await Task.detached(priority: .userInitiated) {
+                LinkCheck.localIssues(in: original, base: scope.base, wikiFiles: scope.notes())
+            }.value
+            guard let self, self.fileURL == current, self.document == original, self.linkReport == nil else { return }
+            self.linkReport = report
+        }
     }
 
     func checkWebLinks() {
@@ -738,11 +753,10 @@ extension PageController {
         report.checkingWeb = true
         linkReport = report
         let document = document
-        let base = baseURL
         Task {
             let web = await LinkCheck.checkWeb(LinkCheck.links(in: document))
             guard self.linkReport != nil else { return }
-            let issues = (LinkCheck.localIssues(in: document, base: base) + web).sorted { $0.link.block < $1.link.block }
+            let issues = (report.issues + web).sorted { $0.link.block < $1.link.block }
             self.linkReport = LinkReport(issues: issues, total: report.total, web: report.web, checkedWeb: true)
         }
     }

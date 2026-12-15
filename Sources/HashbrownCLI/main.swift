@@ -151,12 +151,13 @@ case "check":
     }
     var found: [[String: Any]] = []
     var links = 0
+    let wiki = files.count > 1 ? WikiFiles(files) : nil
     for file in files {
         let text = read(file)
         let document = MDDocument.parse(text)
         let all = LinkCheck.links(in: document)
         links += all.count
-        var issues = LinkCheck.localIssues(in: document, base: file.deletingLastPathComponent())
+        var issues = LinkCheck.localIssues(in: document, base: file.deletingLastPathComponent(), wikiFiles: wiki)
         if web { issues += await LinkCheck.checkWeb(all) }
         for issue in issues.sorted(by: { $0.link.block < $1.link.block }) {
             var entry: [String: Any] = ["file": file.path, "text": issue.link.text, "target": issue.link.target, "problem": issue.problem, "image": issue.link.image]

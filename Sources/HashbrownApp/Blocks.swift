@@ -617,6 +617,7 @@ extension PageController {
         let selection = textView.selectedRange()
         var attrs = typingAttributes(proposed: textView.typingAttributes)
         attrs[.link] = target
+        if let wiki = WikiLink(target) { attrs[HBKey.reference] = ReferenceMark(wiki: wiki) }
         attrs[.foregroundColor] = theme.link
         attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
         guard textView.shouldChangeText(in: selection, replacementString: text) else { return }
@@ -660,11 +661,34 @@ extension PageController {
         return insert(blocks) != nil
     }
 
+    /// Only the closing keystroke converts the brackets. Undo puts the typed source back.
+    func completeWikiLink(before at: Int) -> Bool {
+        guard editing, kind == .markdown, let storage = textView?.textStorage, at >= 4, at <= storage.length else { return false }
+        if case .code = currentStyle { return false }
+        let text = storage.string as NSString
+        guard text.substring(with: NSRange(location: at - 1, length: 1)) == "]" else { return false }
+        let start = text.lineRange(for: NSRange(location: at - 1, length: 0)).location
+        let opening = text.range(of: "[[", options: .backwards, range: NSRange(location: start, length: at - start))
+        guard opening.location != NSNotFound else { return false }
+        if opening.location > start, ["!", "\\"].contains(text.substring(with: NSRange(location: opening.location - 1, length: 1))) { return false }
+        let range = NSRange(location: opening.location, length: at - opening.location)
+        guard let wiki = WikiLink(text.substring(with: range) + "]") else { return false }
+        var plain = true
+        storage.enumerateAttributes(in: range) { attrs, _, stop in
+            if [HBKey.code, .link, HBKey.tag, HBKey.image, HBKey.math, HBKey.definition, .attachment].contains(where: { attrs[$0] != nil }) {
+                plain = false
+                stop.pointee = true
+            }
+        }
+        return plain && paste(line: [.wiki(wiki)], replacing: range)
+    }
+
     /// A pasted line with links by reference (or Markdown kept as written) in it, at the caret, so it's saved as it
     /// was written. False for a line of words, or with other Markdown in it, which the text view pastes as usual; so
     /// does a caret in code, a link, a tag or Markdown kept as written, whose text is what's pasted there.
-    private func paste(line inlines: [MDInline]) -> Bool {
+    private func paste(line inlines: [MDInline], replacing range: NSRange? = nil) -> Bool {
         guard let textView, let storage = textView.textStorage, inlines.contains(where: { if case .text = $0 { return false }; return true }) else { return false }
+        if case .code = currentStyle { return false }
         let base = typingAttributes(proposed: textView.typingAttributes)
         guard [HBKey.code, .link, HBKey.tag, HBKey.verbatim, HBKey.definition, HBKey.math].allSatisfy({ base[$0] == nil }) else { return false }
         let line = NSMutableAttributedString()
@@ -677,6 +701,12 @@ extension PageController {
             case .verbatim(let raw):
                 words = raw
                 attrs[HBKey.verbatim] = true
+            case .wiki(let wiki):
+                words = wiki.words
+                attrs[.link] = wiki.source
+                attrs[.foregroundColor] = theme.link
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[HBKey.reference] = ReferenceMark(wiki: wiki)
             case .reference(let text, let label, let url, let written):
                 guard text.count == 1, case .text(let value) = text[0] else { return false }
                 words = value
@@ -689,7 +719,7 @@ extension PageController {
             }
             line.append(NSAttributedString(string: words, attributes: attrs))
         }
-        let selection = textView.selectedRange()
+        let selection = range ?? textView.selectedRange()
         guard textView.shouldChangeText(in: selection, replacementString: line.string) else { return true }
         storage.replaceCharacters(in: selection, with: line)
         textView.didChangeText()
@@ -707,6 +737,7 @@ extension PageController {
                 storage.addAttribute(.foregroundColor, value: theme.ink, range: range)
             } else {
                 storage.addAttribute(.link, value: target, range: range)
+                if let wiki = WikiLink(target) { storage.addAttribute(HBKey.reference, value: ReferenceMark(wiki: wiki), range: range) }
                 storage.addAttribute(.foregroundColor, value: theme.link, range: range)
                 storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
             }

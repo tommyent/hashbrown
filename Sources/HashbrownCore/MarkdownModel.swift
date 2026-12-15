@@ -40,6 +40,7 @@ public enum MDInline: Equatable, Sendable {
     case strong([MDInline])
     case strike([MDInline])
     case link(text: [MDInline], url: String)
+    case wiki(WikiLink)
     case image(alt: String, url: String)
     case math(String)
     /// One raw HTML tag in the text (`<kbd>`, `</kbd>`, `<br>`, `<img …>`), kept exactly as written: saving
@@ -67,6 +68,7 @@ public enum MDInline: Equatable, Sendable {
         case .code(let s): return s
         case .emphasis(let i), .strong(let i), .strike(let i): return i.plain
         case .link(let t, _), .reference(let t, _, _, _): return t.plain
+        case .wiki(let link): return link.words
         // A definition isn't words: the references to it are.
         case .definition: return ""
         case .image(let alt, _): return alt
@@ -1301,6 +1303,12 @@ enum InlineParser {
                         s = rest
                         continue
                     }
+                    if bare, label == nil, !buffer.hasSuffix("!"), let wiki = WikiLink(source) {
+                        flush()
+                        output.append(.wiki(wiki))
+                        s = rest
+                        continue
+                    }
                     flush()
                     // `[text][label]` with a label nothing here defines (or that's defined in a way Hashbrown doesn't
                     // read) is kept as written, so an edit beside it can't turn it into escaped brackets.
@@ -1432,7 +1440,7 @@ enum InlineParser {
     private static func holdsLink(_ inlines: [MDInline]) -> Bool {
         inlines.contains { inline in
             switch inline {
-            case .link, .reference: return true
+            case .link, .reference, .wiki: return true
             case .emphasis(let inner), .strong(let inner), .strike(let inner): return holdsLink(inner)
             default: return false
             }
@@ -1731,6 +1739,7 @@ public enum MarkdownDump {
             return "**" + inlineDump(i) + "**"
         case .strike(let i): return "~~" + inlineDump(i) + "~~"
         case .link(let t, let url): return "[" + inlineDump(t) + "](\(url))"
+        case .wiki(let link): return link.source
         case .reference(let t, let label, _, _): return "[" + inlineDump(t) + "]" + (label.map { "[\($0)]" } ?? "")
         case .definition(let raw), .verbatim(let raw): return raw
         case .image(let alt, let url): return "![\(alt)](\(url))"

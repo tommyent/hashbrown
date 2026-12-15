@@ -118,11 +118,17 @@ final class ReferenceMark: NSObject {
     let words: String
     let written: String?
     let url: String
-    init(label: String?, words: String, written: String?, url: String) {
+    let wiki: WikiLink?
+    init(label: String?, words: String, written: String?, url: String, wiki: WikiLink? = nil) {
+        self.wiki = wiki
         self.label = label
         self.words = words
         self.written = written
         self.url = url
+    }
+
+    convenience init(wiki: WikiLink) {
+        self.init(label: nil, words: wiki.words, written: wiki.source, url: wiki.source, wiki: wiki)
     }
 
     /// Its words as the file has them.
@@ -493,6 +499,11 @@ enum PageRenderer {
                     visit(inner, bold: bold, italic: italic, strike: true, link: link)
                 case .link(let text, let url):
                     visit(text, bold: bold, italic: italic, strike: strike, link: url)
+                case .wiki(let wiki):
+                    let start = result.length
+                    visit([.text(wiki.words)], bold: bold, italic: italic, strike: strike, link: wiki.source)
+                    result.addAttribute(HBKey.reference, value: ReferenceMark(wiki: wiki),
+                                        range: NSRange(location: start, length: result.length - start))
                 case .reference(let text, let label, let url, let written):
                     let start = result.length
                     visit(text, bold: bold, italic: italic, strike: strike, link: url)
@@ -1059,6 +1070,10 @@ enum MarkdownBridge {
         // so once they're `docXs` it's written `[docXs][docs]`.
         for (index, mark) in references {
             guard case .reference(let words, let label, let url, _) = output[index] else { continue }
+            if let wiki = mark.wiki {
+                output[index] = wiki.showing(words)
+                continue
+            }
             let saved = MarkdownSerializer.serializeInlines(words)
             if saved == mark.words {
                 output[index] = .reference(text: words, label: label, url: url, written: mark.written)

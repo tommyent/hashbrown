@@ -265,6 +265,7 @@ struct DocumentView: View {
     /// open the file a link points at, in this tab or a new one, as a click in the sidebar does.
     private func wire() {
         page.workspaceFolders = workspace.folders
+        page.workspaceTrees = FolderTrees.listing(json: workspace.includeJSON, html: workspace.includeHTML, hidden: workspace.hidden)
         page.openFile = { [weak page] url, anchor, newTab in
             if let anchor { Anchors.pending[url.standardizedFileURL] = anchor }
             SidebarOpen.open(url, from: page?.textView?.window, newTab: newTab)

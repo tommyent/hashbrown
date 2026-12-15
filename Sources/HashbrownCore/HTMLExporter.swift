@@ -154,6 +154,9 @@ private final class HTMLWriter {
             case .link(let nested, let address), .reference(let nested, _, let address, _):
                 if linked { return inline(nested, insideLink: true) }
                 return link(address) { inline(nested, insideLink: $0) }
+            case .wiki(let wiki):
+                guard !linked, wiki.page.isEmpty, let heading = wiki.heading else { return escape(wiki.words) }
+                return link("#" + heading) { _ in escape(wiki.words) }
             case .image(let alt, let source): return picture(source, alt: alt, linked: linked)
             case .math(let latex): return math(latex, display: false)
             case .definition: return ""
