@@ -9,6 +9,7 @@
 <p align="center">
   <a href="#install"><strong>Install</strong></a> ·
   <a href="docs/features.md"><strong>All features</strong></a> ·
+  <a href="https://tommyent.github.io/hashbrown/themes.html"><strong>Custom themes</strong></a> ·
   <a href="docs/README.md"><strong>Docs</strong></a>
 </p>
 
@@ -34,8 +35,8 @@ Click a picture to see it full size.
 - **Edit on the page.** Use Markdown shortcuts, a format bar, or `/` to insert blocks. In code blocks and callouts, Shift-Return adds a line and Escape moves below the block. Type `@` at the start of a word to link a heading on this page, a Markdown file in the window’s folders, or a Markdown file beside this one. If no file has that name, create one beside this page and link to it. Saving keeps the Markdown you did not change.
 - **Spelling while you edit.** Choose Edit → Review Spelling to see suggestions beside the page. Select a word to find it, then accept a correction or dismiss just that occurrence. Right-click an underlined word for suggestions, including in tables and callouts. Edit → Spelling and Grammar holds the system panel (Command-colon), the next misspelling (Command-semicolon), and the switch. Checking starts on. Nothing is autocorrected.
 - **Word count.** View → Document Statistics (`⌥⌘I`) counts words, characters, and reading time for the page and the selection. View → Show Word Count keeps a count in the bottom corner of the page. The count starts off. Hashbrown counts words on large pages in the background.
-- **Command palette (`⇧⌘P`).** Type `font` to change the page, code, sidebar and tabs, or an individual heading level. Search for text size, line spacing or reading width to adjust the page. Change Theme previews each theme on the front page as you move through the list. You can also jump to headings (`⌃⌘O`), open recent files and search the window’s folders.
-- **Themes.** Choose a theme in Settings → Appearance. There are 55 themes. Counting light mode and dark mode separately, there are 83 looks. Match System follows the Mac and uses the themes you chose for light mode and dark mode. View → Theme lists the ones you used last. Print and PDF use Solar Dusk, the default for light mode.
+- **Command palette (`⇧⌘P`).** Type `font` to change the page, code, sidebar and tabs, or an individual heading level. Search for text size, line spacing or reading width to adjust the page. Change Theme previews each theme on the front page as you move through the list. Jump to headings (`⌃⌘O`), open recent files and search the window’s folders. Create a note from a template, pin a file, copy a passage as Markdown or switch workspaces without closing your tabs.
+- **Themes.** Choose a theme in Settings → Appearance. There are 55 themes. Counting light mode and dark mode separately, there are 83 looks. Match System follows the Mac and uses the themes you chose for light mode and dark mode. View → Theme lists the ones you used last. Print and PDF use Solar Dusk, the default for light mode. Import your own theme as a JSON file with View → Theme → Custom Themes. The [theme guide](https://tommyent.github.io/hashbrown/themes.html) explains the format, and [Harbor.json](docs/Harbor.json) is an example to start from.
 - **Review changes.** See Git changes in the margin and compare the page with a committed version. Files saved by another app reload when the window has no unsaved edits. A coding agent saving the file is one way that happens.
 - **Print, export, and the command line.** Print or export a PDF. The `hashbrown` command opens files, checks links, lists headings, lists saved workspaces, and exports PDFs. For a script, `hashbrown workspaces --json` lists those workspaces.
 
@@ -53,7 +54,7 @@ Hashbrown is free, including editing.
 
 ## Docs
 
-[Features](docs/features.md) · [Command line](docs/command-line.md) · [Privacy](docs/privacy.md)
+[Features](docs/features.md) · [Command line](docs/command-line.md) · [Custom themes](https://tommyent.github.io/hashbrown/themes.html) · [Privacy](docs/privacy.md)
 
 ## Credits
 

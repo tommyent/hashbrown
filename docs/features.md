@@ -24,7 +24,11 @@ Press `⌥⌘I` or choose **View → Document Statistics** for the page's word c
 
 **Settings → Appearance** has 55 themes. Counting a theme's light and dark looks apart, there are 83. **Match System** follows the Mac and uses the themes you chose for light and dark mode. **View → Theme** lists the ones you used last. Web images load by default. Turn them off in **Settings → General**. See [Privacy](privacy.md) for network behavior.
 
-**View → Command Palette…** (`⇧⌘P`) lists commands. From there you can open headings (`⌃⌘O` opens them directly), recent files, and the Markdown files in the window's folders. **Change Theme** tries each theme on the front page as you move through the list.
+**View → Command Palette…** (`⇧⌘P`) lists commands. Jump to headings (`⌃⌘O` opens them directly) or open recent files. **Open File** and **Search in Folder** use the sidebar's file types and hidden folders. Type `json`, `html` or `hidden` to find those settings. **Change Theme** tries each theme on the front page as you move through the list.
+
+**New File**, **New Folder** and **New from Template** show the destination folder. The palette uses the open file’s folder when it belongs to the workspace and is visible, otherwise the first folder you added. **Switch Workspace** keeps the current tabs. **Open Workspace** opens a separate window. Search for `rename workspace`, `close other tabs` or `move tab` to manage the window.
+
+Select a passage to **Copy as Markdown**. **Copy Location** includes the file and line, while **Copy Path** copies the file path. You can also pin a file, reveal it in Finder or **Export as Markdown Without Comments**. Type `source` to see Markdown beside the page, `history` for saved versions, `compare` for a comparison or `margin` for change marks.
 
 Type `font` and choose **Change Page Font**, **Change Code Font**, **Change Sidebar and Tabs Font** or **Change Heading Font**. For a heading, choose its level first. Type part of a font name to narrow the list. Return applies the choice across windows. Escape goes back without applying it. **Default** resets just that font.
 
@@ -35,6 +39,12 @@ Search for **Text Size**, **Line Spacing**, **Reading Width**, **Editing Width**
 ![The same rendered page in dark mode](screenshots/reading-dark.png)
 
 Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the default theme for light mode. Pages break between lines and table rows.
+
+## Make your own theme
+
+A theme is a short JSON file of colors. Choose **View → Theme → Custom Themes → Import Theme…**, or **Custom Themes** in **Settings → Appearance**, to add one. Pick an imported theme from **Custom Themes** or with **Change Theme** in the command palette. To update a theme, import the edited file again. **Remove Theme** in the same menu takes it out and leaves the file alone.
+
+The [theme guide](https://tommyent.github.io/hashbrown/themes.html) lists every color key and has a prompt to give a coding agent. Start from [Harbor.json](Harbor.json), or save the same example with **Custom Themes → Save Example Theme…**.
 
 ## Typography
 
