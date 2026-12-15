@@ -351,7 +351,7 @@ final class HTMLTextPiece: NSView, HTMLPiece {
         let size = heading == 0 ? Typography.body(context.zoom) : Typography.heading(heading, zoom: context.zoom)
         let ink = Typography.current.color(heading, theme: context.theme)
         field.showLinks(HTMLDrawing.attributed(runs, size: size, bold: bold || heading > 0, theme: context.theme, align: align, ink: ink) {
-            Typography.font($0, level: heading, bold: $1, italic: $2, code: $3)
+            Typography.font($0, level: heading, bold: $1, italic: $2, code: $3, theme: context.theme)
         })
         field.openLink = { [weak context] link in context?.openLink(link) ?? false }
         if heading > 0 { field.setAccessibilityRole(.staticText); field.setAccessibilityRoleDescription("heading level \(heading)") }
@@ -595,7 +595,7 @@ final class HTMLDetailsPiece: NSView, HTMLPiece {
 
     private func show() {
         button.attributedTitle = NSAttributedString(string: (open ? "▾ " : "▸ ") + summary, attributes: [
-            .font: Typography.font(Typography.body(context.zoom), bold: true), .foregroundColor: context.theme.ink
+            .font: Typography.font(Typography.body(context.zoom), bold: true, theme: context.theme), .foregroundColor: context.theme.ink
         ])
         // On the cell too: it's what an assistive app is handed, and it was read with no name (B8.3).
         button.setAccessibilityLabel(summary)
@@ -633,7 +633,7 @@ final class HTMLListPiece: NSView, HTMLPiece {
         indent = 24 * context.zoom
         self.items = items.enumerated().map { index, item in
             let mark = NSTextField(labelWithString: ordered ? "\(index + 1)." : "•")
-            mark.font = Typography.font(Typography.body(context.zoom))
+            mark.font = Typography.font(Typography.body(context.zoom), theme: context.theme)
             mark.textColor = context.theme.muted
             return (mark, HTMLFlowView(item, context: context))
         }

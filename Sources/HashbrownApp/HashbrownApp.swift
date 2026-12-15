@@ -37,6 +37,10 @@ struct HashbrownApp: App {
 #endif
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillTerminate(_ notification: Notification) {
+        PageMemory.finishWrites()
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated { AppState.shared.watchMacLook() }
         // Tabs unless the Mac's own setting says otherwise, set before any window opens: set once launching had
@@ -423,11 +427,15 @@ struct HashbrownCommands: Commands {
             Button("Markdown Beside the Page") { page?.toggleSource() }
                 .keyboardShortcut("r")
                 .disabled(page?.kind != .markdown)
-            Button("Version History") { page?.toggleHistory() }
-                .disabled(page?.tracked != true)
+            Button(page?.localReview == nil ? "Version History" : "Local History") { page?.toggleHistory() }
+                .disabled(page?.canCompare != true)
             Button("Compare with Selected Version") { page?.toggleDiff() }
                 .keyboardShortcut("d", modifiers: [.command, .control])
-                .disabled(page?.tracked != true)
+                .disabled(page?.canCompare != true)
+            if let page, page.localReview != nil {
+                Button("Mark Changes as Reviewed") { page.markReviewed() }
+                    .disabled(!page.canMarkReviewed)
+            }
             Toggle("Mark Changes in the Margin", isOn: Binding(get: { page?.showChanges ?? true }, set: { _ in page?.toggleChanges() }))
                 .disabled(page == nil)
             Divider()

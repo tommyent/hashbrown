@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 
+
 struct GitCommit: Identifiable, Equatable {
     let hash: String
     let date: Date
@@ -310,7 +311,7 @@ extension PageController {
     }
 
     func toggleHistory() {
-        guard kind == .markdown, tracked else { return }
+        guard kind == .markdown, canCompare else { return }
         showHistory.toggle()
         if showHistory {
             setEditing(false)
@@ -318,8 +319,10 @@ extension PageController {
             showSource = false
             // The list and the last commit's text together, from one commit (a commit made since the page last read
             // HEAD would otherwise be checked over the older text).
-            historyLoading = true
-            refreshHead()
+            if tracked {
+                historyLoading = true
+                refreshHead()
+            }
         }
         compareWithHead()
         if !showHistory {
@@ -332,6 +335,7 @@ extension PageController {
     /// from it (Compare with Selected Version) have both closed, or Edit went on. The margin, the change count and
     /// Compare then speak of the last commit again, as their names say.
     func releaseBase(evenIfShown: Bool = false) {
+        if selectedLocalID != nil, evenIfShown || (!showHistory && !showDiff) { selectLocal(nil) }
         guard selectedBase != nil, evenIfShown || (!showHistory && !showDiff) else { return }
         selectedBase = nil
         refreshHead()
@@ -342,6 +346,7 @@ extension PageController {
     /// be older than a text read since, and it named the commit before. A list read from the commit the text is from
     /// starts with that text's version, also when the last commit left the file alone (its hash isn't the version's).
     var comparisonHeader: String {
+        if let localReview { return localReview }
         let commit = loadedBase ?? (historyRevision != nil && historyRevision == headRevision ? historyCommits.first : nil)
         guard let commit else { return "Working copy vs the last commit" }
         return "Working copy vs \(commit.shortHash) · \(commit.subject)"
@@ -349,6 +354,7 @@ extension PageController {
 
     /// The toolbar's ± is on while the history or the Compare pane shows, and turns off whichever does.
     var showingChanges: Bool { showHistory || showDiff }
+    var canCompare: Bool { tracked || localReview != nil }
 
     func toggleChangesView() {
         if showDiff { toggleDiff() } else { toggleHistory() }
@@ -356,7 +362,7 @@ extension PageController {
 
     /// What the Compare pane is called: the version whose text it compares the page with, not one still loading.
     var comparisonTitle: String {
-        loadedBase.map { "Changes since \($0.shortHash)" } ?? "Changes since the last commit"
+        localReview ?? loadedBase.map { "Changes since \($0.shortHash)" } ?? "Changes since the last commit"
     }
 
     func selectHistory(_ commit: GitCommit?) {
@@ -494,12 +500,7 @@ extension PageController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
-    /// Reads the committed version again: when a file is loaded or changes on disk, and when Hashbrown comes
-    /// forward, since a commit may have been made meanwhile. While the history shows, its list is read with it, so
-    /// the row it checks as the last commit is the commit that text is from.
-    /// Another app rewrote the file and the page now shows what it holds (`previous` is what it showed). The
-    /// pill says so, with how many places changed; a file Git doesn't track marks those places against
-    /// `previous` until the next rewrite or another file. (One Git tracks keeps comparing with its last commit.)
+    /// The notice counts only this rewrite. The margin and Compare keep the earlier starting point.
     func reloadedFromDisk(previous: String) {
         // Only counted here, so only a short run is matched with what it became (up to 20 lines rewritten into 20):
         // a small edit counts as Compare shows it, and a long run costs nothing more. With every run matched, a
@@ -509,12 +510,12 @@ extension PageController {
         // A change is a run of changed lines; the unchanged lines between them are each a gap.
         let runs = lines.indices.filter { lines[$0].kind != .gap && ($0 == 0 || lines[$0 - 1].kind == .gap) }.count
         reloadNotice = runs
-        if !tracked { reloadBase = previous }
-        refreshHead()
     }
+
 
     func refreshHead() {
         guard kind == .markdown, let file = fileURL else {
+            localHistory = nil
             headBlocks = nil
             headText = nil
             headRevision = nil
@@ -525,12 +526,17 @@ extension PageController {
             return
         }
         // The list too while the history or the Compare pane shows: the pane's header names the last commit.
-        let listing = showHistory || showDiff
+        let listing = (showHistory || showDiff) && localHistory == nil
         headRequest += 1
         let request = headRequest
+        let needsHistory = localHistory == nil && !lossy
         Task {
-            // One commit for the text and the list (`Git.snapshot`), published together; a later read supersedes this one.
-            let (root, head, commits, revision) = await Task.detached { Git.snapshot(of: file, listing: listing) }.value
+            let (snapshot, lookup) = await Task.detached {
+                let snapshot = Git.snapshot(of: file, listing: listing)
+                let history = needsHistory && snapshot.text == nil ? Result { try PageMemory(file).history() } : nil
+                return (snapshot, history)
+            }.value
+            let (root, head, commits, revision) = snapshot
             guard file == self.fileURL, request == self.headRequest else { return }
             self.repoRoot = root
             if self.tracked != (head != nil) { self.tracked = head != nil }
@@ -539,13 +545,27 @@ extension PageController {
                 self.historyRevision = revision
                 self.historyLoading = false
             }
+            if head != nil {
+                self.localHistory = nil
+                self.pendingHistory = LocalHistory()
+                self.selectedLocalID = nil
+                self.localBase = self.lastDiskText
+            } else if let lookup, self.localHistory == nil {
+                switch lookup {
+                case .success(let history):
+                    self.beginLocalHistory(history, file: file)
+                case .failure(let error):
+                    // Never replace an archive we couldn't read.
+                    self.localHistory = LocalHistory(enabled: false)
+                    NSApp.presentError(error)
+                }
+            }
             guard self.selectedBase == nil else { return }
-            // Not in Git: what the file held before another app last rewrote it, if it has been.
-            let base = head ?? self.reloadBase
+            let base = head ?? self.pickedVersion?.text ?? self.localBase
+            if self.headText != base { self.headBlocks = nil }
             self.headText = base
             self.headRevision = revision
             self.loadedBase = nil
-            self.headBlocks = base.map { MDDocument.parse($0).visibleBlocks.map { MarkdownSerializer.serialize([$0]) } }
             self.compareWithHead()
         }
     }
@@ -557,7 +577,11 @@ extension PageController {
         var removedBefore: Set<String> = []
         var removedAtEnd = false
         var edits: [ReviewEdit] = []
-        if showChanges || showHistory, kind == .markdown, let old = headBlocks {
+        let comparing = (showChanges || showHistory) && kind == .markdown && (localReview == nil || sourceText != headText)
+        if comparing, headBlocks == nil, let headText {
+            headBlocks = MDDocument.parse(headText).visibleBlocks.map { MarkdownSerializer.serialize([$0]) }
+        }
+        if comparing, let old = headBlocks {
             let blocks = document.visibleBlocks
             let new = blocks.map { MarkdownSerializer.serialize([$0]) }
             var removed = Set<Int>()

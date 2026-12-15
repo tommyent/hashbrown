@@ -144,7 +144,7 @@ extension HBTextView {
         let glyphRange = visibleGlyphRange(for: span.textRange)
         guard glyphRange.length > 0 else { return [] }
         let origin = textContainerOrigin
-        let fallbackFont = Typography.font(Typography.body(page?.zoom ?? 1))
+        let fallbackFont = Typography.font(Typography.body(page?.zoom ?? 1), theme: page?.theme)
         var rects: [NSRect] = []
         var lineStart = glyphRange.location
         let glyphEnd = NSMaxRange(glyphRange)
@@ -749,7 +749,7 @@ extension PageController {
             )
         }
 
-        applyCommentEdit(updated, name: "Add Comment")
+        applyDocumentEdit(updated, name: "Add Comment")
         return commentID
     }
 
@@ -973,7 +973,7 @@ extension PageController {
             date: date,
             timeZone: timeZone
         ) else { return false }
-        applyCommentEdit(updated, name: "Reply to Comment")
+        applyDocumentEdit(updated, name: "Reply to Comment")
         return true
     }
 
@@ -985,7 +985,7 @@ extension PageController {
         guard let updated = MarkdownComments.resolve(in: rawText, id: id) else { return false }
         if activeCommentID == id { closeCommentPopover() }
         textView?.setHoveredComment(nil)
-        applyCommentEdit(updated, name: "Resolve Comment")
+        applyDocumentEdit(updated, name: "Resolve Comment")
         return true
     }
 }

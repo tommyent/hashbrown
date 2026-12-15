@@ -76,7 +76,9 @@ final class WidgetFactory {
 
     func image(alt: String, url: String, block: UUID, baseURL: URL?, theme: HBTheme, zoom: CGFloat) -> NSAttributedString {
         let view = ImageBlockView(alt: alt, url: url, baseURL: baseURL, theme: theme, zoom: zoom)
-        view.onLoaded = { [weak self] in self?.page?.relayoutAttachments() }
+        view.chosenWidth = { [weak self] in self?.page?.imageWidth(block) }
+        view.onSize = { [weak self] width in self?.page?.setImageWidth(width, of: block) }
+        view.onResize = { [weak self] in self?.page?.relayoutAttachments() }
         return attachment(view: view, block: block.uuidString, widthHint: 360, measure: { width in
             view.layout(width: width)
             return view.fittingHeight
@@ -347,7 +349,8 @@ final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDel
         setAccessibilityLabel(title)
         self.body.cell = TableFieldCell(textCell: "")
         self.body.isBordered = false
-        self.body.font = Typography.font(Typography.body(zoom))
+        self.body.theme = theme
+        self.body.font = Typography.font(Typography.body(zoom), theme: theme)
         self.body.textColor = theme.ink
         self.body.showLinks(body)
         self.body.isHidden = body.length == 0
@@ -370,7 +373,7 @@ final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDel
             attributes: [.font: titleFont]
         ).height)
         // An empty body still gets a line, for its "Write here".
-        let line = ceil(Typography.font(Typography.body(zoom)).boundingRectForFont.height)
+        let line = ceil(Typography.font(Typography.body(zoom), theme: theme).boundingRectForFont.height)
         bodyHeight = body.isHidden ? 0 : max(line, ceil(body.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth, height: 4000)).height ?? 0))
         body.frame = NSRect(x: 16, y: 12 + titleHeight + 6, width: textWidth, height: bodyHeight)
         fittingHeight = 12 + titleHeight + (body.isHidden ? 0 : 6 + bodyHeight) + 12
@@ -470,6 +473,8 @@ final class LinkField: NSTextField {
     var onTablePaste: (([[String]]) -> Void)?
     /// The cell's Markdown, shown while editing so links and formatting survive the edit.
     var source: String?
+    /// The page's, for the font its Markdown is edited in.
+    var theme: HBTheme?
     var onFocus: (() -> Void)?
 
     override func menu(for event: NSEvent) -> NSMenu? { tableMenu?() ?? super.menu(for: event) }
@@ -582,7 +587,7 @@ final class LinkField: NSTextField {
             // Plain Markdown in the cell's own size.
             let size = attributedStringValue.length > 0
                 ? (attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize ?? 16 : 16
-            attributedStringValue = NSAttributedString(string: source, attributes: [.font: Typography.font(size), .foregroundColor: textColor ?? .textColor])
+            attributedStringValue = NSAttributedString(string: source, attributes: [.font: Typography.font(size, theme: theme), .foregroundColor: textColor ?? .textColor])
             onFocus?()
         }
         return super.becomeFirstResponder()
@@ -972,9 +977,9 @@ final class TableBlockView: NSView, NSTextFieldDelegate, PageWidget, FindableWid
         var rowEdges: [CGFloat] = []
         for (row, line) in fields.enumerated() {
             let startY = y
-            var textHeight = ceil(Typography.font(Typography.body(zoom)).boundingRectForFont.height)
+            var textHeight = ceil(Typography.font(Typography.body(zoom), theme: theme).boundingRectForFont.height)
             for (column, field) in line.enumerated() where column < used.count {
-                let font: [NSAttributedString.Key: Any] = [.font: field.font ?? Typography.font(Typography.body(zoom))]
+                let font: [NSAttributedString.Key: Any] = [.font: field.font ?? Typography.font(Typography.body(zoom), theme: theme)]
                 let longToken = field.stringValue.split(whereSeparator: \.isWhitespace)
                     .contains { (String($0) as NSString).size(withAttributes: font).width > used[column] - padX * 2 }
                 field.cell?.lineBreakMode = longToken ? .byCharWrapping : .byWordWrapping
@@ -1099,7 +1104,8 @@ final class TableBlockView: NSView, NSTextFieldDelegate, PageWidget, FindableWid
         func add(_ value: MDCell, row: Int, column: Int, headerRow: Bool) -> LinkField {
             let field = LinkField(labelWithString: "")
             field.cell = TableFieldCell(textCell: "")
-            field.font = Typography.font(Typography.body(zoom), bold: headerRow)
+            field.theme = theme
+            field.font = Typography.font(Typography.body(zoom), bold: headerRow, theme: theme)
             field.textColor = theme.ink
             field.alignment = alignment(column)
             field.showLinks(PageRenderer.cellText(value.inlines, header: headerRow, alignment: alignment(column), theme: theme, zoom: zoom, baseURL: baseURL))
@@ -1870,7 +1876,12 @@ final class ImageDownloads: NSObject, URLSessionDataDelegate, @unchecked Sendabl
 }
 
 final class ImageBlockView: NSView, PageWidget {
-    var onLoaded: (() -> Void)?
+    /// The width picked for this picture, in points before zoom; nil while its size is automatic.
+    var chosenWidth: () -> Double? = { nil }
+    /// A width for the page to keep, or nil for automatic: where a drag ended, or what was picked in the menu.
+    var onSize: ((Double?) -> Void)?
+    /// The picture takes another size on the page: it has loaded, or its corner is being dragged.
+    var onResize: (() -> Void)?
     private var image: NSImage?
     /// Set once loading has given up, so the reader sees what was meant to be here.
     private var failed = false
@@ -1926,12 +1937,129 @@ final class ImageBlockView: NSView, PageWidget {
                 self.image = loaded
                 self.failed = loaded == nil
                 self.needsDisplay = true
-                self.onLoaded?()
+                self.onResize?()
             }
         }
     }
 
+    // MARK: Sizing
+
+    /// No narrower than this, so there's always a corner to drag it back by.
+    private static let narrowest: CGFloat = 48
+    /// The picture as drawn, from the view's bottom left corner.
+    private(set) var picture = NSSize.zero
+    private var drag: (start: NSPoint, size: NSSize)?
+    /// The width the pointer asks for. It stays after the drag, until the page draws the picture again at that width.
+    private var dragged: CGFloat?
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    private var hoverArea: NSTrackingArea?
+
+    /// Its own size, or the column's width when that's narrower. Also as wide as a picture can be made.
+    private func automaticWidth(in column: CGFloat) -> CGFloat { min(image?.size.width ?? 0, column) }
+
+    /// The corner that resizes the picture. A picture that's as small as they get has none.
+    var grip: NSRect? {
+        guard automaticWidth(in: bounds.width) > Self.narrowest else { return nil }
+        return NSRect(x: picture.width - 28, y: 0, width: 28, height: 28)
+    }
+
+    /// What the picture's menu offers, and VoiceOver's actions; a width of nil is automatic.
+    private var sizes: [(title: String, width: CGFloat?)] {
+        guard grip != nil else { return [] }
+        let widest = automaticWidth(in: bounds.width)
+        var sizes: [(title: String, width: CGFloat?)] = [(title: "Automatic Size", width: nil)]
+        for part: CGFloat in [0.75, 0.5, 0.25] where widest * part >= Self.narrowest {
+            sizes.append((title: "\(Int(part * 100))%", width: widest * part))
+        }
+        return sizes
+    }
+
+    /// The Image Size menu, which the page puts in its own menu on a right-click here.
+    var sizeMenu: NSMenu? {
+        let sizes = sizes
+        guard !sizes.isEmpty else { return nil }
+        let automatic = chosenWidth() == nil
+        let menu = NSMenu(title: "Image Size")
+        for size in sizes {
+            let item = ActionMenuItem(size.title) { [weak self] in self?.keep(size.width) }
+            let current = size.width.map { !automatic && abs($0 - picture.width) < 0.5 } ?? automatic
+            item.state = current ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        sizes.map { size in
+            NSAccessibilityCustomAction(name: "Image Size: \(size.title)") { [weak self] in
+                self?.keep(size.width)
+                return true
+            }
+        }
+    }
+
+    /// The page draws itself again with the new size, and this view goes, so the click or menu finishes first.
+    private func keep(_ width: CGFloat?) {
+        let points = width.map { Double($0 / zoom) }
+        RunLoop.main.perform(inModes: [.default]) { [weak self, onSize] in
+            MainActor.assumeIsolated {
+                onSize?(points)
+                guard let self, self.superview != nil else { return }
+                self.dragged = nil
+                self.onResize?()
+            }
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        hovering = NSRect(origin: .zero, size: picture).contains(convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func resetCursorRects() {
+        guard let grip else { return }
+        if #available(macOS 15.0, *) {
+            addCursorRect(grip, cursor: .frameResize(position: .bottomRight, directions: .all))
+        } else {
+            addCursorRect(grip, cursor: .resizeLeftRight)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let drag else { return super.mouseDragged(with: event) }
+        // How far the pointer went along the picture's diagonal, in the window's coordinates: this view's own move
+        // as it's resized.
+        let right = event.locationInWindow.x - drag.start.x
+        let down = drag.start.y - event.locationInWindow.y
+        let (width, height) = (drag.size.width, drag.size.height)
+        dragged = width * (1 + (right * width + down * height) / (width * width + height * height))
+        layout(width: bounds.width)
+        onResize?()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard drag != nil else { return super.mouseUp(with: event) }
+        drag = nil
+        needsDisplay = true
+        guard dragged != nil else { return }
+        // Dragged out as far as it goes, it's automatic again, so it widens with the column.
+        keep(picture.width < automaticWidth(in: bounds.width) - 4 ? picture.width : nil)
+    }
+
     override func mouseDown(with event: NSEvent) {
+        if let grip, grip.contains(convert(event.locationInWindow, from: nil)), !event.modifierFlags.contains(.control) {
+            drag = (start: event.locationInWindow, size: picture)
+            return
+        }
         guard blocked, let remote else { return super.mouseDown(with: event) }
         NSWorkspace.shared.open(remote)
     }
@@ -1949,8 +2077,11 @@ final class ImageBlockView: NSView, PageWidget {
     func layout(width: CGFloat) {
         frame.size.width = width
         if let image, image.size.width > 0 {
-            let scale = min(1, (width - 8) / image.size.width)
-            fittingHeight = max(24, image.size.height * scale)
+            let widest = automaticWidth(in: width)
+            let wanted = dragged ?? chosenWidth().map { CGFloat($0) * zoom } ?? widest
+            let drawn = min(widest, max(Self.narrowest, wanted))
+            picture = NSSize(width: drawn, height: image.size.height * drawn / image.size.width)
+            fittingHeight = max(24, picture.height)
         } else {
             fittingHeight = placeholder.height + 8
         }
@@ -1983,9 +2114,56 @@ final class ImageBlockView: NSView, PageWidget {
             note.draw(at: NSPoint(x: box.minX + 40 * zoom, y: box.midY - note.size().height / 2))
             return
         }
-        let scale = min(1, bounds.width / max(image.size.width, 1))
-        let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-        image.draw(in: NSRect(x: 0, y: 0, width: size.width, height: size.height))
+        image.draw(in: NSRect(origin: .zero, size: picture))
+        guard hovering || drag != nil, let grip else { return }
+        let button = grip.insetBy(dx: 5, dy: 5)
+        let box = SafePath.rounded(button, radius: 5)
+        theme.paper.setFill()
+        box.fill()
+        theme.rule.setStroke()
+        box.stroke()
+        let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold).applying(NSImage.SymbolConfiguration(paletteColors: [theme.ink]))
+        if let symbol = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+            symbol.draw(in: NSRect(x: button.midX - symbol.size.width / 2, y: button.midY - symbol.size.height / 2, width: symbol.size.width, height: symbol.size.height))
+        }
+    }
+}
+
+extension PageController {
+    /// Block IDs change on reopen. Count repeated addresses in document order and store
+    /// only a digest, since a web address may contain a private token or inline data.
+    func imageKey(_ block: UUID) -> String? {
+        if let imageKeys { return imageKeys[block] }
+        var seen: [String: Int] = [:]
+        var keys: [UUID: String] = [:]
+        func visit(_ blocks: [MDBlock]) {
+            for item in blocks {
+                switch item {
+                case .image(let id, _, let url):
+                    let place = seen[url, default: 0] + 1
+                    seen[url] = place
+                    keys[id] = PageMemory.digest("\(place) \(url)")
+                case .quote(_, let inner): visit(inner)
+                default: break
+                }
+            }
+        }
+        visit(document.blocks)
+        imageKeys = keys
+        return keys[block]
+    }
+
+    /// Build the lookup only for pages with a saved size.
+    func imageWidth(_ block: UUID) -> Double? {
+        let widths = pageOptions.imageWidths
+        guard !widths.isEmpty else { return nil }
+        return imageKey(block).flatMap { widths[$0] }
+    }
+
+    /// Keeps a picture's width with the page's other display choices; nil makes it automatic. The file isn't changed.
+    func setImageWidth(_ width: Double?, of block: UUID) {
+        guard let key = imageKey(block) else { return }
+        updatePageOptions { $0.imageWidths[key] = width }
     }
 }
 

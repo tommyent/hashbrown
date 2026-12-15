@@ -8,7 +8,7 @@ import SwiftUI
 final class Palette: ObservableObject {
     enum Step: Hashable {
         case commands, themes, headings, recent, files, search, sidebar, zoom, rename, saveWorkspace
-        case font(WritableKeyPath<Typography, String>), headingFonts, headingColors, ink(Int)
+        case font(WritableKeyPath<Typography, String>), fileFont, headingFonts, headingColors, ink(Int)
         case textSize, spacing, readingWidth, editingWidth, alignment, numbers, covers, indentWidth, appearance
     }
 
@@ -36,15 +36,17 @@ final class Palette: ObservableObject {
             guard query != oldValue else { return }
             selected = 0
             if step == .search { search() }
+            scheduleFontPreview()
         }
     }
-    @Published var selected = 0 { didSet { if selected != oldValue { tryTheme() } } }
+    @Published var selected = 0 { didSet { if selected != oldValue { tryTheme(); scheduleFontPreview() } } }
     @Published private(set) var found: [ContentSearch.FileHits] = []
     /// Called as the palette closes.
     var onClose: () -> Void = {}
     /// The theme the page had as Change Theme opened, put back by Esc.
     private var themeBefore: HBTheme?
     private var fontRows: [Row] = []
+    private var fontTask: Task<Void, Never>?
     private var searching: Task<Void, Never>?
     static let zoomLevels = [75, 90, 100, 110, 125, 150, 175, 200]
 
@@ -76,6 +78,7 @@ final class Palette: ObservableObject {
         case .commands: "Search commands…"
         case .themes: "Search themes…"
         case .font: "Search fonts…"
+        case .fileFont: "Search fonts for this file…"
         case .headingFonts, .headingColors: "Choose a heading level…"
         case .ink: "Choose a heading color…"
         case .textSize: "Text size in points…"
@@ -123,6 +126,7 @@ final class Palette: ObservableObject {
 
     /// Esc: back a step, or closes from the first. Leaving Change Theme puts the page's theme back.
     func back() {
+        endFontPreview()
         restoreTheme()
         fontRows = []
         guard steps.count > 1 else { return close() }
@@ -132,6 +136,7 @@ final class Palette: ObservableObject {
     }
 
     func close() {
+        endFontPreview()
         restoreTheme()
         searching?.cancel()
         onClose()
@@ -148,6 +153,9 @@ final class Palette: ObservableObject {
         case .font(let key):
             fontRows = fonts(key)
             query = ""
+        case .fileFont:
+            fontRows = fileFonts
+            query = ""
         case .rename: query = page.fileURL?.lastPathComponent ?? ""
         case .saveWorkspace: query = workspace.wrappedValue.name ?? workspace.wrappedValue.folders.first?.lastPathComponent ?? ""
         default: query = ""
@@ -155,6 +163,58 @@ final class Palette: ObservableObject {
         // On the one in use, where there is one.
         selected = rows.firstIndex { $0.ticked == true && next != .sidebar } ?? 0
         tryTheme()
+        scheduleFontPreview()
+    }
+
+    /// Only redraw after the pointer or the arrow keys have settled on a family.
+    private func scheduleFontPreview() {
+        guard !fontRows.isEmpty else { return }
+        fontTask?.cancel()
+        let rows = rows
+        guard rows.indices.contains(selected), let family = rows[selected].sampleFont else {
+            endFontPreview()
+            return
+        }
+        let file = page.fileURL
+        let choice = step
+        fontTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            guard let self, self.step == choice, self.page.fileURL == file else { return }
+            let page = self.page
+            var original = Typography.current
+            original.text = page.pageOptions.fontFamily ?? original.text
+            var style = original
+            switch choice {
+            case .fileFont: style.text = family
+            case .font(let key):
+                // A file with its own font keeps it when the global choice changes.
+                if key != \.text || page.pageOptions.fontFamily == nil { style[keyPath: key] = family }
+            default: return
+            }
+            self.showFont(style == original ? nil : style)
+        }
+    }
+
+    func endFontPreview() {
+        fontTask?.cancel()
+        fontTask = nil
+        showFont(nil)
+    }
+
+    private func showFont(_ style: Typography?) {
+        guard page.fontPreview != style else { return }
+        var normal = Typography.current
+        normal.text = page.pageOptions.fontFamily ?? normal.text
+        let old = page.fontPreview ?? normal
+        page.fontPreview = style
+        var next = style ?? normal
+        next.interface = old.interface
+        guard next != old else { return }
+        let selection = page.textView?.selectedRange()
+        page.rebuild(keepUndo: true)
+        if let selection, let view = page.textView, NSMaxRange(selection) <= view.string.utf16.count {
+            view.setSelectedRange(selection)
+        }
     }
 
     private func tryTheme() {
@@ -185,7 +245,7 @@ final class Palette: ObservableObject {
         case .zoom: return narrowed(zoom)
         case .rename: return rename
         case .saveWorkspace: return saveWorkspace
-        case .font: return narrowed(fontRows)
+        case .font, .fileFont: return narrowed(fontRows)
         case .headingFonts, .headingColors:
             let style = Typography.current
             return narrowed(style.headings.indices.map { i in
@@ -235,6 +295,10 @@ final class Palette: ObservableObject {
         var rows = [Row(id: "theme", symbol: "paintpalette", title: "Change Theme", opens: .themes)]
         rows.append(Row(id: "pageFont", symbol: "textformat", title: "Change Page Font", detail: familyName(Typography.current.text),
                         opens: .font(\.text), keywords: "body text typeface"))
+        if page.kind == .markdown, page.fileURL != nil {
+            rows.append(Row(id: "fileFont", symbol: "doc.text", title: "Change Font for This File",
+                            detail: page.pageOptions.fontFamily.map(fileFamilyName) ?? "Global", opens: .fileFont, keywords: "page text typeface"))
+        }
         if page.kind == .markdown, !page.headings.isEmpty { rows.append(Row(id: "headings", symbol: "number", title: "Go to Heading", key: "⌃⌘O", opens: .headings)) }
         rows.append(Row(id: "recent", symbol: "clock", title: "Open Recent", opens: .recent))
         rows.append(Row(id: "files", symbol: "doc", title: "Open File", opens: .files))
@@ -255,7 +319,16 @@ final class Palette: ObservableObject {
         if page.canCommentSelection {
             rows.append(Row(id: "comment", symbol: "bubble.left", title: "Comment…", key: "⇧⌘M", run: closing { page.openCommentComposer() }))
         }
-        if page.tracked { rows.append(Row(id: "changes", symbol: "plusminus", title: "Changes", run: closing { page.toggleChangesView() })) }
+        if page.canCompare {
+            rows.append(Row(id: "changes", symbol: "plusminus", title: page.localReview == nil ? "Changes" : "Local History", keywords: "changes versions", run: closing { page.toggleChangesView() }))
+        }
+        if page.localReview != nil {
+            rows.append(Row(id: "compareVersion", symbol: "doc.on.doc", title: "Compare with Selected Version", key: "⌃⌘D",
+                            run: closing { page.toggleDiff() }))
+            if page.canMarkReviewed {
+                rows.append(Row(id: "markReviewed", symbol: "checkmark", title: "Mark Changes as Reviewed", run: closing { page.markReviewed() }))
+            }
+        }
         rows.append(Row(id: "pdf", symbol: "doc.richtext", title: "Export as PDF…", key: "⇧⌘E", run: closing { page.exportPDF() }))
         if page.kind == .markdown { rows.append(Row(id: "links", symbol: "checkmark.circle", title: "Check Links…", key: "⌃⌘L", run: closing { page.checkLinks() })) }
         rows.append(Row(id: "find", symbol: "magnifyingglass", title: "Find in This File…", key: "⌘F", run: closing { page.showFindBar() }))
@@ -333,6 +406,21 @@ final class Palette: ObservableObject {
         return ([""] + families).map { family in
             Row(id: "font \(family)", symbol: "textformat", title: familyName(family), ticked: family == current,
                 sampleFont: family, run: closing { AppState.shared.typography[keyPath: key] = family })
+        }
+    }
+
+    /// "Default" would read as the global font here, so the system's is named.
+    private func fileFamilyName(_ family: String) -> String { family.isEmpty ? "System Font" : family }
+
+    /// Every family for this file alone, after the row that has it follow the global font again.
+    private var fileFonts: [Row] {
+        let page = page
+        let current = page.pageOptions.fontFamily, global = Typography.current.text
+        let reset = Row(id: "globalFont", symbol: "arrow.uturn.backward", title: "Use Global Font", detail: fileFamilyName(global),
+                        ticked: current == nil, keywords: "reset", sampleFont: global, run: closing { page.updatePageOptions { $0.fontFamily = nil } })
+        return [reset] + ([""] + FontFamilies.all).map { family in
+            Row(id: "font \(family)", symbol: "textformat", title: fileFamilyName(family), ticked: family == current,
+                sampleFont: family, run: closing { page.updatePageOptions { $0.fontFamily = family } })
         }
     }
 
@@ -714,6 +802,7 @@ struct PaletteHost: View {
             }
         }
         .onDisappear {
+            palette.endFontPreview()
             if let escape { NSEvent.removeMonitor(escape) }
             escape = nil
         }

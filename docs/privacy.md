@@ -2,6 +2,14 @@
 
 Hashbrown opens the files and folders you choose on your Mac. Local link checks read those files without contacting the websites in them. The command-line `hashbrown check` behaves the same way unless you add `--web`.
 
+## Local history and display settings
+
+For saved UTF-8 Markdown files without a committed Git version, Hashbrown automatically keeps copies of the text it sees on this Mac. This includes edits made by other apps. Each file has room for up to 30 versions and 16 MB, including the version you last reviewed. A version that cannot fit alongside the review point is skipped.
+
+Hashbrown stores these copies in Application Support under a hash of the file path. The text is readable by your Mac account. Deleting or renaming the original file can leave history at the old path. Before removing a sensitive file, open **Local History → … → Disable Local History** to erase its stored versions and stop recording. **Clear Local History** starts again with the saved text.
+
+File-specific fonts and image widths are separate display settings. Clearing history keeps them.
+
 ## Web images
 
 Images with web addresses load from their servers by default. Those servers can learn that you opened a document containing their images. Turn off **Load images from the web** in Settings to leave them as links instead.

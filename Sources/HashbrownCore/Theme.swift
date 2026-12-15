@@ -30,6 +30,9 @@ public struct HBTheme: Equatable, Sendable, Identifiable {
     public var diagramStroke: NSColor
     public var findInk: NSColor
     public var isDark: Bool
+    /// The text font of the one file this theme draws: a family, or "" for the system's. Nil follows the setting.
+    /// No theme comes with one. The page sets it, so all that's drawn with the page's theme has the file's font.
+    public var textFamily: String?
     /// Note, tip, important, warning, caution. Empty means the stock colors for a light or dark page.
     public var callouts: [NSColor] = []
 

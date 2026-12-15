@@ -136,6 +136,8 @@ final class PageController: ObservableObject {
     /// The page is for reading until Edit is turned on, so a stray key or click never changes the file.
     @Published private(set) var editing = false
     @Published private(set) var theme: HBTheme = .dracula
+    @Published var pageOptions = PageOptions()
+    @Published var fontPreview: Typography?
 
     // Review (Review.swift): the page against its last commit, and its links.
     /// Bars in the margin for blocks that differ from the last commit.
@@ -159,8 +161,12 @@ final class PageController: ObservableObject {
     @Published var changeCount = 0
     /// How many places the last rewrite by another app changed, while the page says so ("Updated just now").
     @Published var reloadNotice: Int?
-    /// For a file Git doesn't track: what it held before another app last rewrote it, which the marks compare with.
-    var reloadBase: String?
+    /// Only an explicit review advances the comparison point.
+    var localBase: String?
+    var lastDiskText: String?
+    var pendingHistory = LocalHistory()
+    @Published var localHistory: LocalHistory?
+    @Published var selectedLocalID: UUID?
     @Published var linkReport: LinkReport?
     var changes: [String: BlockChange] = [:]
     /// Blocks that follow something the last commit had and the page doesn't.
@@ -190,8 +196,7 @@ final class PageController: ObservableObject {
     /// The window's sidebar folders, and the top of the repository this file is in.
     var workspaceFolders: [URL] = []
     var repoRoot: URL?
-    /// Whether the file has a committed version to compare with. Without one Compare closes: the menu can't
-    /// leave it there, and a file picked for the tab may be one Git doesn't track.
+    /// Only a committed file has version history. Local comparisons have a single starting point.
     @Published var tracked = false { didSet { if !tracked, showDiff { toggleDiff() } } }
     /// Gives a link's file or address to the app that opens it. (The checks put their own here: nothing they
     /// open may reach this Mac's apps.)
@@ -211,8 +216,10 @@ final class PageController: ObservableObject {
     var highlight = true
     var onCommit: ((String) -> Void)?
     let widgets = WidgetFactory()
+    var imageKeys: [UUID: String]?
     private(set) var document = MDDocument() {
         didSet {
+            imageKeys = nil
             for block in document.blocks { archive[block.id.uuidString] = block }
             headings = document.blocks.compactMap { block in
                 if case .heading(let id, let level, let inlines) = block {
@@ -373,8 +380,23 @@ final class PageController: ObservableObject {
         DispatchQueue.main.async { [weak self] in self?.rebuild(keepUndo: true) }
     }
 
-    func load(text: String, filename: String?, url: URL?) {
+    func load(text: String, filename: String?, url: URL?, carryingOptions: Bool = false) {
+        fontPreview = nil
         if fileURL != url {
+            loadPageOptions(for: url, carryingOptions: carryingOptions)
+            showDiff = false
+            diff = []
+            headText = nil
+            headBlocks = nil
+            headRevision = nil
+            localHistory = nil
+            selectedLocalID = nil
+            tracked = false
+            changes = [:]
+            changeCount = 0
+            removedBefore = []
+            removedAtEnd = false
+            repoRoot = nil
             showHistory = false
             htmlSource = false
             foldedLines = []
@@ -383,7 +405,9 @@ final class PageController: ObservableObject {
             selectedBase = nil
             loadedBase = nil
             reviewEdits = []
-            reloadBase = nil
+            localBase = nil
+            lastDiskText = nil
+            pendingHistory = LocalHistory()
             reloadNotice = nil
         }
         hasCommittedEdits = false
@@ -404,6 +428,7 @@ final class PageController: ObservableObject {
         lastSourceSelection = nil
         clearSelectionStats()
         if kind == .markdown {
+            observeVersion(text, origin: lastDiskText == nil ? .opened : .outside)
             document = MDDocument.parse(prepared.text)
             sourceText = text
             refreshComments()
@@ -428,17 +453,14 @@ final class PageController: ObservableObject {
 
     /// A theme tried on this page alone (the palette's Change Theme, as the arrows move), or the one it had put back.
     func preview(_ trying: HBTheme) {
-        guard trying != theme else { return }
-        theme = trying
-        rebuild(keepUndo: true)
-    }
-
-    func setTheme(dark: Bool) {
-        let next = AppState.shared.theme(dark: dark)
+        var next = trying
+        next.textFamily = theme.textFamily
         guard next != theme else { return }
         theme = next
         rebuild(keepUndo: true)
     }
+
+    func setTheme(dark: Bool) { preview(AppState.shared.theme(dark: dark)) }
 
     func setEditing(_ on: Bool) {
         guard on != editing else { return }
@@ -463,6 +485,12 @@ final class PageController: ObservableObject {
     /// Re-renders the page from the document. `keepUndo` is for changes that leave the text as it was
     /// (zoom, theme), so the undo history survives them.
     func rebuild(keepUndo: Bool = false, spellCheckDelay: TimeInterval = 0) {
+        Typography.$preview.withValue(fontPreview) {
+            renderPage(keepUndo: keepUndo, spellCheckDelay: spellCheckDelay)
+        }
+    }
+
+    private func renderPage(keepUndo: Bool, spellCheckDelay: TimeInterval) {
         let keepUndo = keepUndo && pendingSourceEdit == nil
         if pendingSourceEdit != nil {
             pendingSourceEdit?.cancel()
@@ -473,6 +501,8 @@ final class PageController: ObservableObject {
             refreshComments()
         }
         guard let textView else { return }
+        let family = kind == .markdown ? (fontPreview?.text ?? pageOptions.fontFamily) : nil
+        if theme.textFamily != family { theme.textFamily = family }
         suppress = true
         let selected = textView.selectedRange()
         // A source editor closes with the page, and what was typed in it stays, with its step, as Apply leaves it.
@@ -688,9 +718,9 @@ final class PageController: ObservableObject {
         registerUndo(restoring: current, name: name)
     }
 
-    /// Applies a full-document comment edit (add, reply, resolve) in reading or Edit mode, marking the window
+    /// Applies a full-document edit (comments or version restore) in reading or Edit mode, marking the window
     /// edited and registering one undo step that restores the exact previous bytes.
-    func applyCommentEdit(_ updated: String, name: String) {
+    func applyDocumentEdit(_ updated: String, name: String) {
         guard kind == .markdown, !lossy, updated != rawText else { return }
         let old = rawText
         rawText = updated
@@ -1113,13 +1143,13 @@ final class PageController: ObservableObject {
 
     func toggleTrait(_ trait: NSFontTraitMask) {
         func toggled(_ attrs: [NSAttributedString.Key: Any]) -> NSFont {
-            let font = (attrs[.font] as? NSFont) ?? Typography.font(Typography.body(zoom))
+            let font = (attrs[.font] as? NSFont) ?? Typography.font(Typography.body(zoom), theme: theme)
             let wanted = NSFontManager.shared.traits(of: font).symmetricDifference(trait)
             let kind = attrs[HBKey.kind] as? String
             let mono = kind == "code" || attrs[HBKey.code] as? Bool == true || (attrs[HBKey.fromTag] as? Int ?? 0) & TagEffect.mono != 0
             return Typography.font(font.pointSize, level: attrs[HBKey.level] as? Int ?? 0,
                                    bold: wanted.contains(.boldFontMask), italic: wanted.contains(.italicFontMask),
-                                   code: mono, list: kind == "list")
+                                   code: mono, list: kind == "list", theme: theme)
         }
         let range = selection
         // With nothing selected the words typed next take it, as ⌘B before typing does in any other editor.
@@ -1158,7 +1188,7 @@ final class PageController: ObservableObject {
             let on = (storage.attribute(HBKey.code, at: range.location, effectiveRange: nil) as? Bool) == true
             if on {
                 storage.removeAttribute(HBKey.code, range: range)
-                storage.addAttribute(.font, value: Typography.font(Typography.body(zoom)), range: range)
+                storage.addAttribute(.font, value: Typography.font(Typography.body(zoom), theme: theme), range: range)
                 storage.removeAttribute(.backgroundColor, range: range)
                 storage.addAttribute(.foregroundColor, value: theme.ink, range: range)
             } else {
@@ -1200,7 +1230,7 @@ final class PageController: ObservableObject {
             let bold = wasHeading ? attrs[HBKey.strong] as? Bool == true : traits.contains(.boldFontMask)
             let code = attrs[HBKey.code] as? Bool == true
             let font = Typography.font(code ? size * 0.86 : size, level: level, bold: !code && (level > 0 || bold),
-                                       italic: traits.contains(.italicFontMask), code: code)
+                                       italic: traits.contains(.italicFontMask), code: code, theme: theme)
             if !code && attrs[.link] == nil && attrs[HBKey.tag] == nil {
                 storage.addAttribute(.foregroundColor, value: Typography.current.color(level, theme: theme), range: span)
             }
@@ -1269,7 +1299,7 @@ final class PageController: ObservableObject {
     func clearFormatting() {
         let range = selection.length > 0 ? selection : (currentBlockRange() ?? selection)
         restyle(range) { storage in
-            storage.addAttribute(.font, value: Typography.font(Typography.body(zoom)), range: range)
+            storage.addAttribute(.font, value: Typography.font(Typography.body(zoom), theme: theme), range: range)
             storage.addAttribute(.foregroundColor, value: theme.ink, range: range)
             storage.removeAttribute(.strikethroughStyle, range: range)
             storage.removeAttribute(.link, range: range)
@@ -1282,7 +1312,7 @@ final class PageController: ObservableObject {
 
     func readableTypingAttributes() -> [NSAttributedString.Key: Any] {
         [
-            .font: Typography.font(Typography.body(zoom)),
+            .font: Typography.font(Typography.body(zoom), theme: theme),
             .foregroundColor: theme.ink
         ]
     }
@@ -1473,7 +1503,7 @@ final class PageController: ObservableObject {
         let replacement = NSMutableAttributedString(string: "\n", attributes: [
             HBKey.sep: true,
             HBKey.kind: "sep",
-            .font: Typography.font(Typography.body(zoom)),
+            .font: Typography.font(Typography.body(zoom), theme: theme),
             .foregroundColor: theme.ink
         ])
         let tail = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: tailRange))
@@ -1515,7 +1545,7 @@ final class PageController: ObservableObject {
             let changed = NSRange(location: start, length: lineEnd - start)
             let sep = NSAttributedString(string: "\n", attributes: [
                 HBKey.sep: true, HBKey.kind: "sep",
-                .font: Typography.font(Typography.body(zoom)), .foregroundColor: theme.ink
+                .font: Typography.font(Typography.body(zoom), theme: theme), .foregroundColor: theme.ink
             ])
             guard textView.shouldChangeText(in: changed, replacementString: sep.string) else { return true }
             storage.replaceCharacters(in: changed, with: sep)
@@ -1537,7 +1567,7 @@ final class PageController: ObservableObject {
         textView.didChangeText()
         textView.setSelectedRange(NSRange(location: range.location + insert.length, length: 0))
         textView.typingAttributes = [
-            .font: Typography.font(Typography.body(zoom), list: true),
+            .font: Typography.font(Typography.body(zoom), list: true, theme: theme),
             .foregroundColor: theme.ink,
             .paragraphStyle: marker.attribute(.paragraphStyle, at: 0, effectiveRange: nil) ?? NSParagraphStyle.default,
             HBKey.block: block, HBKey.kind: "list", HBKey.depth: depth, HBKey.checked: checked, HBKey.ordered: ordered
@@ -2089,6 +2119,12 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             return menu
         }
         guard page.kind == .markdown else { return menu }
+        if let sizes = subviews.lazy.compactMap({ $0 as? ImageBlockView }).first(where: { $0.frame.contains(point) })?.sizeMenu {
+            let item = NSMenuItem(title: "Image Size", action: nil, keyEquivalent: "")
+            item.submenu = sizes
+            menu.insertItem(item, at: 0)
+            menu.insertItem(.separator(), at: 1)
+        }
         if page.canCommentSelection {
             menu.addItem(ActionMenuItem("Comment…") { [weak page] in page?.openCommentComposer() })
         }

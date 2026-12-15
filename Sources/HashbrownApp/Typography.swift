@@ -33,6 +33,8 @@ struct Typography: Codable, Equatable {
     }
 
     @MainActor static var current: Self { AppState.shared.typography }
+    /// Scoped to the synchronous draw of the page trying a font.
+    @TaskLocal static var preview: Typography?
     @MainActor static func body(_ zoom: CGFloat) -> CGFloat { current.size * zoom }
     @MainActor static func code(_ zoom: CGFloat) -> CGFloat { HBMetrics.code(zoom * current.size / 16) }
     @MainActor static func heading(_ level: Int, zoom: CGFloat) -> CGFloat { HBMetrics.heading(level, zoom: zoom * current.size / 16) }
@@ -54,10 +56,12 @@ struct Typography: Codable, Equatable {
         }
     }
 
+    /// Text on a page passes the page's theme, which has the file's own font. A heading's font and the code font
+    /// set in Settings come before it.
     @MainActor static func font(_ size: CGFloat, level: Int = 0, bold: Bool = false, italic: Bool = false,
-                                code: Bool = false, list: Bool = false) -> NSFont {
-        let style = current
-        var family = style.text
+                                code: Bool = false, list: Bool = false, theme: HBTheme? = nil) -> NSFont {
+        let style = preview ?? current
+        var family = theme?.textFamily ?? style.text
         if (1...6).contains(level), !style.headings[level - 1].family.isEmpty { family = style.headings[level - 1].family }
         if code { family = style.mono }
         let manager = NSFontManager.shared
@@ -95,7 +99,7 @@ final class PageColumn: NSTextContainer {
         var next: [(start: Int, inset: CGFloat)] = []
         if enabled {
             let levels = Dictionary(page.headings.map { ($0.id.uuidString, $0.level) }, uniquingKeysWith: { first, _ in first })
-            let space = (" " as NSString).size(withAttributes: [.font: Typography.font(Typography.body(page.zoom))]).width
+            let space = (" " as NSString).size(withAttributes: [.font: Typography.font(Typography.body(page.zoom), theme: page.theme)]).width
             for entry in page.shown.order {
                 if let level = levels[entry.id] {
                     next.append((entry.range.location, space * CGFloat((level - 1) * Typography.current.indentWidth)))

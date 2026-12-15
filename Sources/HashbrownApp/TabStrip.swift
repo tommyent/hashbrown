@@ -545,6 +545,7 @@ struct TabStrip: View {
     var listed = false
     /// The bar is a pane of its own, which is the tabs' ground.
     var plain = false
+    var fontPreview: Typography?
     @State private var hovered: Int?
     /// The tab being dragged, and how far.
     @State private var drag: (id: Int, by: CGSize)?
@@ -620,7 +621,7 @@ struct TabStrip: View {
         let pointed = hovered == tab.id && drag == nil
         return HStack(spacing: 7) {
             Image(systemName: "doc.text").font(.system(size: 13))
-            Text(tab.title).font(app.typography.interfaceFont(weight: tab.selected ? .medium : .regular)).lineLimit(1).truncationMode(.tail)
+            Text(tab.title).font((fontPreview ?? app.typography).interfaceFont(weight: tab.selected ? .medium : .regular)).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
             TabClose(tab: tab, tabs: tabs, pointed: pointed)
         }

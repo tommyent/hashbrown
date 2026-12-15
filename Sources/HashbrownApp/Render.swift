@@ -312,7 +312,7 @@ enum PageRenderer {
 
     static func innerBreak(theme: HBTheme, zoom: CGFloat, block: String) -> NSAttributedString {
         NSAttributedString(string: "\n", attributes: [
-            .font: Typography.font(Typography.body(zoom)),
+            .font: Typography.font(Typography.body(zoom), theme: theme),
             .foregroundColor: theme.ink,
             HBKey.block: block,
             HBKey.kind: "list"
@@ -333,7 +333,7 @@ enum PageRenderer {
         image.accessibilityDescription = checked ? "Done" : "Not done"
         let attachment = NSTextAttachment()
         attachment.image = image
-        let capHeight = Typography.font(size).capHeight
+        let capHeight = Typography.font(size, theme: theme).capHeight
         attachment.bounds = CGRect(x: 0, y: (capHeight - symbol.size.height) / 2, width: symbol.size.width, height: symbol.size.height)
         return attachment
     }
@@ -372,7 +372,7 @@ enum PageRenderer {
 
     /// A callout's body with each paragraph's inlines styled, links included. Other blocks show as their text.
     static func calloutBody(_ blocks: [MDBlock], theme: HBTheme, zoom: CGFloat) -> NSAttributedString {
-        let plain: [NSAttributedString.Key: Any] = [.font: Typography.font(Typography.body(zoom)), .foregroundColor: theme.ink]
+        let plain: [NSAttributedString.Key: Any] = [.font: Typography.font(Typography.body(zoom), theme: theme), .foregroundColor: theme.ink]
         let body = NSMutableAttributedString()
         for block in blocks {
             if body.length > 0 { body.append(NSAttributedString(string: "\n", attributes: plain)) }
@@ -542,7 +542,7 @@ enum PageRenderer {
     }
 
     private static func styled(_ string: String, kind: String, block: String, theme: HBTheme, size: CGFloat, bold: Bool, italic: Bool, strike: Bool, code: Bool, link: String?, quote: Bool, callout: CalloutKind?, level: Int) -> NSAttributedString {
-        let font = Typography.font(size, level: level, bold: bold, italic: italic, code: code, list: kind == "list")
+        let font = Typography.font(size, level: level, bold: bold, italic: italic, code: code, list: kind == "list", theme: theme)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = kind == "heading" ? 2 : Typography.current.spacing
         paragraph.paragraphSpacing = kind == "heading" ? 8 : 2
@@ -632,7 +632,7 @@ enum PageRenderer {
         let paragraph = NSMutableParagraphStyle()
         paragraph.paragraphSpacing = 10 * zoom
         return NSAttributedString(string: "\n", attributes: [
-            .font: Typography.font(Typography.body(zoom)),
+            .font: Typography.font(Typography.body(zoom), theme: theme),
             .foregroundColor: theme.ink,
             .paragraphStyle: paragraph,
             HBKey.sep: true,

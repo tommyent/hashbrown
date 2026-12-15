@@ -63,6 +63,7 @@ final class ViewPill: NSView {
         var changes = false
         var changeCount = 0
         var tracked = false
+        var localReview: String?
         /// The colour of an icon that's on.
         var ink: NSColor = .controlAccentColor
     }
@@ -107,11 +108,11 @@ final class ViewPill: NSView {
         source.isEnabled = next.sourceAllowed
         source.show(symbol: "rectangle.split.2x1", title: nil, name: "Markdown Beside the Page", lit: next.source, next)
         source.toolTip = "Show the Markdown beside the page (⌘R)"
-        changes.isEnabled = next.tracked
+        changes.isEnabled = next.tracked || next.localReview != nil
         // The count shows only when there is one.
         changes.show(symbol: "plusminus", title: next.changeCount == 0 ? nil : "\(next.changeCount)",
                      name: next.changeCount == 0 ? "Changes" : "\(next.changeCount) Changed", lit: next.changes, next)
-        changes.toolTip = next.tracked ? "Show version history" : "This file has no committed version to compare with"
+        changes.toolTip = next.localReview != nil ? "Show local history" : (next.tracked ? "Show version history" : "No version to compare with")
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
@@ -212,6 +213,6 @@ extension ViewPill.Shown {
     @MainActor init(_ page: PageController) {
         self.init(editing: page.editing, readOnly: page.readOnlyReason, source: page.showSource, sourceAllowed: page.kind == .markdown,
                   changes: page.showingChanges, changeCount: page.changeCount, tracked: page.tracked,
-                  ink: BarWash.lit(page.theme))
+                  localReview: page.localReview, ink: BarWash.lit(page.theme))
     }
 }

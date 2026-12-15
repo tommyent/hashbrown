@@ -28,6 +28,8 @@ Press `⌥⌘I` or choose **View → Document Statistics** for the page's word c
 
 Type `font` and choose **Change Page Font**, **Change Code Font**, **Change Sidebar and Tabs Font** or **Change Heading Font**. For a heading, choose its level first. Type part of a font name to narrow the list. Return applies the choice across windows. Escape goes back without applying it. **Default** resets just that font.
 
+Pause on a family to preview it in the current window. **Change Font for This File** gives a saved Markdown page its own text font. **Use Global Font** returns it to the app setting. Code and headings with their own fonts keep them.
+
 Search for **Text Size**, **Line Spacing**, **Reading Width**, **Editing Width** or **Editor Line Numbers** to adjust the layout. **Change Appearance** switches between Light, Dark and Match System. Type `settings` to open a specific Settings tab.
 
 ![The same rendered page in dark mode](screenshots/reading-dark.png)
@@ -61,6 +63,8 @@ Press Escape in a code block or callout to continue below it. Return does the sa
 
 Drop or paste a picture to place it on the page. Hashbrown copies it into `images/` beside the page unless it is already in the page's folder, its repository, or a sidebar folder. A dropped file becomes a link. A pasted web address becomes a link named for the page's title, or links the selected text. Pasted Markdown with structure arrives as blocks.
 
+For a Markdown picture on its own line, drag its bottom-right corner to resize it proportionally. Right-click and choose **Image Size** for preset widths or **Automatic Size**. Hashbrown remembers the display width on this Mac and leaves the original image and Markdown unchanged.
+
 Use `⌘K` to link a web address, a heading on the page, or another Markdown file in the window's folders. Type `@` at the start of a word to link a heading on this page, a Markdown file in the window's folders, or a Markdown file beside this one. Links to Markdown files open in Hashbrown at the named section; `⌘`-click opens a new tab. In a table, Tab moves to the next cell and adds a row after the last cell. The table menu and context menu add or delete rows and columns and align columns. Click a callout's text or a formula to edit it; a callout's context menu changes its kind. Click a diagram, or choose **Format → Edit Diagram**, to edit its Mermaid source; `⌘↩` redraws it. Click an HTML block, or choose **Format → Edit HTML**, to edit its source; `⌘↩` applies it.
 
 VoiceOver reads task boxes as checkboxes and table and callout links as links, and can activate them. **Format → Toggle Task** (`⌥⌘↩`) also works from the keyboard.
@@ -79,7 +83,9 @@ Hashbrown stores comments inside the Markdown file itself as hidden HTML comment
 
 In a Git folder, green bars in the margin mark new blocks, amber bars mark changed blocks, and a red notch marks removed blocks. The toolbar counts changes. **View → Version History** lists committed versions. **View → Compare with Selected Version** (`⌃⌘D`) shows line changes beside the page. The sidebar also marks changed and new files.
 
-When a Markdown file that Git doesn’t track reloads from disk, change marks show what changed since the previous on-disk version. This also works outside a Git repository. Version history and comparison with committed versions require Git from Apple’s developer tools.
+For a Markdown file without a committed version, choose **View → Local History** or click **±**. Select a timestamp to see changes against that version. **Compare** shows the lines side by side. **Restore…** replaces the current page with the selected version in one undoable edit.
+
+The margin shows changes since you first opened the file or last chose **Mark Changes as Reviewed**. Saving adds a version and keeps that review point. Changes by other apps are recorded when Hashbrown sees them. The history panel’s **…** menu lets you clear or disable [local history](privacy.md) for this file.
 
 **Check Links…** (`⌃⌘L`) lists links to missing files or headings, which are also underlined in red as you write. The check can ask web servers about web addresses. Find also searches diagram labels.
 

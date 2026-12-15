@@ -72,7 +72,7 @@ struct DocumentView: View {
                     DocumentSidebar(workspace: $workspace, query: $sidebarQuery, current: fileURL, searchRequests: searchRequests,
                                     page: page, outlineHeight: $outlineHeight, outlineExpanded: $outlineExpanded, tabs: tabsListed ? tabs : nil,
                                     onSaveWorkspace: { next in switchAfterSave = next; savingWorkspace = true })
-                        .font(app.typography.interfaceFont())
+                        .font((page.fontPreview ?? app.typography).interfaceFont())
                         .scrollContentBackground(.hidden)
                         .frame(maxWidth: .infinity)
                         // Under the window's buttons and the sidebar's own.
@@ -355,7 +355,13 @@ struct DocumentView: View {
                                 PaneDivider(width: -historyWidth, theme: page.theme, ground: page.theme.paper) { historyWidth = min(max(-$0, 260), 380) }
                                     .frame(width: PaneDivider.thickness)
                                     .overlay { Rectangle().fill(Color(nsColor: page.theme.rule)).frame(width: 1).allowsHitTesting(false) }
-                                VersionHistoryPanel(page: page).frame(width: historyWidth)
+                                Group {
+                                    if let history = page.localHistory {
+                                        LocalHistoryPanel(page: page, history: history)
+                                    } else {
+                                        VersionHistoryPanel(page: page)
+                                    }
+                                }.frame(width: historyWidth)
                             }
                         }
                     }
@@ -449,7 +455,7 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            TabStrip(theme: page.theme, tabs: tabs, listed: tabsListed, plain: paned)
+            TabStrip(theme: page.theme, tabs: tabs, listed: tabsListed, plain: paned, fontPreview: page.fontPreview)
             // The spot leaves the bar only with a key.
             if app.showsSupporter, let supporter = Supporter.current {
                 SupporterPill(supporter: supporter, theme: page.theme, compact: compactSupporter, onAbout: onAbout)
@@ -628,9 +634,13 @@ struct HistoryStrip: View {
             Image(systemName: "clock.arrow.circlepath")
                 .foregroundStyle(Color(nsColor: page.theme.accent))
                 .accessibilityHidden(true)
-            Text("Compared with \(page.comparisonCommit?.shortHash ?? "last commit")")
-            if let date = page.comparisonCommit?.date {
-                Text("· \(date.formatted(date: .abbreviated, time: .shortened))")
+            if let local = page.localReview {
+                Text(local).lineLimit(1)
+            } else {
+                Text("Compared with \(page.comparisonCommit?.shortHash ?? "last commit")")
+                if let date = page.comparisonCommit?.date {
+                    Text("· \(date.formatted(date: .abbreviated, time: .shortened))")
+                }
             }
             Spacer()
             Text(HistoryText.count(page.reviewEdits.count, "edit") + (page.comparingWithLastCommit ? "" : " since this version"))
@@ -773,11 +783,12 @@ private struct DocumentChrome: ViewModifier {
             .onChange(of: fileURL) { _, _ in
                 wire()
                 page.lossy = document.lossy
-                page.load(text: document.text, filename: fileURL?.lastPathComponent, url: fileURL)
+                let picked = fileURL.map { SidebarOpen.picked.remove($0) != nil } ?? false
+                page.load(text: document.text, filename: fileURL?.lastPathComponent, url: fileURL, carryingOptions: !picked)
                 // A file picked for this tab opens for reading, as a file does (a blank new tab was for writing),
                 // and at its top: the page kept the place the file before was scrolled to. One with nothing in it
                 // yet (the sidebar's New File…) is for writing.
-                if let fileURL, SidebarOpen.picked.remove(fileURL) != nil {
+                if let fileURL, picked {
                     // The mark is read first, so it is used up for an empty file too: left there, the file came
                     // back in Edit after it was written, saved, closed and picked again.
                     let wantsEdit = SidebarOpen.consumeOpenInEdit(fileURL) || document.text.isEmpty
@@ -1445,7 +1456,9 @@ private struct SourcePane: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let textView = scroll.documentView as? SourceTextView else { return }
         let theme = page.theme, matchingRange = page.matchingSourceRange
-        let font = Typography.font(13 * app.typography.size / 16, code: true)
+        let font = Typography.$preview.withValue(page.fontPreview) {
+            Typography.font(13 * app.typography.size / 16, code: true)
+        }
         if textView.font != font { textView.font = font }
         textView.isEditable = page.editing
         textView.backgroundColor = theme.codeBackground
@@ -1771,6 +1784,7 @@ struct FileWatch: NSViewRepresentable {
             guard let url, let data = try? Data(contentsOf: url), let disk = String(data: data, encoding: .utf8) else { return }
             // A save can finish after the last application event that refreshed the tab's edited dot.
             if disk == page?.rawText, let document = page?.windowDocument {
+                if page?.fileURL == url, page?.hasCommittedEdits == true { page?.confirmedSave(disk) }
                 document.performActivity(withSynchronousWaiting: false) { [weak page] done in
                     defer { done() }
                     guard let window = page?.textView?.window else { return }
