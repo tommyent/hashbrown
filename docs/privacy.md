@@ -6,7 +6,7 @@ Hashbrown opens the files and folders you choose on your Mac. Local link checks 
 
 For saved UTF-8 Markdown files without a committed Git version, Hashbrown automatically keeps copies of the text it sees on this Mac. This includes edits made by other apps. Each file has room for up to 30 versions and 16 MB, including the version you last reviewed. A version that cannot fit alongside the review point is skipped.
 
-Hashbrown stores these copies in Application Support under a hash of the file path. The text is readable by your Mac account. Deleting or renaming the original file can leave history at the old path. Before removing a sensitive file, open **Local History → … → Disable Local History** to erase its stored versions and stop recording. **Clear Local History** starts again with the saved text.
+Hashbrown stores these copies in Application Support under a hash of the file path. The text is readable by your Mac account. When Hashbrown follows a rename to a path with no history, it moves the history too. Deleting a file or moving it while it’s closed can leave history at the old path. Before removing a sensitive file, open **Local History → … → Disable Local History** to erase its stored versions and stop recording. **Clear Local History** starts again with the saved text.
 
 File-specific fonts and image widths are separate display settings. Clearing history keeps them.
 

@@ -80,6 +80,18 @@ extension AppChecks {
             for i in 1...50 { capped.record(.init("Version \(i)", .saved)) }
             expect(capped.versions.count == 30 && capped.reference?.text == third && capped.versions.first?.text == "Version 50",
                    "the 30-version limit retains the review point")
+            expect(capped.versions.contains { $0.text == first }, "a burst of saves keeps earlier versions available")
+            let renamed = folder.appendingPathComponent("renamed.md")
+            try fm.moveItem(at: file, to: renamed)
+            next.load(text: third, filename: nil, url: renamed, carryingOptions: true)
+            settle { next.localHistory != nil }
+            expect(store.options() == PageOptions() && PageMemory(renamed).options().fontFamily == "Georgia",
+                   "renaming moves settings away from the old name")
+            expect(next.localHistory?.enabled == false, "renaming a file keeps recording disabled")
+            let back = Page("")
+            back.controller.load(text: first, filename: nil, url: file)
+            settle { back.controller.localHistory != nil }
+            expect(back.controller.localHistory?.enabled == true, "a new page at the old path starts fresh")
         } catch { expect(false, "page memory fixture", String(describing: error)) }
     }
 }

@@ -44,7 +44,11 @@ struct LocalHistory: Codable {
         }
         var bytes = versions.reduce(0) { $0 + $1.contents.count }
         while versions.count > 30 || bytes > Self.budget {
-            guard let index = versions.lastIndex(where: { $0.id != baseline }) else { break }
+            // Keep the newest saves, then thin out older bursts before losing an earlier session.
+            let burst = versions.indices.dropFirst(min(10, max(1, versions.count / 3))).dropLast().first {
+                versions[$0].id != baseline && versions[$0].date.timeIntervalSince(versions[$0 + 1].date) < 300
+            }
+            guard let index = burst ?? versions.lastIndex(where: { $0.id != baseline }) else { break }
             bytes -= versions.remove(at: index).contents.count
         }
         return changed || review
@@ -76,10 +80,10 @@ extension PageController {
 
     /// Before Git answers, hold the observations in memory. Never write a Git document to local history.
     func observeVersion(_ text: String, origin: LocalHistory.Origin) {
-        guard kind == .markdown, let fileURL, !lossy, lastDiskText != text else { return }
+        guard kind == .markdown, let fileURL, lastDiskText != text else { return }
         lastDiskText = text
         if localBase == nil { localBase = text }
-        guard !tracked, text.utf8.count <= LocalHistory.budget, localHistory?.enabled != false else { return }
+        guard !lossy, !tracked, text.utf8.count <= LocalHistory.budget, localHistory?.enabled != false else { return }
         let version = LocalHistory.Version(text, origin)
         guard var history = localHistory else {
             pendingHistory.record(version)
@@ -100,6 +104,9 @@ extension PageController {
     func beginLocalHistory(_ stored: LocalHistory, file: URL) {
         var history = stored
         var changed = false
+        if pendingHistory.versions.isEmpty, let lastDiskText, lastDiskText.utf8.count <= LocalHistory.budget {
+            changed = history.record(.init(lastDiskText, .opened))
+        }
         for version in pendingHistory.versions.reversed() {
             if history.record(version) { changed = true }
         }
@@ -130,7 +137,7 @@ extension PageController {
     }
 
     func resetHistory(enabled: Bool) {
-        guard localHistory != nil, let fileURL, let disk = lastDiskText else { return }
+        guard localHistory != nil, !historyUnreadable, let fileURL, let disk = lastDiskText else { return }
         var history = LocalHistory()
         history.enabled = enabled
         if enabled { history.record(.init(disk, .opened)) }

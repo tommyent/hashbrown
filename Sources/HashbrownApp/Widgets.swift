@@ -1653,7 +1653,7 @@ final class MermaidBlockView: NSView, NSTextViewDelegate, PageWidget, FindableWi
     private let editor = SourceEditor()
     private let applyButton = NSButton()
     private let cancelButton = NSButton()
-    private var editing = false
+    private(set) var editing = false
     /// The search, and the label holding the match on show, if it's in this diagram.
     private var query = ""
     /// For each match, the index of its label in `MermaidArtist.labels`.
@@ -1998,7 +1998,7 @@ final class ImageBlockView: NSView, PageWidget {
         }
     }
 
-    /// The page draws itself again with the new size, and this view goes, so the click or menu finishes first.
+    /// Let the click or menu finish before changing the attachment's size.
     private func keep(_ width: CGFloat?) {
         let points = width.map { Double($0 / zoom) }
         RunLoop.main.perform(inModes: [.default]) { [weak self, onSize] in
@@ -2006,6 +2006,7 @@ final class ImageBlockView: NSView, PageWidget {
                 onSize?(points)
                 guard let self, self.superview != nil else { return }
                 self.dragged = nil
+                self.layout(width: self.bounds.width)
                 self.onResize?()
             }
         }
@@ -2019,8 +2020,14 @@ final class ImageBlockView: NSView, PageWidget {
         hoverArea = area
     }
 
+    func containsPicture(_ point: NSPoint) -> Bool {
+        NSRect(origin: .zero, size: picture).contains(point) || grip?.contains(point) == true
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+
     override func mouseMoved(with event: NSEvent) {
-        hovering = NSRect(origin: .zero, size: picture).contains(convert(event.locationInWindow, from: nil))
+        hovering = containsPicture(convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) { hovering = false }
@@ -2081,7 +2088,7 @@ final class ImageBlockView: NSView, PageWidget {
             let wanted = dragged ?? chosenWidth().map { CGFloat($0) * zoom } ?? widest
             let drawn = min(widest, max(Self.narrowest, wanted))
             picture = NSSize(width: drawn, height: image.size.height * drawn / image.size.width)
-            fittingHeight = max(24, picture.height)
+            fittingHeight = max(28, picture.height)
         } else {
             fittingHeight = placeholder.height + 8
         }
@@ -2130,25 +2137,42 @@ final class ImageBlockView: NSView, PageWidget {
 }
 
 extension PageController {
-    /// Block IDs change on reopen. Count repeated addresses in document order and store
-    /// only a digest, since a web address may contain a private token or inline data.
-    func imageKey(_ block: UUID) -> String? {
+    /// Prefer the same address and caption. Fall back to position when the caption changes.
+    /// Only digests go to disk, since a web address can contain a private token or inline data.
+    private func imageKey(_ block: UUID) -> (key: String, caption: String)? {
         if let imageKeys { return imageKeys[block] }
         var seen: [String: Int] = [:]
-        var keys: [UUID: String] = [:]
+        var keys: [UUID: (key: String, caption: String)] = [:]
+        var positions: [String: UUID] = [:]
+        var captions: [String: UUID] = [:]
+        var captionsSeen: [String: Int] = [:]
         func visit(_ blocks: [MDBlock]) {
             for item in blocks {
                 switch item {
-                case .image(let id, _, let url):
+                case .image(let id, let alt, let url):
                     let place = seen[url, default: 0] + 1
                     seen[url] = place
-                    keys[id] = PageMemory.digest("\(place) \(url)")
+                    let label = "\(url.utf8.count):\(url)\(alt)"
+                    let copy = captionsSeen[label, default: 0] + 1
+                    captionsSeen[label] = copy
+                    let key = PageMemory.digest("\(place) \(url)")
+                    let caption = PageMemory.digest("\(copy) \(label)")
+                    keys[id] = (key, caption)
+                    positions[key] = id
+                    captions[caption] = id
                 case .quote(_, let inner): visit(inner)
                 default: break
                 }
             }
         }
         visit(document.blocks)
+        for (key, caption) in pageOptions.imageCaptions ?? [:] {
+            guard let id = captions[caption], let old = keys[id]?.key, old != key else { continue }
+            if let displaced = positions[key] { keys[displaced]?.key = old }
+            positions[old] = positions[key]
+            positions[key] = id
+            keys[id]?.key = key
+        }
         imageKeys = keys
         return keys[block]
     }
@@ -2157,13 +2181,18 @@ extension PageController {
     func imageWidth(_ block: UUID) -> Double? {
         let widths = pageOptions.imageWidths
         guard !widths.isEmpty else { return nil }
-        return imageKey(block).flatMap { widths[$0] }
+        return imageKey(block).flatMap { widths[$0.key] }
     }
 
     /// Keeps a picture's width with the page's other display choices; nil makes it automatic. The file isn't changed.
     func setImageWidth(_ width: Double?, of block: UUID) {
-        guard let key = imageKey(block) else { return }
-        updatePageOptions { $0.imageWidths[key] = width }
+        guard let image = imageKey(block) else { return }
+        updatePageOptions {
+            $0.imageWidths[image.key] = width
+            var captions = $0.imageCaptions ?? [:]
+            captions[image.key] = width == nil ? nil : image.caption
+            $0.imageCaptions = captions.isEmpty ? nil : captions
+        }
     }
 }
 

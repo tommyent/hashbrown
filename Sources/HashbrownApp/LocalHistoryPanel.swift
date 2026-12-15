@@ -53,6 +53,17 @@ struct LocalHistoryPanel: View {
                     Label("Close Local History", systemImage: "xmark").labelStyle(.iconOnly)
                 }.buttonStyle(.plain)
             }
+            ViewThatFits(in: .vertical) {
+                controls(compact: false)
+                ScrollView { controls(compact: true) }
+            }
+        }
+        .padding(16)
+        .alert(item: $prompt, content: confirm)
+    }
+
+    private func controls(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 page.selectLocal(nil)
             } label: {
@@ -73,18 +84,18 @@ struct LocalHistoryPanel: View {
             }.buttonStyle(.plain)
             if history.enabled {
                 Text("COMPARE WITH").font(.caption.bold()).kerning(0.8).foregroundStyle(.secondary)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
-                        ForEach(history.versions) { version in
-                            versionRow(version)
-                        }
-                    }
+                let versions = LazyVStack(alignment: .leading, spacing: 3) {
+                    ForEach(history.versions) { version in versionRow(version) }
                 }
+                if compact { versions }
+                else { ScrollView { versions }.frame(minHeight: 64) }
                 if page.historyLimited {
                     Text("This version exceeds the space left after keeping the review point.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Text("Up to 30 versions or 16 MB on this Mac.").font(.caption).foregroundStyle(.secondary)
+            } else if page.historyUnreadable {
+                Text("Couldn’t read local history. Saved versions have been left untouched.")
             } else {
                 Text("History is off for this file. Changes are compared only while it stays open.")
                     .foregroundStyle(.secondary)
@@ -104,8 +115,6 @@ struct LocalHistoryPanel: View {
                 .disabled(!page.canMarkReviewed)
                 .help("Use the latest saved text as the starting point for future changes")
         }
-        .padding(16)
-        .alert(item: $prompt, content: confirm)
     }
 
     private func versionRow(_ version: LocalHistory.Version) -> some View {

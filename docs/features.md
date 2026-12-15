@@ -85,7 +85,7 @@ In a Git folder, green bars in the margin mark new blocks, amber bars mark chang
 
 For a Markdown file without a committed version, choose **View → Local History** or click **±**. Select a timestamp to see changes against that version. **Compare** shows the lines side by side. **Restore…** replaces the current page with the selected version in one undoable edit.
 
-The margin shows changes since you first opened the file or last chose **Mark Changes as Reviewed**. Saving adds a version and keeps that review point. Changes by other apps are recorded when Hashbrown sees them. The history panel’s **…** menu lets you clear or disable [local history](privacy.md) for this file.
+The margin shows changes since you first opened the file or last chose **Mark Changes as Reviewed**. Saving adds a version and keeps that review point. Changes by other apps are recorded when Hashbrown sees them. At the limit of 30 versions or 16 MB per file, Hashbrown makes space by thinning out older bursts of saves first. The history panel’s **…** menu lets you clear or disable [local history](privacy.md) for this file.
 
 **Check Links…** (`⌃⌘L`) lists links to missing files or headings, which are also underlined in red as you write. The check can ask web servers about web addresses. Find also searches diagram labels.
 

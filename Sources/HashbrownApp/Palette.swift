@@ -181,6 +181,9 @@ final class Palette: ObservableObject {
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             guard let self, self.step == choice, self.page.fileURL == file else { return }
             let page = self.page
+            guard !page.widgets.liveViews.contains(where: {
+                ($0 as? HTMLBlockView)?.editing == true || ($0 as? MermaidBlockView)?.editing == true
+            }) else { return }
             var original = Typography.current
             original.text = page.pageOptions.fontFamily ?? original.text
             var style = original
@@ -210,11 +213,7 @@ final class Palette: ObservableObject {
         var next = style ?? normal
         next.interface = old.interface
         guard next != old else { return }
-        let selection = page.textView?.selectedRange()
-        page.rebuild(keepUndo: true)
-        if let selection, let view = page.textView, NSMaxRange(selection) <= view.string.utf16.count {
-            view.setSelectedRange(selection)
-        }
+        page.redrawFont()
     }
 
     private func tryTheme() {

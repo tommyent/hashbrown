@@ -67,6 +67,16 @@ extension AppChecks {
         let kept = page.controller.pageOptions.imageWidths
         expect(kept.count == 1 && abs((kept.values.first ?? 0) - Double(150 / page.controller.zoom)) < 0.01, "one width is kept, in points before zoom", "\(kept)")
         expect(page.controller.rawText == text && page.saved.isEmpty, "and the Markdown isn't touched", page.controller.rawText)
+        let copies = Page("")
+        copies.controller.load(text: text, filename: nil, url: folder.appendingPathComponent("copies.md"))
+        let oldPictures = pictures(of: copies)
+        if oldPictures.count == 3 {
+            oldPictures[1].onSize?(Double(150 / copies.controller.zoom))
+            copies.controller.sourceEdited("![Zero](tall.png)\n\n" + text)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+            let duplicateSizes = sizes(of: copies)
+            expect(duplicateSizes == [whole, whole, half, whole], "an earlier copy does not take another picture's width", "\(duplicateSizes)")
+        } else { expect(false, "three pictures before inserting a fourth") }
 
         // Another page in between, so the size comes back from where it's stored. Every block has a new id after a
         // load; the words around a picture and its alt text may have changed too.
@@ -78,6 +88,9 @@ extension AppChecks {
 
         // The menu, from a right-click on the page where the picture is.
         let frame = reloaded.count == 3 ? pictures(of: page)[1].frame : .zero
+        if let blank = mouse(.rightMouseDown, page.view.convert(NSPoint(x: frame.minX + 230, y: frame.midY), to: nil)) {
+            expect(page.view.menu(for: blank)?.items.first?.title != "Image Size", "blank space beside a picture has no size command")
+        }
         if let click = mouse(.rightMouseDown, page.view.convert(NSPoint(x: frame.minX + 20, y: frame.midY), to: nil)),
            let first = page.view.menu(for: click)?.items.first, let menu = first.submenu {
             let titles = menu.items.map(\.title)
@@ -111,5 +124,17 @@ extension AppChecks {
         expect(bounds == [200, 300, 200, 48], "a kept width follows the zoom, up to the picture's own size and the column's", "\(bounds)")
         let tiny = width(chosen: nil, column: 40)
         expect(tiny == 40 && alone.grip == nil && alone.sizeMenu == nil, "a picture with no room to be smaller has no corner and no menu", "\(tiny)")
+
+        let bannerURL = folder.appendingPathComponent("banner.png")
+        guard let bannerPNG = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 300, pixelsHigh: 30, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .png, properties: [:]),
+              (try? bannerPNG.write(to: bannerURL)) != nil else { return expect(false, "create a thin banner") }
+        let banner = ImageBlockView(alt: "", url: "banner.png", baseURL: bannerURL.deletingLastPathComponent(), theme: .paper, zoom: 1)
+        banner.chosenWidth = { 75 }
+        banner.layout(width: 300)
+        guard let grip = banner.grip else { return expect(false, "a thin banner has a resize handle") }
+        expect(banner.picture.height < grip.midY && banner.bounds.contains(grip) &&
+               banner.containsPicture(NSPoint(x: grip.midX, y: grip.midY)), "the handle stays reachable above a thin banner")
     }
 }

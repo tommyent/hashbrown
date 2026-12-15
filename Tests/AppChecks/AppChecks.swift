@@ -1082,6 +1082,13 @@ import WebKit
         editor.insertText("\nB-->C[ThirdNode]", replacementRange: editor.selectedRange())
         finishQueuedWork()
         let label = diagram.accessibilityLabel() ?? ""
+        let menu = Palette(page: page.controller, workspace: .constant(Workspace()), start: .font(\.text))
+        menu.query = "Palatino"
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        menu.back()
+        expect(page.controller.widgets.liveViews.contains { $0 === diagram } && !editor.isHidden, "trying a font leaves an open diagram editor in place")
+        page.controller.updatePageOptions { $0.imageWidths["sample"] = 120 }
+        expect(page.controller.widgets.liveViews.contains { $0 === diagram } && !editor.isHidden, "image sizing preserves the diagram draft")
         expect(before == 0 && page.controller.findCount == 1 && diagram.find("ThirdNode") == 1 && label.contains("B to ThirdNode"),
                "Find and the diagram's description follow what's typed in its source", "found \(before) then \(page.controller.findCount); \"\(label)\"")
         page.controller.query = ""
@@ -3590,6 +3597,14 @@ import WebKit
         swap("C"); wait(0.6)
         write("D"); wait(0.3)
         expect(seen == ["B", "C", "D"], "live reload follows writes and swapped-in files", "\(seen)")
+        if let handle = try? FileHandle(forWritingTo: file) {
+            try? handle.write(contentsOf: Data("next text".utf8))
+            wait(0.025)
+            try? handle.truncate(atOffset: 4)
+            try? handle.close()
+            wait(0.32)
+            expect(seen.last == "next" && !seen.contains("next text"), "a write followed by truncation records only the finished text", "\(seen)")
+        } else { expect(false, "open the file for an in-place rewrite") }
         try? FileManager.default.moveItem(at: file, to: folder.appendingPathComponent("away.md"))
         wait(0.8)
         write("E"); wait(0.8)

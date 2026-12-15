@@ -166,6 +166,7 @@ final class PageController: ObservableObject {
     var lastDiskText: String?
     var pendingHistory = LocalHistory()
     @Published var localHistory: LocalHistory?
+    var historyUnreadable = false
     @Published var selectedLocalID: UUID?
     @Published var linkReport: LinkReport?
     var changes: [String: BlockChange] = [:]
@@ -216,7 +217,7 @@ final class PageController: ObservableObject {
     var highlight = true
     var onCommit: ((String) -> Void)?
     let widgets = WidgetFactory()
-    var imageKeys: [UUID: String]?
+    var imageKeys: [UUID: (key: String, caption: String)]?
     private(set) var document = MDDocument() {
         didSet {
             imageKeys = nil
@@ -390,6 +391,7 @@ final class PageController: ObservableObject {
             headBlocks = nil
             headRevision = nil
             localHistory = nil
+            historyUnreadable = false
             selectedLocalID = nil
             tracked = false
             changes = [:]
@@ -2119,7 +2121,9 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             return menu
         }
         guard page.kind == .markdown else { return menu }
-        if let sizes = subviews.lazy.compactMap({ $0 as? ImageBlockView }).first(where: { $0.frame.contains(point) })?.sizeMenu {
+        if let sizes = subviews.lazy.compactMap({ $0 as? ImageBlockView }).first(where: {
+            $0.frame.contains(point) && $0.containsPicture($0.convert(point, from: self))
+        })?.sizeMenu {
             let item = NSMenuItem(title: "Image Size", action: nil, keyEquivalent: "")
             item.submenu = sizes
             menu.insertItem(item, at: 0)

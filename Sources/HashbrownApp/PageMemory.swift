@@ -4,6 +4,7 @@ import CryptoKit
 struct PageOptions: Codable, Equatable {
     var fontFamily: String?
     var imageWidths: [String: Double] = [:]
+    var imageCaptions: [String: String]?
 }
 
 /// Path identity survives atomic replacement. Clearing history leaves display choices alone.
@@ -15,7 +16,7 @@ struct PageMemory {
         let id = Bundle.main.bundleIdentifier ?? "Hashbrown"
         folder = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/\(id)/Pages", isDirectory: true)
-        key = Self.digest(file.standardizedFileURL.path)
+        key = Self.digest(file.resolvingSymlinksInPath().standardizedFileURL.path)
     }
 
     static func digest(_ string: String) -> String {
@@ -27,6 +28,17 @@ struct PageMemory {
     private static let queue = DispatchQueue(label: "Hashbrown.LocalHistory", qos: .utility)
 
     static func finishWrites() { queue.sync {} }
+
+    func move(to destination: PageMemory) throws {
+        guard key != destination.key else { return }
+        try Self.queue.sync {
+            let fm = FileManager.default
+            for (from, to) in [(historyFile, destination.historyFile), (optionsFile, destination.optionsFile)]
+            where fm.fileExists(atPath: from.path) && !fm.fileExists(atPath: to.path) {
+                try fm.moveItem(at: from, to: to)
+            }
+        }
+    }
 
     private func write(_ data: Data?, to url: URL) throws {
         guard let data else {
@@ -83,8 +95,18 @@ extension PageController {
             do { try PageMemory(fileURL).save(next) }
             catch { NSApp.presentError(error); return }
         }
+        let fontChanged = next.fontFamily != pageOptions.fontFamily
         pageOptions = next
+        if fontChanged { redrawFont() }
+        else { relayoutAttachments() }
+    }
+
+    func redrawFont() {
+        let selection = textView?.selectedRange()
         rebuild(keepUndo: true)
+        if let selection, let textView, NSMaxRange(selection) <= textView.string.utf16.count {
+            textView.setSelectedRange(selection)
+        }
     }
 
     /// A blank tab can have a resized picture before it gets its first filename.
@@ -94,7 +116,11 @@ extension PageController {
         pageOptions = PageOptions()
         guard let url else { return }
         let memory = PageMemory(url)
-        if carryingOptions, old != PageOptions() {
+        if carryingOptions, let fileURL, !FileManager.default.fileExists(atPath: fileURL.path) {
+            do { try PageMemory(fileURL).move(to: memory) }
+            catch { NSApp.presentError(error) }
+            pageOptions = memory.options()
+        } else if carryingOptions, old != PageOptions() {
             do { try memory.save(old) }
             catch { NSApp.presentError(error) }
             pageOptions = old

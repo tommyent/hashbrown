@@ -72,7 +72,10 @@ extension AppChecks {
                family("Words", on: other) == "Georgia" && app.typography == style, "a paused font choice previews on one page without saving")
         opened.back()
         expect(family("Words", on: page) == "Georgia", "Escape restores the original font")
+        let selection = (page.view.string as NSString).range(of: "Words")
+        page.view.setSelectedRange(selection)
         pick("Palatino", on: page)
+        expect(page.view.selectedRange() == selection, "setting a file font keeps the selection")
         expect(page.controller.pageOptions.fontFamily == "Palatino" && app.typography == style, "the choice is the file's, and the setting stays")
         for word in ["Top", "Words", "bold", "italic", "item", "quoted"] {
             expect(family(word, on: page) == "Palatino", "“\(word)” is in the file's font", "\(String(describing: font(word, on: page)))")

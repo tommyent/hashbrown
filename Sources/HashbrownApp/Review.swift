@@ -551,11 +551,13 @@ extension PageController {
                 self.selectedLocalID = nil
                 self.localBase = self.lastDiskText
             } else if let lookup, self.localHistory == nil {
+                self.historyUnreadable = false
                 switch lookup {
                 case .success(let history):
                     self.beginLocalHistory(history, file: file)
                 case .failure(let error):
                     // Never replace an archive we couldn't read.
+                    self.historyUnreadable = true
                     self.localHistory = LocalHistory(enabled: false)
                     NSApp.presentError(error)
                 }

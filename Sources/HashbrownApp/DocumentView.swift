@@ -346,13 +346,14 @@ struct DocumentView: View {
                                 PaneDivider(width: pane, theme: page.theme) { besideShare = $0 / max(1, room) }
                                     .frame(width: PaneDivider.thickness)
                             }
-                            pageView.frame(minWidth: page.showHistory && page.kind == .markdown ? 360 : nil)
+                            pageView.frame(minWidth: page.showHistory && page.kind == .markdown ? 0 : nil)
                             // With a divider of the app's own too. The system's split view reached up over the
                             // top bar, which ends where the system's toolbar would, and took the pointer from the
                             // tabs: no hover, no drag (seen on macOS 26.7).
                             if page.showHistory, page.kind == .markdown {
                                 // The divider counts its pane from the left, and this pane is at the right: less than nothing.
-                                PaneDivider(width: -historyWidth, theme: page.theme, ground: page.theme.paper) { historyWidth = min(max(-$0, 260), 380) }
+                                let width = min(historyWidth, max(240, row.size.width - 220))
+                                PaneDivider(width: -width, theme: page.theme, ground: page.theme.paper) { historyWidth = min(max(-$0, 260), 380) }
                                     .frame(width: PaneDivider.thickness)
                                     .overlay { Rectangle().fill(Color(nsColor: page.theme.rule)).frame(width: 1).allowsHitTesting(false) }
                                 Group {
@@ -361,7 +362,7 @@ struct DocumentView: View {
                                     } else {
                                         VersionHistoryPanel(page: page)
                                     }
-                                }.frame(width: historyWidth)
+                                }.frame(width: width)
                             }
                         }
                     }
@@ -1717,6 +1718,7 @@ struct FileWatch: NSViewRepresentable {
         private var url: URL?
         /// Bumped by every start and stop, so a retry scheduled before either does nothing.
         private var generation = 0
+        private var writeSequence = 0
         var text = ""
         weak var page: PageController?
         var onChange: (String) -> Void = { _ in }
@@ -1744,7 +1746,10 @@ struct FileWatch: NSViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if events.isDisjoint(with: [.delete, .rename]) {
-                        self.reload()
+                        // An in-place writer can truncate the old tail just after writing the new bytes.
+                        self.writeSequence += 1
+                        let sequence = self.writeSequence
+                        self.later(0.1, token) { if $0.writeSequence == sequence { $0.reload() } }
                     } else {
                         self.later(0.2, token) {
                             // Still this watch, so `fd` is open.
