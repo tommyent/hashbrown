@@ -150,9 +150,13 @@ final class PDFWriter {
             let attr = attributed(inlines, size: HBMetrics.heading(level, zoom: 1) * 0.72, bold: true)
             let lineHeight = measure(attr).height
             var keep: CGFloat = lineHeight + 18 + 24
-            // A heading moves to the next page with its table rather than being left alone at the bottom.
+            // Keep a heading with its table or with a diagram that can fit beneath it on a fresh page.
             if case .table(_, _, let header, let rows)? = next {
                 keep = min(keep + tableLead(header: header, rows: rows), pageHeight - margin * 2)
+            } else if case .code(_, let language, let source)? = next, language?.lowercased() == "mermaid" {
+                let height = MermaidArtist.height(MermaidDiagram.parse(source), width: contentWidth - inset, scale: 1)
+                let together = lineHeight + 18 + height
+                if together <= pageHeight - margin * 2 { keep = max(keep, together) }
             }
             if remaining < keep && cursor > margin { newPage() }
             drawAttributed(attr, width: contentWidth)

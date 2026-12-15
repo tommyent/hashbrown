@@ -37,7 +37,8 @@ extension MermaidDiagram {
                     members[node(String(match.1)), default: []].append(String(match.2))
                     continue
                 }
-                guard let m = line.wholeMatch(of: #/([\w-]+?)\s*(?:"([^"]+)"\s*)?(<\|--|--\|>|<\|\.\.|\.\.\|>|\*--|--\*|o--|--o|<--|-->|<\.\.|\.\.>|--|\.\.)\s*(?:"([^"]+)"\s*)?([\w-]+)(?:\s*:\s*(.+))?/#) else { return nil }
+                // Keep the o in Photo--Album and Album--owner. A separate o marks aggregation.
+                guard let m = line.wholeMatch(of: #/(\w+(?:-\w+)*)\s*(?:"([^"]+)"\s*)?(<\|--|--\|>|<\|\.\.|\.\.\|>|\*--|--\*|o--|--o(?=\s|")|<--|-->|<\.\.|\.\.>|--|\.\.)\s*(?:"([^"]+)"\s*)?([\w-]+)(?:\s*:\s*(.+))?/#) else { return nil }
                 let from = String(m.1), to = String(m.5), token = String(m.3)
                 _ = node(from)
                 _ = node(to)
@@ -53,7 +54,7 @@ extension MermaidDiagram {
                 else if token.count == 3 { marker = .association }
                 else { marker = nil }
                 edges.append(Edge(from: from, to: to, label: label, dashed: token.contains(".."), arrow: false,
-                                  marker: marker, markerAtStart: token.hasSuffix("--") || token.hasSuffix("..")))
+                                  marker: marker, markerAtStart: marker != nil && (token.hasSuffix("--") || token.hasSuffix(".."))))
             } else if let m = line.wholeMatch(of: #/(\[\*\]|[\w-]+?)\s*-->\s*(\[\*\]|[\w-]+)(?:\s*:\s*(.+))?/#) {
                 let a = m.1 == "[*]" ? node("[start]", shape: .initial) : node(String(m.1))
                 let b = m.2 == "[*]" ? node("[end]", shape: .final) : node(String(m.2))

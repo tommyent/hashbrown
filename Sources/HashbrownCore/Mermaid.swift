@@ -35,7 +35,7 @@ public struct MermaidDiagram: Equatable, Sendable {
         /// `->>` and `-->>` end in an arrowhead; `->` and `-->` are lines.
         public var arrow = true
         public enum Event: Equatable, Sendable {
-            case message, cross, openArrow, note(String), group, branch, end, activate, deactivate
+            case message, exchange, cross, openArrow, note(String), group, branch, end, activate, deactivate
         }
         public var event = Event.message
         public var activation: Bool?
@@ -222,7 +222,7 @@ public struct MermaidDiagram: Equatable, Sendable {
         let fallback = Kind.unsupported("sequenceDiagram")
         for line in lines {
             if line == "autonumber" { number = 1; continue }
-            if let m = line.wholeMatch(of: #/(?i)(?:participant|actor)\s+(\S+)(?:\s+as\s+(.+))?/#) {
+            if let m = line.wholeMatch(of: #/(?i)(?:participant|actor)\s+(.+?)(?:\s+as\s+(.+))?/#) {
                 let name = String(m.1)
                 if let alias = m.2 { aliases[name] = String(alias) }
                 _ = actor(name)
@@ -255,7 +255,7 @@ public struct MermaidDiagram: Equatable, Sendable {
                 messages.append(Message(from: "", to: "", text: event == .end ? "" : line, dashed: false, event: event))
                 continue
             }
-            guard let m = line.wholeMatch(of: #/([^:]+?)\s*(--?>>?|--?x|--?\))\s*([+-])?\s*([^:]+?)(?:\s*:\s*(.*))?/#) else { return fallback }
+            guard let m = line.wholeMatch(of: #/([^:<>]+?)\s*(<<--?>>|--?>>?|--?x|--?\))\s*([+-])?\s*([^:<>]+?)(?:\s*:\s*(.*))?/#) else { return fallback }
             let token = m.2
             let from = actor(String(m.1)), to = actor(String(m.4))
             var text = m.5.map(String.init) ?? ""
@@ -263,8 +263,12 @@ public struct MermaidDiagram: Equatable, Sendable {
                 text = "\(next). " + text
                 number = next + 1
             }
-            let event: Message.Event = token.hasSuffix("x") ? .cross : token.hasSuffix(")") ? .openArrow : .message
-            messages.append(Message(from: from, to: to, text: text, dashed: token.hasPrefix("--"), arrow: token.hasSuffix(">>"),
+            let event: Message.Event
+            if token.hasPrefix("<<") { event = .exchange }
+            else if token.hasSuffix("x") { event = .cross }
+            else if token.hasSuffix(")") { event = .openArrow }
+            else { event = .message }
+            messages.append(Message(from: from, to: to, text: text, dashed: token.contains("--"), arrow: token.hasSuffix(">>"),
                                     event: event, activation: m.3.map { $0 == "+" }))
         }
         return groups.isEmpty ? .sequence(actors: actors, messages: messages) : fallback

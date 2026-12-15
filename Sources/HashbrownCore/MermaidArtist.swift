@@ -32,11 +32,18 @@ enum MermaidArtist {
             if edges.isEmpty || nodes.first?.shape == .classBox { words += names }
             let label = Dictionary(zip(nodes.map(\.id), names), uniquingKeysWith: { first, _ in first })
             for edge in edges {
-                let relation = edge.marker.map { "\($0)" } ?? (edge.dashed ? "dependency" : "link")
                 let a = label[edge.from]?.components(separatedBy: "\n").first ?? edge.from
                 let b = label[edge.to]?.components(separatedBy: "\n").first ?? edge.to
-                let phrase = edge.markerAtStart ? "\(b) to \(a)" : "\(a) to \(b)"
-                words.append((nodes.first?.shape == .classBox ? relation + " " : "") + phrase + (edge.label.map { ": " + $0 } ?? ""))
+                let (tip, other) = edge.markerAtStart ? (a, b) : (b, a)
+                let phrase: String
+                switch edge.marker {
+                case .composition: phrase = "\(tip) contains \(other)"
+                case .aggregation: phrase = "\(tip) groups \(other)"
+                case .inheritance: phrase = edge.dashed ? "\(other) implements \(tip)" : "\(other) inherits from \(tip)"
+                case .association: phrase = edge.dashed ? "\(other) depends on \(tip)" : "\(other) to \(tip)"
+                case nil: phrase = "\(a) to \(b)"
+                }
+                words.append(phrase + (edge.label.map { ": " + $0 } ?? ""))
             }
             return words.joined(separator: ". ")
         case .sequence(_, let messages):
@@ -46,6 +53,7 @@ enum MermaidArtist {
                 case .end: return "End"
                 case .activate: return "Activate \(message.from)"
                 case .deactivate: return "Deactivate \(message.from)"
+                case .exchange: return "\(message.from) and \(message.to) exchange: \(message.text)"
                 case .note(let side):
                     let span = message.from == message.to ? message.from : "\(message.from) and \(message.to)"
                     return "Note \(side) \(span): \(message.text)"
@@ -423,6 +431,9 @@ enum MermaidArtist {
                 path.stroke()
                 let last = NSPoint(x: lastX, y: tip.y)
                 if message.arrow { arrowhead(from: last, to: tip, size: 9) }
+                if message.event == .exchange {
+                    arrowhead(from: NSPoint(x: same ? lastX : b, y: y), to: NSPoint(x: a, y: y), size: 9)
+                }
                 if message.event == .openArrow { drawMarker(.association, at: tip, toward: last, theme: theme, scale: 1) }
                 if message.event == .cross {
                     for dy in [-4, 4] as [CGFloat] {
