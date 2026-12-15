@@ -12,6 +12,7 @@ struct ZoomButton: View {
                   dimmed: page.zoomPercent == 100) { open.toggle() }
         .accessibilityValue("\(page.zoomPercent) percent")
         .popover(isPresented: $open, arrowEdge: .bottom) { ZoomPopover(page: page) }
+        .onChange(of: page.findFocusRequests) { _, _ in open = false }
     }
 }
 
