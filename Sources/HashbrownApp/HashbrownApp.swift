@@ -278,6 +278,16 @@ struct HashbrownCommands: Commands {
             }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(workspace == nil)
+            if page?.folderReview != nil {
+                Button("End Folder Review") { page?.folderReview = nil }
+            } else {
+                Button("Review This Folder") {
+                    if let folder = page?.fileURL?.deletingLastPathComponent() {
+                        page?.folderReview = FolderReview(folder, hidden: workspace?.hidden ?? [])
+                    }
+                }
+                .disabled(page?.fileURL == nil)
+            }
             // Pins the open file to this window's sidebar (also how a file outside its folders gets pinned).
             Button((page?.fileURL).map { workspace?.isPinned($0) == true } == true ? "Unpin This File" : "Pin This File") {
                 if let file = page?.fileURL { workspace?.togglePin(file) }

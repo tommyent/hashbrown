@@ -201,6 +201,7 @@ final class WindowTabs: ObservableObject {
         var width = SidebarColumn.savedWidth()
         var outlineHeight = OutlineSplit.savedHeight()
         var outlineExpanded = true
+        var review: FolderReview?
     }
 
     /// This tab's sidebar as its page has it, and the way to give it another tab's.

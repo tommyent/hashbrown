@@ -197,6 +197,7 @@ final class PageController: ObservableObject {
     var fileName: String?
     /// The window's sidebar folders, and the top of the repository this file is in.
     var workspaceFolders: [URL] = []
+    @Published var folderReview: FolderReview?
     var repoRoot: URL?
     /// Only a committed file has version history. Local comparisons have a single starting point.
     @Published var tracked = false { didSet { if !tracked, showDiff { toggleDiff() } } }

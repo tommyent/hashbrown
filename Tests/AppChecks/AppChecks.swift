@@ -11317,6 +11317,7 @@ import WebKit
         ("checkCopyMarkdown", checkCopyMarkdown),
         ("checkCopyLocation", checkCopyLocation),
         ("checkTableOfContents", checkTableOfContents),
+        ("checkFolderReview", checkFolderReview),
         ("checkHeadingNavigation", checkHeadingNavigation),
         ("checkHeadingPickerShowsMore", checkHeadingPickerShowsMore),
         ("checkSlashListLooks", checkSlashListLooks),

@@ -1496,6 +1496,7 @@ private struct FolderList: View {
                       newFile: { newFile(in: $0) }, newFileFromTemplate: { newFile(in: $0, from: $1) },
                       templates: currentTemplates, chooseTemplatesFolder: chooseTemplatesFolder,
                       newFolder: { newFolder(in: $0) },
+                      review: { page?.folderReview = FolderReview($0, hidden: workspace.hidden) },
                       isPinned: { workspace.isPinned($0) }, togglePin: { workspace.togglePin($0) },
                       remove: { workspace.remove(node.url) },
                       hiddenInside: workspace.hiddenByName.filter { $0.url.isInside(node.url) }, show: { workspace.hidden.subtract($0) }, selected: selectedItem)
@@ -1923,6 +1924,7 @@ private struct FolderRow: View {
     let templates: [Templates.Item]
     let chooseTemplatesFolder: () -> Void
     let newFolder: (URL) -> Void
+    let review: (URL) -> Void
     /// Pin / Unpin on a file row.
     let isPinned: (URL) -> Bool
     let togglePin: (URL) -> Void
@@ -1959,7 +1961,7 @@ private struct FolderRow: View {
             DisclosureGroup(isExpanded: Binding(get: { opened.contains(node.url) != listsClosed }, set: { open in
                 if open != listsClosed { opened.insert(node.url) } else { opened.remove(node.url) }
             })) {
-                ForEach(children) { FolderRow(node: $0, trees: trees, opened: $opened, listsClosed: listsClosed, open: open, hide: hide, newFile: newFile, newFileFromTemplate: newFileFromTemplate, templates: templates, chooseTemplatesFolder: chooseTemplatesFolder, newFolder: newFolder, isPinned: isPinned, togglePin: togglePin, selected: selected) }
+                ForEach(children) { FolderRow(node: $0, trees: trees, opened: $opened, listsClosed: listsClosed, open: open, hide: hide, newFile: newFile, newFileFromTemplate: newFileFromTemplate, templates: templates, chooseTemplatesFolder: chooseTemplatesFolder, newFolder: newFolder, review: review, isPinned: isPinned, togglePin: togglePin, selected: selected) }
             } label: {
                 HStack(spacing: 4) {
                     Label {
@@ -2007,6 +2009,7 @@ private struct FolderRow: View {
                                      pick: { newFileFromTemplate(node.url, $0) },
                                      chooseFolder: chooseTemplatesFolder)
                         Button("New Folder…") { newFolder(node.url) }
+                        Button("Review This Folder") { review(node.url) }
                         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
                         if let remove {
                             Button("Remove from Sidebar", action: remove)

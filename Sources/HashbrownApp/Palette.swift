@@ -334,6 +334,15 @@ final class Palette: ObservableObject {
         if page.kind == .markdown, !page.headings.isEmpty { rows.append(Row(id: "headings", symbol: "number", title: "Go to Heading", key: "⌃⌘O", opens: .headings)) }
         rows.append(Row(id: "recent", symbol: "clock", title: "Open Recent", opens: .recent))
         rows.append(Row(id: "files", symbol: "doc", title: "Open File", opens: .files))
+        if page.folderReview != nil {
+            rows.append(Row(id: "endFolderReview", symbol: "xmark", title: "End Folder Review",
+                            run: closing { page.folderReview = nil }))
+        } else if let folder = page.fileURL?.deletingLastPathComponent() {
+            let hidden = workspace.wrappedValue.hidden
+            rows.append(Row(id: "reviewFolder", symbol: "checklist", title: "Review This Folder",
+                            detail: folder.lastPathComponent, keywords: "folder review queue",
+                            run: closing { page.folderReview = FolderReview(folder, hidden: hidden) }))
+        }
         if folders {
             rows.append(Row(id: "search", symbol: "text.magnifyingglass", title: "Search in Folder", opens: .search))
             rows.append(Row(id: "sidebar", symbol: "sidebar.leading", title: "Show in Sidebar", opens: .sidebar,

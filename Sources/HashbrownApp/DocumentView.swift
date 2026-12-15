@@ -188,6 +188,7 @@ struct DocumentView: View {
         }
         .onAppear {
             let handed = SidebarOpen.take(fileURL)
+            if let handed { page.folderReview = handed.review }
             tabs.sidebar = (get: { sidebar }, set: take)
             let page = self.page
             tabs.fileURL = { [weak page] in page?.fileURL }
@@ -207,6 +208,7 @@ struct DocumentView: View {
         }
         .onChange(of: workspace) { old, new in
             wire()
+            page.folderReview?.updateHidden(new.hidden)
             savedWorkspace = (try? JSONEncoder().encode(new)) ?? Data()
             // A folder or pin added here shows the sidebar; changes taken from another tab come with theirs as it is.
             if taken.workspace == new { taken.workspace = nil }
@@ -226,7 +228,8 @@ struct DocumentView: View {
     }
 
     private var sidebar: WindowTabs.Sidebar {
-        .init(shown: showsSidebar, workspace: workspace, query: sidebarQuery, width: sidebarWidth, outlineHeight: outlineHeight, outlineExpanded: outlineExpanded)
+        .init(shown: showsSidebar, workspace: workspace, query: sidebarQuery, width: sidebarWidth,
+              outlineHeight: outlineHeight, outlineExpanded: outlineExpanded, review: page.folderReview)
     }
 
     /// Another tab of this window changed the sidebar, or this tab has just joined the window.
@@ -240,6 +243,7 @@ struct DocumentView: View {
         sidebarWidth = theirs.width
         outlineHeight = theirs.outlineHeight
         outlineExpanded = theirs.outlineExpanded
+        page.folderReview = theirs.review
     }
 
     /// The saved copy of a named workspace, which another window may have changed. One that's been deleted comes
@@ -267,6 +271,9 @@ struct DocumentView: View {
 
     private var documentStack: some View {
         VStack(spacing: 0) {
+            if let review = page.folderReview {
+                FolderReviewStrip(review: review, page: page, current: fileURL)
+            }
             if page.editing, page.kind == .markdown {
                 EditBar(page: page)
                     .padding(.horizontal, 16)

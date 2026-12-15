@@ -12,6 +12,14 @@ Use `⌥⌘←` and `⌥⌘→` to switch tabs or `⌘1` through `⌘9` to jump 
 
 Use **File → Save Workspace…** to name a window's folders. **File → Open Workspace** and the Dock menu open a saved workspace in a new window. Windows showing a workspace keep its folder list up to date. The start window offers **New Document**, **Open File…**, and **Open Folder…**. It also lists recent files, folders, and saved workspaces.
 
+## Review a folder
+
+Open a note and choose **File → Review This Folder**, or search for **Review This Folder** in the command palette. To start from another folder, right-click it in the sidebar and choose **Review This Folder**. The queue includes Markdown files in subfolders, in sidebar order. Folders hidden in the workspace stay out.
+
+Use the arrows above the page or press `⌥⌘[` and `⌥⌘]` to move between files. Opening a file leaves the count unchanged. Choose **Mark Reviewed** (`⌃⌘Return`) to count the saved version. Choose **Reviewed** again to remove the mark.
+
+Close the strip with **×**. Hashbrown remembers progress for that folder on this Mac. A file with a new modification date needs review again. Folder review leaves the comparison version in Local History alone.
+
 ## Read files as pages
 
 Hashbrown reads Markdown, Quarto `.qmd`, plain text, JSON, HTML, YAML, CSV, and source files in a native view. Markdown pages show headings, lists, task boxes, callouts, code, local and web images, LaTeX, and Mermaid diagrams. Wide tables scroll sideways. JSON is pretty-printed for reading and opens read-only so its key order is not rewritten. Files that are not UTF-8 also open read-only to protect their bytes. Files over about 4 MB skip syntax colors.

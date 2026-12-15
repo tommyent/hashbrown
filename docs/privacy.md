@@ -10,6 +10,8 @@ Hashbrown stores these copies in Application Support under a hash of the file pa
 
 File-specific fonts and image widths are separate display settings. Clearing history keeps them.
 
+Folder review keeps the paths and modification dates of files you mark reviewed in Hashbrown’s settings on this Mac. Removing a review mark removes that file’s entry for the folder. The review record contains no page text.
+
 ## Web images
 
 Images with web addresses load from their servers by default. Those servers can learn that you opened a document containing their images. Turn off **Load images from the web** in Settings to leave them as links instead.
