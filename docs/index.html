@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" href="icon.png">
   <style>
     :root {
-      color-scheme: light;
+      color-scheme: light dark;
       --ink: #2b241e;
       --muted: #5d5147;
       --paper: #fffdf8;
@@ -139,6 +139,32 @@
     }
     @media (max-width: 42rem) {
       .features ul, .pair { grid-template-columns: 1fr; }
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ink: #f1e9dd;
+        --muted: #c8baa8;
+        --paper: #1b1714;
+        --gold: #4a3a1b;
+        --gold-edge: #6f5832;
+        --gold-muted: #dccaa4;
+        --rule: #53473b;
+        --button: #f5d986;
+        --button-ink: #2b241e;
+        --button-hover: #ffe7a3;
+        --focus: #f2a27a;
+        --end: #110e0c;
+        --end-ink: #e9dfd2;
+        --shadow: 0 .8rem 1.4rem #00000073;
+      }
+      .masthead .wrap { border-color: var(--gold-edge); }
+      .download { background: var(--button); color: var(--button-ink); }
+      .download:hover { background: var(--button-hover); }
+      .requirements, .workspace figcaption { color: var(--gold-muted); }
+      .window img, .workspace img { filter: drop-shadow(var(--shadow)); }
+      .end { background: var(--end); color: var(--end-ink); }
+      a:focus-visible, .end a:focus-visible { outline-color: var(--focus); }
+      ::selection { background: var(--focus); color: var(--paper); }
     }
   </style>
 </head>
