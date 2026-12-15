@@ -1894,16 +1894,19 @@ import WebKit
         wait(upTo: 10) { listed() == 2 }
         expect(listed() == 2 && trees.scans[folder] == 1, "a folder is scanned when it's first shown", "\(listed()) files after \(trees.scans[folder] ?? 0) scans")
 
+        // FSEvents can still deliver the two fixture writes after watching starts. Let their scan finish.
+        wait(upTo: 2.5) { false }
+        let before = trees.scans[folder] ?? 0
         // Coming back to the app is not a reason to scan it.
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        wait(upTo: 1.5) { false }
-        expect(trees.scans[folder] == 1, "coming back to Hashbrown doesn't scan a folder again", "\(trees.scans[folder] ?? 0) scans")
+        wait(upTo: 2.5) { false }
+        expect(trees.scans[folder] == before, "coming back to Hashbrown doesn't scan a folder again", "\(trees.scans[folder] ?? 0) scans, was \(before)")
 
         // Files added by something else are picked up, all of them by one scan.
         add(["c.md", "sub/d.md", "e.md"])
         wait(upTo: 15) { listed() == 5 }
         wait(upTo: 3) { false }
-        expect(listed() == 5 && trees.scans[folder] == 2, "three files added at once are listed after one more scan", "\(listed()) files after \(trees.scans[folder] ?? 0) scans")
+        expect(listed() == 5 && trees.scans[folder] == before + 1, "three files added at once are listed after one more scan", "\(listed()) files after \(trees.scans[folder] ?? 0) scans, was \(before)")
 
         // The list is on record, and a window opening later (after a quit, say) has it before any scan is done.
         wait(upTo: 5) { SidebarRecord.read(folder)?.files.count == 5 }
