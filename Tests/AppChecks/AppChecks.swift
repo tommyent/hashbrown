@@ -11251,6 +11251,7 @@ import WebKit
         ("checkViewPill", checkViewPill),
         ("checkPaintBox", checkPaintBox),
         ("checkPalette", checkPalette),
+        ("checkPaletteLookup", checkPaletteLookup),
         ("checkPaletteTypography", checkPaletteTypography),
         ("checkFileFont", checkFileFont),
         ("checkImageSizes", checkImageSizes),

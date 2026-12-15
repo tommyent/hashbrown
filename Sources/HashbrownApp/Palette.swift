@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The command palette (⇧⌘P), the Rex way: a list of commands, typed to narrow. A row with › doesn't run; it
@@ -35,7 +36,7 @@ final class Palette: ObservableObject {
         didSet {
             guard query != oldValue else { return }
             selected = 0
-            if step == .search { search() }
+            if step == .search || step == .files { updateResults() }
             scheduleFontPreview()
         }
     }
@@ -48,6 +49,10 @@ final class Palette: ObservableObject {
     private var fontRows: [Row] = []
     private var fontTask: Task<Void, Never>?
     private var searching: Task<Void, Never>?
+    private let heldFolders = SidebarHold()
+    private var listing: AnyCancellable?
+    private var folderFiles: [URL] = []
+    @Published private var fileRows: [Row] = []
     static let zoomLevels = [75, 90, 100, 110, 125, 150, 175, 200]
 
     init(page: PageController, workspace: Binding<Workspace>, start: Step = .commands) {
@@ -126,6 +131,7 @@ final class Palette: ObservableObject {
 
     /// Esc: back a step, or closes from the first. Leaving Change Theme puts the page's theme back.
     func back() {
+        stopListing()
         endFontPreview()
         restoreTheme()
         fontRows = []
@@ -138,7 +144,7 @@ final class Palette: ObservableObject {
     func close() {
         endFontPreview()
         restoreTheme()
-        searching?.cancel()
+        stopListing()
         onClose()
     }
 
@@ -156,6 +162,9 @@ final class Palette: ObservableObject {
         case .fileFont:
             fontRows = fileFonts
             query = ""
+        case .files, .search:
+            query = ""
+            listFolders()
         case .rename: query = page.fileURL?.lastPathComponent ?? ""
         case .saveWorkspace: query = workspace.wrappedValue.name ?? workspace.wrappedValue.folders.first?.lastPathComponent ?? ""
         default: query = ""
@@ -235,7 +244,7 @@ final class Palette: ObservableObject {
         case .themes: return narrowed(themes)
         case .headings: return headings
         case .recent: return narrowed(StartPane.recent(StartPane.recentFiles(), limit: 30).map(fileRow))
-        case .files: return narrowed(folderFiles.prefix(400).map(fileRow)) + [Row(id: "choose", symbol: "folder", title: "Choose a File…", key: "⌘O") { [weak self] in
+        case .files: return fileRows + [Row(id: "choose", symbol: "folder", title: "Choose a File…", key: "⌘O") { [weak self] in
             self?.close()
             NSDocumentController.shared.openDocument(nil)
         }]
@@ -463,12 +472,43 @@ final class Palette: ObservableObject {
         }
     }
 
-    /// The Markdown files of this window's folders, as their sidebar lists them.
-    private var folderFiles: [URL] {
-        workspace.wrappedValue.folders.flatMap { folder in
-            // shortcut: a folder no sidebar has listed yet is walked here, on the main thread; fine for a notes
-            // folder, slow for a huge one. Upgrade to a background scan if that shows up.
-            (FolderTrees.shared.trees[folder] ?? SidebarRecord.read(folder) ?? FolderScan.scan(folder)).files
+    /// Use the sidebar's listing even when the sidebar is closed or its first scan is still running.
+    private func listFolders() {
+        let space = workspace.wrappedValue
+        let trees = FolderTrees.listing(json: space.includeJSON, html: space.includeHTML, hidden: space.hidden)
+        heldFolders.take(space.folders, from: trees)
+        listing = trees.$trees.sink { [weak self, folders = space.folders] snapshot in
+            guard let self else { return }
+            let files = folders.flatMap { snapshot[$0]?.files ?? [] }
+            guard files != self.folderFiles else { return }
+            self.folderFiles = files
+            self.selected = 0
+            self.updateResults()
+        }
+    }
+
+    func stopListing() {
+        guard listing != nil else { return }
+        listing = nil
+        heldFolders.take([], from: nil)
+        searching?.cancel()
+        folderFiles = []
+        fileRows = []
+        found = []
+    }
+
+    private func updateResults() {
+        if step == .search {
+            found = []
+            search()
+        } else {
+            let words = query.lowercased().split(separator: " ")
+            let matches = folderFiles.lazy.filter { url in
+                if words.isEmpty { return true }
+                let name = url.lastPathComponent.lowercased()
+                return words.allSatisfy { name.contains($0) }
+            }
+            fileRows = matches.prefix(400).map(fileRow)
         }
     }
 
@@ -484,6 +524,7 @@ final class Palette: ObservableObject {
 
     private func search() {
         searching?.cancel()
+        guard !query.isEmpty, !folderFiles.isEmpty else { return }
         let (query, files) = (query, folderFiles)
         searching = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
@@ -804,6 +845,7 @@ struct PaletteHost: View {
             }
         }
         .onDisappear {
+            palette.stopListing()
             palette.endFontPreview()
             if let escape { NSEvent.removeMonitor(escape) }
             escape = nil
