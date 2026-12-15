@@ -693,6 +693,7 @@ extension PageController {
     func toggleDiff() {
         showDiff.toggle()
         if showDiff {
+            showSpellingReview = false
             if showHistory { showHistory = false; rebuild() }
             showSource = false
             refreshDiff()

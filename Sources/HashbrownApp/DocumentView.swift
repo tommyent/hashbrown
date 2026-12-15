@@ -201,7 +201,7 @@ struct DocumentView: View {
         }
         // A pane beside the page in a window too narrow for it and the sidebar too: the sidebar goes, not the page,
         // which was left a sliver (240 points of an 820-point window).
-        .onChange(of: page.showSource || page.showDiff || page.showHistory) { _, beside in
+        .onChange(of: page.showSource || page.showDiff || page.showHistory || page.showSpellingReview) { _, beside in
             if beside, showsSidebar, width < DocumentView.roomForTwoPanes { showsSidebar = false }
         }
         .onChange(of: workspace) { old, new in
@@ -346,18 +346,20 @@ struct DocumentView: View {
                                 PaneDivider(width: pane, theme: page.theme) { besideShare = $0 / max(1, room) }
                                     .frame(width: PaneDivider.thickness)
                             }
-                            pageView.frame(minWidth: page.showHistory && page.kind == .markdown ? 0 : nil)
+                            pageView.frame(minWidth: page.showSpellingReview || (page.showHistory && page.kind == .markdown) ? 0 : nil)
                             // With a divider of the app's own too. The system's split view reached up over the
                             // top bar, which ends where the system's toolbar would, and took the pointer from the
                             // tabs: no hover, no drag (seen on macOS 26.7).
-                            if page.showHistory, page.kind == .markdown {
+                            if page.showSpellingReview || (page.showHistory && page.kind == .markdown) {
                                 // The divider counts its pane from the left, and this pane is at the right: less than nothing.
                                 let width = min(historyWidth, max(240, row.size.width - 220))
                                 PaneDivider(width: -width, theme: page.theme, ground: page.theme.paper) { historyWidth = min(max(-$0, 260), 380) }
                                     .frame(width: PaneDivider.thickness)
                                     .overlay { Rectangle().fill(Color(nsColor: page.theme.rule)).frame(width: 1).allowsHitTesting(false) }
                                 Group {
-                                    if let history = page.localHistory {
+                                    if page.showSpellingReview {
+                                        SpellingReviewPanel(page: page)
+                                    } else if let history = page.localHistory {
                                         LocalHistoryPanel(page: page, history: history)
                                     } else {
                                         VersionHistoryPanel(page: page)

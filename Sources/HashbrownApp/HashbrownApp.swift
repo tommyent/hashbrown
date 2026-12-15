@@ -347,6 +347,8 @@ struct HashbrownCommands: Commands {
             Button("Check Links…") { page?.checkLinks() }
                 .keyboardShortcut("l", modifiers: [.command, .control])
                 .disabled(page?.kind != .markdown)
+            Button("Review Spelling…") { page?.toggleSpellingReview() }
+                .disabled(page?.canReviewSpelling != true)
             Self.spellingMenu(for: page)
             Divider()
             // JSON's folds from the keyboard, for VoiceOver too: the gutter's triangles are for the pointer.

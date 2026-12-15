@@ -330,6 +330,9 @@ final class Palette: ObservableObject {
         }
         rows.append(Row(id: "pdf", symbol: "doc.richtext", title: "Export as PDF…", key: "⇧⌘E", run: closing { page.exportPDF() }))
         if page.kind == .markdown { rows.append(Row(id: "links", symbol: "checkmark.circle", title: "Check Links…", key: "⌃⌘L", run: closing { page.checkLinks() })) }
+        if page.canReviewSpelling {
+            rows.append(Row(id: "spelling", symbol: "text.badge.checkmark", title: "Review Spelling…", keywords: "typos corrections", run: closing { page.toggleSpellingReview() }))
+        }
         rows.append(Row(id: "find", symbol: "magnifyingglass", title: "Find in This File…", key: "⌘F", run: closing { page.showFindBar() }))
         if ClosedTabs.shared.canReopen {
             rows.append(Row(id: "reopenTab", symbol: "arrow.uturn.backward", title: "Reopen Closed Tab", key: "⇧⌘T", run: closing { ClosedTabs.shared.reopen() }))

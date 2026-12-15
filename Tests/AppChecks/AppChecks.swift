@@ -11252,6 +11252,7 @@ import WebKit
         ("checkFileFont", checkFileFont),
         ("checkImageSizes", checkImageSizes),
         ("checkWordCount", checkWordCount),
+        ("checkSpellingReview", checkSpellingReview),
         ("checkSpellChecking", checkSpellChecking),
         ("checkAtLinks", checkAtLinks),
         ("checkAtCreateAndLink", checkAtCreateAndLink),

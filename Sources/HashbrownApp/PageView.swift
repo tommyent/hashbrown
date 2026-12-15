@@ -148,6 +148,7 @@ final class PageController: ObservableObject {
     @Published var showDiff = false
     @Published var diff: [DiffLine] = []
     @Published var showHistory = false
+    @Published var showSpellingReview = false
     @Published var historyCommits: [GitCommit] = []
     @Published var historyLoading = false
     /// The version picked in the history, whose text may still be on its way.
@@ -400,6 +401,7 @@ final class PageController: ObservableObject {
             removedAtEnd = false
             repoRoot = nil
             showHistory = false
+            showSpellingReview = false
             htmlSource = false
             foldedLines = []
             historyCommits = []
@@ -472,6 +474,7 @@ final class PageController: ObservableObject {
             // Edits are made to the page as it is: the margin goes back to marking them against the last commit.
             releaseBase(evenIfShown: true)
         } else {
+            showSpellingReview = false
             // Ends any cell or field edit first, so it's saved before the widgets are rebuilt read-only.
             textView?.window?.makeFirstResponder(textView)
         }
@@ -1655,6 +1658,7 @@ final class PageController: ObservableObject {
         guard kind == .markdown else { return }
         showSource.toggle()
         if showSource {
+            showSpellingReview = false
             if showHistory {
                 showHistory = false
                 rebuild()
