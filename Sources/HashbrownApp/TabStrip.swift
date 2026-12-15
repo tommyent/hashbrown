@@ -28,6 +28,8 @@ final class WindowTabs: ObservableObject {
     var fileURL: (() -> URL?)?
     /// Replaces this window's workspace in place (told to the window's other tabs through `sidebar`).
     var switchWorkspace: ((Workspace) -> Void)?
+    /// Opens this window's Save Workspace sheet, then switches to the workspace given once it's saved.
+    var saveWorkspaceThenSwitch: ((Workspace?) -> Void)?
 
     func attach(_ window: NSWindow?) {
         self.window = window
@@ -74,6 +76,7 @@ final class WindowTabs: ObservableObject {
                     self.sidebar = nil
                     self.fileURL = nil
                     self.switchWorkspace = nil
+                    self.saveWorkspaceThenSwitch = nil
                 }
             }
         }

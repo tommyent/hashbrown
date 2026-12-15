@@ -35,6 +35,16 @@ extension Workspace {
         if isPinned(url) { unpin(url) } else { pin(url) }
     }
 
+    /// Unfolds `folder` and the folders from it down to `last`: where New File… or New Folder… made something.
+    mutating func unfold(from folder: URL, to last: URL) {
+        var way = folder
+        expanded.insert(way)
+        for part in last.pathComponents.dropFirst(folder.pathComponents.count) {
+            way.appendPathComponent(part, isDirectory: true)
+            expanded.insert(way)
+        }
+    }
+
     /// Pinned files that exist on disk right now, in the order they were pinned, narrowed by sidebar name search.
     func visiblePinned(matching query: String = "") -> [URL] {
         let present = pinned.filter { FileManager.default.fileExists(atPath: $0.path) }
@@ -1529,12 +1539,7 @@ private struct FolderList: View {
     /// Unfolds `folder` and the folders from it down to `last`, and lists them again now: the watch would,
     /// but only once the wait after the last scan is over, seconds in a big folder.
     private func unfold(from folder: URL, to last: URL) {
-        var way = folder
-        workspace.expanded.insert(way)
-        for part in last.pathComponents.dropFirst(folder.pathComponents.count) {
-            way.appendPathComponent(part, isDirectory: true)
-            workspace.expanded.insert(way)
-        }
+        workspace.unfold(from: folder, to: last)
         for root in workspace.folders where folder.path == root.path || folder.isInside(root) { trees.scan(root) }
     }
 
