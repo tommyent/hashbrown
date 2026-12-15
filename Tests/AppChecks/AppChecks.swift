@@ -5125,13 +5125,16 @@ import WebKit
         expect(commands.rows.first?.title == "Change Theme" && commands.rows.first?.opens == .themes
                && commands.rows.contains { $0.title == "Find in This File…" && $0.opens == nil },
                "the palette lists the commands, Change Theme first with a next step", "\(commands.rows.map(\.title))")
-        commands.query = "check li"
+        commands.query = "check link"
         expect(commands.rows.map(\.title) == ["Check Links…"], "typing narrows them", "\(commands.rows.map(\.title))")
+        let slot = AppState.shared.showsDark
+        controller.setTheme(dark: slot)
+        let before = controller.theme
         commands.query = "theme"
         commands.submit()
         let (light, dark) = (AppState.shared.lightTheme, AppState.shared.darkTheme)
         defer { AppState.shared.lightTheme = light; AppState.shared.darkTheme = dark }
-        let before = controller.theme
+        expect(controller.theme == before, "entering Change Theme leaves the current page colors in place")
         expect(commands.step == .themes && commands.query.isEmpty && commands.rows[commands.selected].ticked == true,
                "↩ on Change Theme opens the themes, on the one in use", "\(commands.step)")
         commands.move(1)
@@ -5145,7 +5148,7 @@ import WebKit
         commands.move(1)
         let kept = controller.theme
         commands.submit()
-        expect(AppState.shared.theme(dark: before.isDark).id == kept.id && closed == 1, "↩ keeps the theme tried, and closes", "\(kept.id)")
+        expect(AppState.shared.theme(dark: slot).id == kept.id && closed == 1, "↩ keeps the theme tried, and closes", "\(kept.id)")
 
         let headings = palette(.headings)
         let fix = controller.headings.last
