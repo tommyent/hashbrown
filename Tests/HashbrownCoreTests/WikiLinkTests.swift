@@ -30,6 +30,19 @@ final class WikiLinkTests: XCTestCase {
         XCTAssertTrue(html.contains("href=\"#low-water\"") && html.contains("&lt;tide&gt;") && !html.contains("[[Chart"))
     }
 
+    func testHeadingPunctuationAndSpelling() {
+        let page = "# Review: next steps\n\n[[#Review: next steps|the plan]]"
+        let document = MDDocument.parse(page)
+        XCTAssertEqual(LinkCheck.links(in: document).map(\.text), ["the plan"])
+        XCTAssertTrue(LinkCheck.localIssues(in: document, base: nil).isEmpty)
+        let note = "[[Qrtly#Goals|the plann]]"
+        let ignored = SpellCheck.ignoredRanges(in: note)
+        XCTAssertTrue(SpellCheck.intersects((note as NSString).range(of: "Qrtly"), anyOf: ignored))
+        XCTAssertFalse(SpellCheck.intersects((note as NSString).range(of: "plann"), anyOf: ignored))
+        XCTAssertTrue(SpellCheck.isLinkTarget(displayed: "Qrtly", target: "[[Qrtly]]"))
+        XCTAssertFalse(SpellCheck.isLinkTarget(displayed: "the plann", target: note))
+    }
+
     func testResolutionAndBacklinks() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

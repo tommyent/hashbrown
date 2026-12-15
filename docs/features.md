@@ -14,11 +14,15 @@ Use **File → Save Workspace…** to name a window's folders. **File → Open W
 
 ## Wiki links and backlinks
 
-Type `[[North bank]]` to link to a Markdown note by filename. Use `[[Pilot notes#Low water|the plan]]` to show “the plan” and open the Low water heading. Use `[[#Reports]]` for a heading on this page.
+Use `@` when you want to pick a note from a list. Choosing **Harbor log.md** beside the current note writes a regular Markdown link, `[Harbor log](Harbor%20log.md)`. This is a good choice for files you share with other Markdown readers.
+
+Use `[[Harbor log]]` to link by filename. If you move the note into an Archive folder within the workspace, the wiki link still works as long as the name is unique. The regular Markdown link needs the new path.
+
+To show “the plan” and open the Low water heading, type `[[Pilot notes#Low water|the plan]]`. Use `[[#Reports]]` for a heading on this page.
 
 Hashbrown looks beside the open note and in the window’s folders. A file in the same folder takes priority. If several notes still match, include the folder, as in `[[East/North bank]]`. **Check Links** reports missing notes, headings and ambiguous names. Following a link never creates a file.
 
-Choose **View → Show Backlinks** or search for `backlinks` in the command palette. Hashbrown reads saved Markdown notes on demand. Each note appears once, whether it uses a wiki link or a regular Markdown link. Code examples and hidden folders stay out. Choose a result to open the note.
+To see which notes link to Harbor log, open it and choose **View → Show Backlinks** or search for `backlinks` in the command palette. Hashbrown reads saved Markdown notes on demand. Each note appears once, whether it uses a wiki link or a regular Markdown link. Code examples and hidden folders stay out. Choose a result to open the note.
 
 PDF and HTML exports show the words of links to other wiki notes. The HTML export also links to headings within the page.
 

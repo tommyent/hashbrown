@@ -13,10 +13,11 @@ public struct WikiLink: Equatable, Sendable {
         guard !content.contains(where: { $0.isNewline || $0 == "[" || $0 == "]" }) else { return nil }
         let parts = content.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
         let target = parts[0].trimmingCharacters(in: .whitespaces)
-        guard !target.isEmpty, !target.hasPrefix("/"), !target.contains(":"), !target.contains("\\") else { return nil }
+        guard !target.isEmpty, !target.hasPrefix("/") else { return nil }
         let address = target.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
         page = address[0].trimmingCharacters(in: .whitespaces)
-        guard !page.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) else { return nil }
+        guard !page.contains(":"), !page.contains("\\"),
+              !page.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) else { return nil }
         heading = address.count == 2 ? address[1].trimmingCharacters(in: .whitespaces) : nil
         words = parts.count == 2 ? parts[1].trimmingCharacters(in: .whitespaces) : target
         guard !words.isEmpty, heading != "" else { return nil }

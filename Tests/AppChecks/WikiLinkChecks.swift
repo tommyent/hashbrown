@@ -41,6 +41,16 @@ extension AppChecks {
             try Data("[[Harbor log]]".utf8).write(to: hidden.appendingPathComponent("Private.md"))
             let controller = page.controller
             controller.load(text: text, filename: current.lastPathComponent, url: current)
+            let viaPicker = root.appendingPathComponent("Soundings.md")
+            let note = Page("See here.\n")
+            note.controller.load(text: "See here.\n", filename: viaPicker.lastPathComponent, url: viaPicker)
+            note.controller.setEditing(true)
+            note.view.setSelectedRange((note.view.string as NSString).range(of: "here"))
+            guard let choice = note.controller.atRows("Harbor").first(where: { $0.title == current.lastPathComponent })
+            else { return expect(false, "the @ picker offers the nearby note") }
+            choice.run(note.controller)
+            expectSaved(note, "See [Harbor log](Harbor%20log.md).\n", "@ writes the note’s path as a Markdown link")
+            try Data(note.saved.utf8).write(to: viaPicker)
             controller.workspaceFolders = [root]
             controller.workspaceTrees = FolderTrees.listing(json: false, hidden: [hidden])
             var opened: URL?
@@ -57,7 +67,9 @@ extension AppChecks {
             palette.query = "backlinks"
             palette.submit()
             wait { !palette.searchPending }
-            expect(palette.step == .backlinks && palette.rows.map(\.title) == ["Pilot.md"], "backlinks omit the hidden folder")
+            expect(palette.step == .backlinks && Set(palette.rows.map(\.title)) == ["Pilot.md", "Soundings.md"],
+                   "backlinks include both @ and wiki links and omit the hidden folder")
+            palette.query = "Pilot"
             palette.submit()
             expect(opened == pilot && anchor == nil, "choosing the backlink opens its note")
         } catch { expect(false, "prepare wiki notes", error.localizedDescription) }

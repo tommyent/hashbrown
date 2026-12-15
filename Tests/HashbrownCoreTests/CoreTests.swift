@@ -2948,6 +2948,7 @@ final class CoreTests: XCTestCase {
             "Formula $MathSkip + x$ and $$DispSkip$$ and cost $5 to $10 today",
             "Read [LinkProse `InnerCodeSkip`](docs/DestSkip.md) or [docs/SelfLinkSkip.md](docs/SelfLinkSkip.md)",
             "Picture ![AltProse](pics/ImgSkip.png) and footnote[^FnSkip]",
+            "Read [[WikiSkip#Heading]] beside ProseAlpha",
             "Visit <https://exmaple.com/AutoSkip> and <usr@exmaple.com> and https://exmaple.com/BareSkip",
             "Press <kbd>KbdSkip</kbd> and <code>HtmlCodeSkip</code> and <a href=\"docs/TagHrefSkip.md\">AnchorProse</a>"
         ]
@@ -2966,6 +2967,9 @@ final class CoreTests: XCTestCase {
                     }
                 case .emphasis(let inner), .strong(let inner), .strike(let inner), .reference(let inner, _, _, _):
                     collect(from: inner, prose: &prose, skipped: &skipped)
+                case .wiki(let wiki):
+                    if wiki.source.contains("|") { collect(from: [.text(wiki.words)], prose: &prose, skipped: &skipped) }
+                    if !wiki.page.isEmpty { skipped.append(wiki.page) }
                 case .definition, .verbatim:
                     break
                 case .code(let s), .math(let s):

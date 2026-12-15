@@ -9076,6 +9076,18 @@ import WebKit
         //    zero `.spelling` results) is never cached as checked; once the canary flags "recieve", both
         //    pre-existing and typed-while-cold words on the page and in table/callout cells get underlined.
         do {
+            // Page starts in Edit. Finish its initial spell requests before simulating a cold service.
+            let coldPage = Page("Please recieve this.\n\n> [!NOTE]\n> Callout mispeled word.\n")
+            let coldScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+            coldScroll.documentView = coldPage.view
+            let coldWindow = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 800, height: 600),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+            coldWindow.contentView = coldScroll
+            defer { coldWindow.contentView = nil }
+
+            coldPage.controller.setEditing(false)
+            finishQueuedWork()
+
             var coldAttempts = 0
             SpellService.shared.resetForTesting(delays: [0.04, 0.04, 0.04]) { attempt, completion in
                 coldAttempts = attempt + 1
@@ -9106,16 +9118,6 @@ import WebKit
                 SpellService.shared.markWarmForTesting()
             }
 
-            let coldPage = Page("Please recieve this.\n\n> [!NOTE]\n> Callout mispeled word.\n")
-            let coldScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-            coldScroll.documentView = coldPage.view
-            let coldWindow = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 800, height: 600),
-                                      styleMask: [.titled], backing: .buffered, defer: false)
-            coldWindow.contentView = coldScroll
-            defer { coldWindow.contentView = nil }
-
-            coldPage.controller.setEditing(false)
-            finishQueuedWork()
             coldPage.controller.setEditing(true)
             coldPage.view.layoutManager?.ensureLayout(for: coldPage.view.textContainer!)
             if let bmp = coldPage.view.bitmapImageRepForCachingDisplay(in: coldPage.view.bounds) {

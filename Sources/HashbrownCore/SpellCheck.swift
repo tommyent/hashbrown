@@ -8,6 +8,7 @@ public enum SpellCheck {
         let shown = displayed.trimmingCharacters(in: .whitespacesAndNewlines)
         let dest = target.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !shown.isEmpty, !dest.isEmpty else { return false }
+        if let wiki = WikiLink(dest) { return !dest.contains("|") && shown == wiki.words }
         if shown.caseInsensitiveCompare(dest) == .orderedSame { return true }
         if "mailto:\(shown)".caseInsensitiveCompare(dest) == .orderedSame { return true }
         if "https://\(shown)".caseInsensitiveCompare(dest) == .orderedSame { return true }
@@ -152,6 +153,18 @@ public enum SpellCheck {
                     previous = ")"
                     s = s[parsed.end...]
                     continue
+                }
+                if allowBare, previous != "!", s.hasPrefix("[["),
+                   let close = s.dropFirst(2).firstIndex(where: { $0 == "]" || $0 == "[" || $0.isNewline }),
+                   s[close...].hasPrefix("]]") {
+                    let rest = s[close...].dropFirst(2)
+                    let source = s[..<rest.startIndex]
+                    if WikiLink(String(source)) != nil {
+                        out.append(start..<(source.firstIndex(of: "|") ?? rest.startIndex))
+                        previous = "]"
+                        s = rest
+                        continue
+                    }
                 }
             }
 
