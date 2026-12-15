@@ -21,7 +21,7 @@ final class FolderReview: ObservableObject, Equatable {
     @Published var message: String?
 
     init(_ folder: URL, hidden: Set<URL>) {
-        self.folder = folder.resolvingSymlinksInPath()
+        self.folder = URL(fileURLWithPath: FolderScan.real(folder), isDirectory: true)
         self.hidden = hidden
         key = "reviewedFolder." + PageMemory.digest(self.folder.path)
         watch()
@@ -88,10 +88,16 @@ final class FolderReview: ObservableObject, Equatable {
         }
     }
 
-    func contains(_ file: URL) -> Bool { positions[file] != nil }
+    /// FolderScan uses realpath. Foundation can shorten /private/tmp to /tmp for the very same file.
+    func listed(_ current: URL?) -> URL? {
+        guard let current else { return nil }
+        if positions[current] != nil { return current }
+        let file = URL(fileURLWithPath: FolderScan.real(current), isDirectory: false)
+        return positions[file] == nil ? nil : file
+    }
 
     func adjacent(to file: URL?, by step: Int) -> URL? {
-        guard let file, let index = positions[file] else {
+        guard let file = listed(file), let index = positions[file] else {
             return step > 0 ? (files.first { !reviewed.contains($0) } ?? files.first) : nil
         }
         let next = index + step
@@ -99,7 +105,7 @@ final class FolderReview: ObservableObject, Equatable {
     }
 
     func toggle(_ file: URL, text: String) async {
-        guard !marking, contains(file) else { return }
+        guard !marking, let file = listed(file) else { return }
         message = nil
         if reviewed.contains(file) {
             record(file, stamp: nil)
@@ -113,7 +119,7 @@ final class FolderReview: ObservableObject, Equatable {
                   FilePrep.decode(bytes).utf8.elementsEqual(text.utf8), Self.stamp(file) == date else { return nil }
             return date
         }.value
-        guard let stamp, contains(file) else {
+        guard let stamp, positions[file] != nil else {
             message = "This page differs from the file on disk. Save or reload it before marking it reviewed."
             refresh()
             return
@@ -130,13 +136,70 @@ final class FolderReview: ObservableObject, Equatable {
     }
 }
 
+/// A loose note gets a temporary queue without changing any saved workspace.
+struct FolderReviewFiles: View {
+    @ObservedObject var review: FolderReview
+    let page: PageController
+    let current: URL?
+
+    var body: some View {
+        let selected = review.listed(current)
+        VStack(alignment: .leading, spacing: 4) {
+            Label(review.folder.lastPathComponent, systemImage: "folder")
+                .font(.headline).lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .help(review.folder.path)
+            ScrollViewReader { proxy in
+                List(review.files, id: \.self) { file in
+                    let marked = review.reviewed.contains(file)
+                    Button {
+                        if selected != file { page.openFile?(file, nil, false) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(marked ? Color(nsColor: page.theme.accent) : Color.secondary)
+                            Text(String(file.path.dropFirst(review.folder.path.count + 1)))
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(RoundedRectangle(cornerRadius: 6)
+                        .fill(Color(nsColor: page.theme.primary).opacity(selected == file ? 0.2 : 0)))
+                    .help(file.path)
+                    .id(file)
+                }
+                .listStyle(.sidebar)
+                .onChange(of: selected, initial: true) { _, url in
+                    if let url { proxy.scrollTo(url) }
+                }
+            }
+        }
+    }
+}
+
+extension PageController {
+    // A keyboard shortcut may outlive the view that installed it. Resolve each key against the live page.
+    func stepInFolderReview(_ step: Int) {
+        guard let target = folderReview?.adjacent(to: fileURL, by: step) else { return }
+        openFile?(target, nil, false)
+    }
+
+    func toggleFolderReviewMark() {
+        guard let review = folderReview, let file = review.listed(fileURL) else { return }
+        let text = sourceText
+        Task { await review.toggle(file, text: text) }
+    }
+}
+
 struct FolderReviewStrip: View {
     @ObservedObject var review: FolderReview
     @ObservedObject var page: PageController
     let current: URL?
 
     var body: some View {
-        let file = current?.resolvingSymlinksInPath()
+        let file = review.listed(current)
         let previous = review.adjacent(to: file, by: -1)
         let next = review.adjacent(to: file, by: 1)
         HStack(spacing: 10) {
@@ -151,31 +214,30 @@ struct FolderReviewStrip: View {
                     Text("\(review.reviewed.count)/\(review.files.count)").fixedSize()
                 }
                 .monospacedDigit()
+                .layoutPriority(-1)
                 .help(review.folder.path)
-                if let file, review.contains(file) {
+                if let file {
                     let marked = review.reviewed.contains(file)
-                    Button {
-                        let text = page.sourceText
-                        Task { await review.toggle(file, text: text) }
-                    } label: {
+                    Button(action: page.toggleFolderReviewMark) {
                         Label(marked ? "Reviewed" : "Mark Reviewed", systemImage: marked ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(marked ? Color(nsColor: page.theme.accent) : Color.primary)
                     }
+                    .fixedSize()
                     .keyboardShortcut(.return, modifiers: [.command, .control])
-                    .disabled(review.marking || page.fileURL != current)
+                    .disabled(review.marking || review.listed(page.fileURL) != file)
                     .help(marked ? "Mark this file unreviewed (⌃⌘Return)" : "Mark the saved file reviewed (⌃⌘Return)")
-                } else if let next {
-                    Button(review.reviewed.isEmpty ? "Start Review" : "Resume Review") { page.openFile?(next, nil, false) }
+                } else if next != nil {
+                    Button(review.reviewed.isEmpty ? "Start Review" : "Resume Review") { page.stepInFolderReview(1) }
                 }
             }
             Spacer(minLength: 0)
-            Button { if let previous { page.openFile?(previous, nil, false) } } label: {
+            Button { page.stepInFolderReview(-1) } label: {
                 Label("Previous File", systemImage: "chevron.left").labelStyle(.iconOnly)
             }
             .keyboardShortcut("[", modifiers: [.option, .command])
             .help("Previous file (⌥⌘[)")
             .disabled(previous == nil)
-            Button { if let next { page.openFile?(next, nil, false) } } label: {
+            Button { page.stepInFolderReview(1) } label: {
                 Label("Next File", systemImage: "chevron.right").labelStyle(.iconOnly)
             }
             .keyboardShortcut("]", modifiers: [.option, .command])

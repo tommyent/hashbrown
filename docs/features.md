@@ -16,6 +16,8 @@ Use **File → Save Workspace…** to name a window's folders. **File → Open W
 
 Open a note and choose **File → Review This Folder**, or search for **Review This Folder** in the command palette. To start from another folder, right-click it in the sidebar and choose **Review This Folder**. The queue includes Markdown files in subfolders, in sidebar order. Folders hidden in the workspace stay out.
 
+If the sidebar has no folders or pins, it shows the files in this review until you close the strip. You can click a file in the list to jump to it. Your saved workspace stays unchanged.
+
 Use the arrows above the page or press `⌥⌘[` and `⌥⌘]` to move between files. Opening a file leaves the count unchanged. Choose **Mark Reviewed** (`⌃⌘Return`) to count the saved version. Choose **Reviewed** again to remove the mark.
 
 Close the strip with **×**. Hashbrown remembers progress for that folder on this Mac. A file with a new modification date needs review again. Folder review leaves the comparison version in Local History alone.

@@ -5,7 +5,9 @@ import SwiftUI
 extension AppChecks {
     static func checkFolderReview() {
         let fm = FileManager.default
-        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent("Reports", isDirectory: true)
+        let home = URL(fileURLWithPath: FolderScan.real(fm.homeDirectoryForCurrentUser), isDirectory: true)
+        let root = home.appendingPathComponent("Reports", isDirectory: true)
+        let alias = home.appendingPathComponent("Reports alias", isDirectory: true)
         let hidden = root.appendingPathComponent("Hidden", isDirectory: true)
         let first = root.appendingPathComponent("Note 2.md")
         let last = root.appendingPathComponent("Note 10.md")
@@ -16,13 +18,15 @@ extension AppChecks {
         }
         do {
             try fm.createDirectory(at: hidden, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: alias, withDestinationURL: root)
             for file in [first, last, hidden.appendingPathComponent("Skip.md"), root.appendingPathComponent("Skip.json")] {
                 try Data(source.utf8).write(to: file)
             }
             var space = Workspace()
             space.hidden = [hidden]
             let page = Page("")
-            page.controller.load(text: source, filename: first.lastPathComponent, url: first)
+            let opened = alias.appendingPathComponent(first.lastPathComponent)
+            page.controller.load(text: source, filename: first.lastPathComponent, url: opened)
             let palette = Palette(page: page.controller, workspace: .constant(space))
             guard let row = palette.rows.first(where: { $0.id == "reviewFolder" }) else {
                 return expect(false, "Review This Folder is in the command palette")
@@ -32,12 +36,25 @@ extension AppChecks {
             wait { review.loaded }
             expect(review.files == [first, last] && review.reviewed.isEmpty,
                    "folder review follows the sidebar's order and ignores hidden folders and non-Markdown files")
+            expect(review.listed(opened) == first && review.listed(first.resolvingSymlinksInPath()) == first &&
+                   review.adjacent(to: opened, by: 1) == last && review.adjacent(to: opened, by: -1) == nil,
+                   "the open note matches its scanned row through a folder alias and the next arrow leaves it")
+            var visits = [URL]()
+            page.controller.openFile = { [weak controller = page.controller] url, _, _ in
+                visits.append(url)
+                controller?.fileURL = url
+            }
+            let step = page.controller.stepInFolderReview
+            step(1)
+            step(1)
+            step(-1)
+            expect(visits == [last, first], "a reused review shortcut follows the current page and stops at the end")
             expect(review.adjacent(to: first, by: -1) == nil && review.adjacent(to: first, by: 1) == last &&
                    review.adjacent(to: last, by: -1) == first && review.adjacent(to: last, by: 1) == nil,
                    "previous and next stop at the ends")
             func toggle(_ text: String) {
                 var done = false
-                Task { await review.toggle(first, text: text); done = true }
+                Task { await review.toggle(opened, text: text); done = true }
                 wait { done }
             }
             toggle("Unsaved")

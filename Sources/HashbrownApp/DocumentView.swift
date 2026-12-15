@@ -186,6 +186,9 @@ struct DocumentView: View {
         .onChange(of: sidebar) { _, new in
             if taken.sidebar == new { taken.sidebar = nil } else { tabs.tell(new) }
         }
+        .onChange(of: page.folderReview) { _, review in
+            if review != nil, workspace.folders.isEmpty, workspace.pinned.isEmpty { showsSidebar = true }
+        }
         .onAppear {
             let handed = SidebarOpen.take(fileURL)
             if let handed { page.folderReview = handed.review }

@@ -58,8 +58,14 @@ struct DocumentSidebar: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 if let tabs { OpenTabs(tabs: tabs, theme: page.theme) }
-                FolderSidebar(workspace: $workspace, query: $query, current: current, searchRequests: searchRequests,
-                              page: page, onSaveWorkspace: onSaveWorkspace)
+                Group {
+                    if let review = page.folderReview, workspace.folders.isEmpty, workspace.pinned.isEmpty {
+                        FolderReviewFiles(review: review, page: page, current: current)
+                    } else {
+                        FolderSidebar(workspace: $workspace, query: $query, current: current, searchRequests: searchRequests,
+                                      page: page, onSaveWorkspace: onSaveWorkspace)
+                    }
+                }
                     .environment(\.rowTint, Color(nsColor: page.theme.primary))
                     .frame(maxHeight: .infinity)
                     .onPreferenceChange(FileListHeight.self) { listHeight = $0 }
