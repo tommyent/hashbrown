@@ -447,7 +447,7 @@ struct HashbrownCommands: Commands {
             Toggle("Show Word Count", isOn: $app.showWordCount)
                 .disabled(page == nil)
             Divider()
-            Menu("Theme") { ThemeMenu(shown: page?.theme) }
+            Menu("Theme") { ThemeMenu() }
             Divider()
             Group {
                 Button("Zoom In") { page?.zoom(by: 1.1, anchor: nil) }

@@ -35,7 +35,9 @@ final class Palette: ObservableObject {
     @Published var query = "" {
         didSet {
             guard query != oldValue else { return }
+            let first = selected == 0
             selected = 0
+            if first && step == .themes { tryTheme() }
             if step == .search || step == .files { updateResults() }
             scheduleFontPreview()
         }
@@ -149,6 +151,7 @@ final class Palette: ObservableObject {
     }
 
     private func enter(_ next: Step) {
+        let previousQuery = query
         steps.append(next)
         switch next {
         case .commands:
@@ -170,7 +173,12 @@ final class Palette: ObservableObject {
         default: query = ""
         }
         // On the one in use, where there is one.
-        selected = rows.firstIndex { $0.ticked == true && next != .sidebar } ?? 0
+        selected = next == .commands || next == .sidebar ? 0 : (rows.firstIndex { $0.ticked == true } ?? 0)
+        if next == .sidebar {
+            let words = previousQuery.lowercased()
+            if words.contains("html") { selected = 1 }
+            if words.contains("hidden"), rows.count > 2 { selected = 2 }
+        }
         tryTheme()
         scheduleFontPreview()
     }
@@ -226,8 +234,10 @@ final class Palette: ObservableObject {
     }
 
     private func tryTheme() {
-        guard step == .themes, let before = themeBefore, rows.indices.contains(selected), let pair = rows[selected].paint else { return }
-        page.preview(pair.look(dark: before.isDark))
+        guard step == .themes, let before = themeBefore else { return }
+        let choices = rows
+        let pair = choices.indices.contains(selected) ? choices[selected].paint : nil
+        page.preview(pair?.look(dark: AppState.shared.showsDark) ?? before)
     }
 
     private func restoreTheme() {
@@ -312,27 +322,31 @@ final class Palette: ObservableObject {
         rows.append(Row(id: "files", symbol: "doc", title: "Open File", opens: .files))
         if folders {
             rows.append(Row(id: "search", symbol: "text.magnifyingglass", title: "Search in Folder", opens: .search))
-            rows.append(Row(id: "sidebar", symbol: "sidebar.leading", title: "Show in Sidebar", opens: .sidebar))
+            rows.append(Row(id: "sidebar", symbol: "sidebar.leading", title: "Show in Sidebar", opens: .sidebar,
+                            keywords: "include json html files hidden folders unhide"))
         }
         rows.append(Row(id: "zoom", symbol: "plus.magnifyingglass", title: "Zoom", detail: "\(page.zoomPercent)%", opens: .zoom))
         rows.append(contentsOf: fontCommands)
-        if page.fileURL != nil, page.windowDocument != nil { rows.append(Row(id: "rename", symbol: "character.cursor.ibeam", title: "Rename File…", opens: .rename)) }
+        if page.fileURL != nil, page.windowDocument != nil { rows.append(Row(id: "rename", symbol: "character.cursor.ibeam", title: "Rename File…", opens: .rename, keywords: "tab")) }
         if folders { rows.append(Row(id: "saveWorkspace", symbol: "square.stack.3d.up", title: "Save Workspace…", opens: .saveWorkspace)) }
         if page.canToggleEditing {
             rows.append(Row(id: "edit", symbol: "pencil", title: page.editing ? "Stop Editing" : "Edit", key: "⌘E", run: closing { page.setEditing(!page.editing) }))
         }
         if page.kind == .markdown {
-            rows.append(Row(id: "beside", symbol: "rectangle.split.2x1", title: "Markdown Beside the Page", key: "⌘R", run: closing { page.toggleSource() }))
+            rows.append(Row(id: "beside", symbol: "rectangle.split.2x1", title: "Markdown Beside the Page", key: "⌘R",
+                            keywords: "source preview split", run: closing { page.toggleSource() }))
         }
         if page.canCommentSelection {
             rows.append(Row(id: "comment", symbol: "bubble.left", title: "Comment…", key: "⇧⌘M", run: closing { page.openCommentComposer() }))
         }
         if page.canCompare {
-            rows.append(Row(id: "changes", symbol: "plusminus", title: page.localReview == nil ? "Changes" : "Local History", keywords: "changes versions", run: closing { page.toggleChangesView() }))
-        }
-        if page.localReview != nil {
+            let git = page.localReview == nil
+            rows.append(Row(id: "changes", symbol: "clock.arrow.circlepath", title: git ? "Version History" : "Local History",
+                            keywords: git ? "changes versions git commits" : "changes versions", run: closing { page.toggleHistory() }))
             rows.append(Row(id: "compareVersion", symbol: "doc.on.doc", title: "Compare with Selected Version", key: "⌃⌘D",
-                            run: closing { page.toggleDiff() }))
+                            keywords: git ? "git diff" : "diff", run: closing { page.toggleDiff() }))
+            rows.append(Row(id: "margin", symbol: "plusminus", title: "Mark Changes in the Margin", ticked: page.showChanges,
+                            run: closing { page.toggleChanges() }))
             if page.canMarkReviewed {
                 rows.append(Row(id: "markReviewed", symbol: "checkmark", title: "Mark Changes as Reviewed", run: closing { page.markReviewed() }))
             }
@@ -340,7 +354,7 @@ final class Palette: ObservableObject {
         rows.append(Row(id: "pdf", symbol: "doc.richtext", title: "Export as PDF…", key: "⇧⌘E", run: closing { page.exportPDF() }))
         if page.kind == .markdown { rows.append(Row(id: "links", symbol: "checkmark.circle", title: "Check Links…", key: "⌃⌘L", run: closing { page.checkLinks() })) }
         if page.canReviewSpelling {
-            rows.append(Row(id: "spelling", symbol: "text.badge.checkmark", title: "Review Spelling…", keywords: "typos corrections", run: closing { page.toggleSpellingReview() }))
+            rows.append(Row(id: "spelling", symbol: "text.badge.checkmark", title: "Review Spelling…", keywords: "check typos corrections", run: closing { page.toggleSpellingReview() }))
         }
         rows.append(Row(id: "find", symbol: "magnifyingglass", title: "Find in This File…", key: "⌘F", run: closing { page.showFindBar() }))
         if ClosedTabs.shared.canReopen {
@@ -449,9 +463,9 @@ final class Palette: ObservableObject {
     }
 
     private var themes: [Row] {
-        let dark = themeBefore?.isDark ?? page.theme.isDark
+        let dark = AppState.shared.showsDark
         let current = dark ? AppState.shared.darkTheme : AppState.shared.lightTheme
-        return ThemePair.all.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map { pair in
+        return (ThemePair.all + AppState.shared.importedPairs).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map { pair in
             Row(id: pair.id, symbol: "circle.fill", title: pair.name, detail: pair.both ? "light and dark" : pair.light != nil ? "light" : "dark",
                 ticked: pair.id == current, paint: pair) { [weak self] in
                 // Kept: the setting changes, and every window follows it.
@@ -557,7 +571,7 @@ final class Palette: ObservableObject {
             Row(id: "html", symbol: "chevron.left.forwardslash.chevron.right", title: "HTML Files", ticked: current.includeHTML) { binding.wrappedValue.includeHTML.toggle() },
         ]
         for folder in current.hiddenByName {
-            rows.append(Row(id: folder.url.path, symbol: "folder", title: folder.url.lastPathComponent, detail: "hidden: \(folder.name)", ticked: false) {
+            rows.append(Row(id: folder.url.path, symbol: "folder", title: folder.url.lastPathComponent, detail: "hidden: \(folder.name)", ticked: false, keywords: "hidden folders unhide") {
                 binding.wrappedValue.hidden.remove(folder.url)
             })
         }

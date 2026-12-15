@@ -39,6 +39,7 @@ final class AppState: ObservableObject {
             MainActor.assumeIsolated { if AppState.shared.macIsDark != dark { AppState.shared.macIsDark = dark } }
         }
     }
+    @Published private(set) var importedThemes: [String: ThemeFile]
     /// The theme used when the page is light, and the one used when it's dark (HBTheme ids).
     @Published var lightTheme: String { didSet { persist(); persistQL(); remember(lightTheme) } }
     @Published var darkTheme: String { didSet { persist(); persistQL(); remember(darkTheme) } }
@@ -99,8 +100,14 @@ final class AppState: ObservableObject {
         remoteImages = defaults.object(forKey: "remoteImages") as? Bool ?? true
         appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         // By the id the theme has now: a choice stored before the themes changed names is still the same theme.
-        let light = HBTheme.named(defaults.string(forKey: "lightTheme"), dark: false).id
-        let dark = HBTheme.named(defaults.string(forKey: "darkTheme"), dark: true).id
+        let files = (defaults.dictionary(forKey: "customThemes") ?? [:])
+            .compactMapValues { ($0 as? Data).flatMap { try? ThemeFile(data: $0) } }
+            .filter { $0.key == $0.value.id }
+        importedThemes = files
+        let lightID = defaults.string(forKey: "lightTheme")
+        let darkID = defaults.string(forKey: "darkTheme")
+        let light = files[lightID ?? ""]?.id ?? HBTheme.named(lightID, dark: false).id
+        let dark = files[darkID ?? ""]?.id ?? HBTheme.named(darkID, dark: true).id
         lightTheme = light
         darkTheme = dark
         // Until something is chosen, the two in use.
@@ -124,7 +131,24 @@ final class AppState: ObservableObject {
     }
 
     /// The chosen theme for a light or a dark page.
-    func theme(dark: Bool) -> HBTheme { HBTheme.named(dark ? darkTheme : lightTheme, dark: dark) }
+    func theme(dark: Bool) -> HBTheme {
+        let id = dark ? darkTheme : lightTheme
+        return importedThemes[id]?.look(dark: dark) ?? HBTheme.named(id, dark: dark)
+    }
+
+    func installTheme(_ file: ThemeFile, forDark dark: Bool) {
+        importedThemes[file.id] = file
+        defaults.set(importedThemes.mapValues(\.data), forKey: "customThemes")
+        if dark { darkTheme = file.id } else { lightTheme = file.id }
+    }
+
+    func removeTheme(_ id: String) {
+        guard importedThemes.removeValue(forKey: id) != nil else { return }
+        defaults.set(importedThemes.mapValues(\.data), forKey: "customThemes")
+        if lightTheme == id { lightTheme = HBTheme.defaultLightID }
+        if darkTheme == id { darkTheme = HBTheme.defaultDarkID }
+        recentThemes.removeAll { $0 == id }
+    }
 
     /// Picks a theme and shows it now: a dark theme chosen on a light page pins the page dark, and the other
     /// way round. While the page already matches, Match System stays on.
@@ -251,7 +275,9 @@ final class AppState: ObservableObject {
             "markdown": qlMarkdown, "quarto": qlQuarto, "json": qlJSON,
             "yaml": qlYAML, "csv": qlCSV, "plain": qlPlain,
             "paper": appearance == .paper, "dark": appearance == .dark,
-            "lightTheme": lightTheme, "darkTheme": darkTheme
+            "lightTheme": lightTheme, "darkTheme": darkTheme,
+            "customThemes": importedThemes.filter { $0.key == lightTheme || $0.key == darkTheme }
+                .mapValues { $0.data.base64EncodedString() }
         ]
         let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted])
         try? data?.write(to: folder.appendingPathComponent("ql.json"))

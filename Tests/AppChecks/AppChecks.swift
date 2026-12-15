@@ -5125,7 +5125,7 @@ import WebKit
         expect(commands.rows.first?.title == "Change Theme" && commands.rows.first?.opens == .themes
                && commands.rows.contains { $0.title == "Find in This File…" && $0.opens == nil },
                "the palette lists the commands, Change Theme first with a next step", "\(commands.rows.map(\.title))")
-        commands.query = "chec"
+        commands.query = "check li"
         expect(commands.rows.map(\.title) == ["Check Links…"], "typing narrows them", "\(commands.rows.map(\.title))")
         commands.query = "theme"
         commands.submit()
@@ -11252,6 +11252,8 @@ import WebKit
         ("checkPaintBox", checkPaintBox),
         ("checkPalette", checkPalette),
         ("checkPaletteLookup", checkPaletteLookup),
+        ("checkPaletteAliases", checkPaletteAliases),
+        ("checkCustomThemes", checkCustomThemes),
         ("checkPaletteTypography", checkPaletteTypography),
         ("checkFileFont", checkFileFont),
         ("checkImageSizes", checkImageSizes),

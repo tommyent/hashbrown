@@ -804,7 +804,7 @@ private struct DocumentChrome: ViewModifier {
             }
             // From the setting, not from the window's look, which now follows the theme (see `preferredColorScheme`).
             .onChange(of: app.showsDark) { _, new in page.setTheme(dark: new) }
-            .onChange(of: [app.lightTheme, app.darkTheme]) { _, _ in page.setTheme(dark: app.showsDark) }
+            .onChange(of: app.theme(dark: app.showsDark)) { _, _ in page.setTheme(dark: app.showsDark) }
             .onChange(of: app.spaceBelow) { _, _ in page.rebuild(keepUndo: true) }
             .onChange(of: app.typography) { _, _ in page.rebuild(keepUndo: true) }
             .onChange(of: app.remoteImages) { _, _ in page.rebuild(keepUndo: true) }
@@ -878,8 +878,6 @@ private struct DocumentChrome: ViewModifier {
 /// View › Theme: the page's appearance, the themes chosen last (each with its paint), and All Themes…, which
 /// opens Settings › Appearance. It listed every theme before: 84 items.
 struct ThemeMenu: View {
-    /// The theme the front page shows now.
-    var shown: HBTheme?
     @ObservedObject private var app = AppState.shared
 
     var body: some View {
@@ -888,18 +886,19 @@ struct ThemeMenu: View {
         }
         Divider()
         Section("Recent") {
-            ForEach(app.recentThemes.compactMap(ThemePair.named)) { pair in
+            ForEach(app.recentThemes.compactMap(app.pair)) { pair in
                 Toggle(isOn: Binding(get: { app.theme(dark: dark).id == pair.id }, set: { _ in PaintBox.choose(pair, forDark: dark) })) {
                     Label { Text(pair.name) } icon: { Image(nsImage: Self.paint(pair)) }
                 }
             }
         }
         Divider()
+        Menu("Custom Themes") { CustomThemeMenu(forDark: dark) }
         Button("All Themes…") { Self.openAll() }
     }
 
     /// The page a pick goes to: the one the front window shows.
-    private var dark: Bool { shown?.isDark ?? PaintBox.showingDark }
+    private var dark: Bool { app.showsDark }
 
     static func paint(_ pair: ThemePair) -> NSImage {
         ImageRenderer(content: PaintDot(pair: pair, size: 14).padding(-3.5)).nsImage ?? NSImage()

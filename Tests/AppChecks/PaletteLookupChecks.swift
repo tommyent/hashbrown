@@ -2,6 +2,37 @@ import AppKit
 import SwiftUI
 
 extension AppChecks {
+    static func checkPaletteAliases() {
+        let page = Page("# Notes\n\nTest.\n")
+        let root = FileManager.default.homeDirectoryForCurrentUser
+        let hidden = root.appendingPathComponent("build", isDirectory: true)
+        try? FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
+        var space = Workspace()
+        space.folders = [root]
+        space.hidden = [hidden]
+        let commands = Palette(page: page.controller, workspace: .constant(space))
+        page.controller.tracked = true
+        for (word, id) in [("history", "changes"), ("version", "changes"), ("git", "changes"),
+                           ("compare", "compareVersion"), ("diff", "compareVersion"), ("margin", "margin"),
+                           ("source", "beside"), ("preview", "beside"), ("check spelling", "spelling")] {
+            commands.query = word
+            expect(commands.rows.first?.id == id, "\(word) finds \(id) at the top level", "\(commands.rows.map(\.title))")
+        }
+        for (word, title) in [("json", "JSON Files"), ("html", "HTML Files"), ("hidden", "build")] {
+            commands.query = word
+            commands.submit()
+            expect(commands.step == .sidebar && commands.rows[commands.selected].title == title,
+                   "\(word) opens Show in Sidebar on \(title)")
+            commands.back()
+        }
+        page.controller.tracked = false
+        page.controller.localHistory = LocalHistory()
+        commands.query = "history"
+        expect(commands.rows.first?.title == "Local History", "untracked Markdown keeps local history")
+        commands.query = "git"
+        expect(!commands.rows.contains { $0.id == "changes" }, "Git does not name local history")
+    }
+
     static func checkPaletteLookup() {
         let fm = FileManager.default
         let root = fm.homeDirectoryForCurrentUser.appendingPathComponent("Palette-\(UUID().uuidString)", isDirectory: true)

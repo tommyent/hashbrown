@@ -18,7 +18,8 @@ enum WelcomeDocument {
     - View › Document Statistics (⌥⌘I) counts words, characters, and reading time. View › Show Word Count keeps a count in the bottom corner, and starts off
     - While you edit, misspelled words on the page, in tables, and in callouts are underlined. Nothing is autocorrected. Checking starts on
     - Press ⇧⌘P for the command palette: commands, headings (⌃⌘O), recent files, and Markdown files in the window's folders
-    - Pick a theme in Settings › Appearance. There are 55, with light and dark looks (83 in all). Match System follows the Mac
+    - Pick a theme in Settings › Appearance. There are 55 built-in themes with 83 looks. Match System follows the Mac
+    - To make a theme, choose Custom Themes › Save Example Theme… in Appearance. Edit the JSON colors yourself or give the file to an agent. Choose Import Theme… to try it. [Custom theme guide](https://tommyent.github.io/hashbrown/themes.html)
     - In a Git folder, the margin marks what changed since the last commit. View › Version History lists committed versions, and ⌃⌘D compares the selected one line by line
 
     ### A task list

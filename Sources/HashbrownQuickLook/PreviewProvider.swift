@@ -47,7 +47,12 @@ enum QuickLookGate {
         let settings = load()
         let dark = settings["dark"] as? Bool == true
             || (settings["paper"] as? Bool != true && UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark")
-        return HBTheme.named(settings[dark ? "darkTheme" : "lightTheme"] as? String, dark: dark)
+        let id = settings[dark ? "darkTheme" : "lightTheme"] as? String
+        if let id, let source = (settings["customThemes"] as? [String: String])?[id],
+           let data = Data(base64Encoded: source), let file = try? ThemeFile(data: data), file.id == id {
+            return file.look(dark: dark)
+        }
+        return HBTheme.named(id, dark: dark)
     }
 
     private static func load() -> [String: Any] {

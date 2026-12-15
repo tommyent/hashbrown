@@ -86,7 +86,7 @@ struct PaintBox: View {
 
     private var trying: String? { hover ?? keyed }
     private var current: String { forDark ? app.darkTheme : app.lightTheme }
-    private var shown: [ThemePair] { let (own, other) = ThemePair.forPage(dark: forDark); return own + other }
+    private var shown: [ThemePair] { let (own, other) = ThemePair.forPage(dark: forDark); return own + other + app.importedPairs }
 
     var body: some View {
         let (own, other) = ThemePair.forPage(dark: forDark)
@@ -122,10 +122,16 @@ struct PaintBox: View {
             .onKeyPress(phases: .down) { key($0) }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(forDark ? "Themes for the dark page" : "Themes for the light page")
-            Toggle("Gradient in the top bar", isOn: $barWash)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("The theme’s colours behind the tabs. Off, the tabs sit on the window.")
+            HStack(spacing: 12) {
+                Toggle("Gradient in the top bar", isOn: $barWash)
+                    .toggleStyle(.switch)
+                    .help("The theme’s colours behind the tabs. Off, the tabs sit on the window.")
+                HStack(spacing: 0) {
+                    ForEach(app.importedPairs.prefix(3)) { pair in paint(pair, size: 17) }
+                }
+                Menu("Custom Themes") { CustomThemeMenu(forDark: forDark) }.fixedSize()
+            }
+            .controlSize(.small)
             Text("Pick a page above, then a paint. A split paint is a theme with a light look and a dark one. Hover to try it on the page; type a name to jump to it. Print and PDF use \(HBTheme.light.name).")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -140,7 +146,7 @@ struct PaintBox: View {
     /// A page, in its theme or in the paint being tried on it. A click picks it as the page paints go to.
     private func card(dark: Bool) -> some View {
         let id = (dark == forDark ? trying : nil) ?? (dark ? app.darkTheme : app.lightTheme)
-        let pair = ThemePair.named(id) ?? ThemePair.all[0]
+        let pair = app.pair(id) ?? ThemePair.all[0]
         let previewing = dark == forDark && trying != nil
         let target = dark == forDark
         return Button { forDark = dark; keyed = nil } label: {
@@ -189,9 +195,9 @@ struct PaintBox: View {
         }
     }
 
-    private func paint(_ pair: ThemePair) -> some View {
+    private func paint(_ pair: ThemePair, size: CGFloat = 27) -> some View {
         Button { Self.choose(pair, forDark: forDark); keyed = nil } label: {
-            PaintDot(pair: pair, size: 27, selected: pair.id == current, lifted: pair.id == trying)
+            PaintDot(pair: pair, size: size, selected: pair.id == current, lifted: pair.id == trying)
         }
         .buttonStyle(.plain)
         .onHover { over in
@@ -217,7 +223,7 @@ struct PaintBox: View {
         case .upArrow: return move(-Self.perRow)
         case .downArrow: return move(Self.perRow)
         case .return, .space:
-            guard let keyed, let pair = ThemePair.named(keyed) else { return .ignored }
+            guard let keyed, let pair = app.pair(keyed) else { return .ignored }
             Self.choose(pair, forDark: forDark)
             self.keyed = nil
             return .handled

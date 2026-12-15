@@ -1,0 +1,20 @@
+{
+  "id": "harbor",
+  "name": "Harbor",
+  "light": {
+    "paper": "#F4F8F3",
+    "ink": "#17383F",
+    "accent": "#00776D",
+    "link": "#2666A2",
+    "code": "#E3EEE9",
+    "second": "#EC9144"
+  },
+  "dark": {
+    "paper": "#0F2631",
+    "ink": "#DDF1ED",
+    "accent": "#6FE2C6",
+    "link": "#92CDFF",
+    "code": "#142F3B",
+    "second": "#F6AF70"
+  }
+}
