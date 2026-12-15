@@ -14,6 +14,10 @@ File-specific fonts and image widths are separate display settings. Clearing his
 
 Images with web addresses load from their servers by default. Those servers can learn that you opened a document containing their images. Turn off **Load images from the web** in Settings to leave them as links instead.
 
+## HTML export
+
+Before sharing an HTML export, check the local pictures referenced by the note. The exported file includes copies of supported pictures in the note’s folder and subfolders, which can include image metadata. Web pictures become links. Hashbrown leaves out review comments.
+
 ## Checking web links
 
 **Check Web Links** in the app and `hashbrown check --web` in the command line contact each linked website to see whether its page responds. Use the local link check when you do not want those requests.

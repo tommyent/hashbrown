@@ -37,6 +37,7 @@ extension AppChecks {
 
         caret(at: "Intro")
         let untitled = ids()
+        expect(untitled.contains("htmlExport"), "an unsaved Markdown page offers HTML export")
         expect(untitled.isDisjoint(with: ["copyMarkdown", "copyLocation", "copyPath", "reveal", "pin"]) && untitled.contains("exportClean"),
                "an Untitled page with nothing selected offers none of the copies, Reveal or Pin, and does offer the export",
                "\(untitled.sorted())")
@@ -68,7 +69,7 @@ extension AppChecks {
         let json = Page("")
         json.controller.load(text: "{\"a\": 1}\n", filename: "data.json", url: nil)
         let jsonIDs = Set(Palette(page: json.controller, workspace: .constant(Workspace())).rows.map(\.id))
-        expect(jsonIDs.isDisjoint(with: ["copyMarkdown", "copyLocation", "exportClean"]),
+        expect(jsonIDs.isDisjoint(with: ["copyMarkdown", "copyLocation", "exportClean", "htmlExport"]),
                "a JSON page offers neither the Markdown copies nor the export", "\(jsonIDs.sorted())")
     }
 

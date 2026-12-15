@@ -17,6 +17,7 @@ hashbrown: Markdown for the Mac, from the command line
                      [--reply <ID> <text> [--by <name>]]
                      [--resolve <ID>]
   hashbrown pdf <file> [-o <out.pdf>]          Export a file as a PDF
+  hashbrown html <file> [-o <out.html>]        Export Markdown to a new HTML file
   hashbrown workspaces [--json]                List the workspaces saved in Hashbrown: names, folders, hidden folders
   hashbrown theme guide                        Print the offline guide to making a theme
   hashbrown theme example                      Print the Harbor theme as JSON
@@ -297,6 +298,26 @@ case "theme":
         print(read(folder.appendingPathComponent(name)), terminator: "")
     } else {
         fail("usage: hashbrown theme guide | example | check <file> [--json]")
+    }
+
+case "html":
+    let output = flag("-o", "--output", value: true)
+    guard arguments.count == 1, !json else { fail("usage: hashbrown html <file.md> [-o <out.html>]") }
+    let file = fileURL(arguments[0])
+    guard FilePrep.detect(filename: file.lastPathComponent).isMarkdown else {
+        fail("hashbrown html: choose a Markdown file")
+    }
+    let target = output.map(fileURL) ?? file.deletingPathExtension().appendingPathExtension("html")
+    guard FilePrep.detect(filename: target.lastPathComponent) == .html else {
+        fail("hashbrown html: use an .html or .htm output name")
+    }
+    do {
+        let page = try HTMLExporter.page(markdown: read(file), title: file.deletingPathExtension().lastPathComponent, beside: file)
+        try Data(page.utf8).write(to: target, options: .withoutOverwriting)
+        print(target.path)
+    } catch {
+        FileHandle.standardError.write(Data(("hashbrown html: \(error.localizedDescription)\n").utf8))
+        exit(1)
     }
 
 case "pdf":

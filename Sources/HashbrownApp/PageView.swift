@@ -1926,6 +1926,22 @@ final class PageController: ObservableObject {
         if alert.runModal() == .alertFirstButtonReturn { exportMarkdownWithoutComments() }
     }
 
+    func exportHTML() {
+        guard kind == .markdown else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.html]
+        let title = (exportName as NSString).deletingPathExtension
+        panel.nameFieldStringValue = title + ".html"
+        panel.message = "The page includes local pictures. Web pictures become links. Comments are left out."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let page = try HTMLExporter.page(markdown: rawText, title: title, beside: fileURL)
+            try Data(page.utf8).write(to: url, options: .atomic)
+        } catch {
+            NSApp.presentError(error)
+        }
+    }
+
     func exportPDF() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]

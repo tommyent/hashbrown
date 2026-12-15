@@ -42,6 +42,10 @@ Search for **Text Size**, **Line Spacing**, **Reading Width**, **Editing Width**
 
 Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the default theme for light mode. Pages break between lines and table rows.
 
+For a Markdown page, choose **File → Export as HTML…** or search for **Export as HTML** in the command palette. The result is one file with selectable text, heading links, tables, formulas and diagrams. It uses a light or dark reading style that follows the browser. The export leaves out review comments and scripts.
+
+Hashbrown includes supported pictures from the note’s folder and its subfolders. Web pictures become links. A picture that can’t be included appears as its description. Relative links to other notes still need those files at the same relative paths.
+
 ## Make your own theme
 
 In **Settings → Appearance → Custom Themes**, choose **Open Theme Guide** to open an [editable copy](themes.md) in Hashbrown. Edit the example and choose **Apply Theme from Page** in the command palette. Keep one JSON code block on the page. Applying it updates the theme for the current appearance. Saving the page keeps the Markdown draft.

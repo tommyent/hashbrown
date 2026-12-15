@@ -141,7 +141,7 @@ public enum HTMLFilePreview {
         return local.absoluteString
     }
 
-    private static func asset(_ value: String, folder: URL?) -> String? {
+    static func asset(_ value: String, folder: URL?) -> String? {
         if value.lowercased().hasPrefix("data:") { return inlineImage(value) }
         guard let (data, ext) = localAsset(value, folder: folder) else { return nil }
         let mime: String
@@ -173,6 +173,7 @@ public enum HTMLFilePreview {
         guard let folder, !value.hasPrefix("/"), !value.hasPrefix("\\"),
               let url = URLComponents(string: value), url.scheme == nil, url.host == nil else { return nil }
         let path = url.path.removingPercentEncoding ?? url.path
+        guard !path.utf8.contains(0) else { return nil }
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != ".." }) else { return nil }
         let components = parts.filter { $0 != "." }
@@ -187,7 +188,7 @@ public enum HTMLFilePreview {
             folderFD = next
         }
         guard let last = components.last else { return nil }
-        let fileFD = openat(folderFD, String(last), O_RDONLY | O_NOFOLLOW)
+        let fileFD = openat(folderFD, String(last), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fileFD >= 0 else { return nil }
         defer { close(fileFD) }
         var info = stat()
@@ -240,7 +241,7 @@ public enum HTMLFilePreview {
         return result.replacingOccurrences(of: "</style", with: "<\\/style", options: .caseInsensitive)
     }
 
-    private static func escape(_ value: String) -> String {
+    static func escape(_ value: String) -> String {
         value.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")

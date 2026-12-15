@@ -366,6 +366,10 @@ final class Palette: ObservableObject {
             }
         }
         rows.append(Row(id: "pdf", symbol: "doc.richtext", title: "Export as PDF…", key: "⇧⌘E", run: closing { page.exportPDF() }))
+        if page.kind == .markdown {
+            rows.append(Row(id: "htmlExport", symbol: "globe", title: "Export as HTML…", keywords: "web page",
+                            run: closing { page.exportHTML() }))
+        }
         if page.kind == .markdown { rows.append(Row(id: "links", symbol: "checkmark.circle", title: "Check Links…", key: "⌃⌘L", run: closing { page.checkLinks() })) }
         if page.canReviewSpelling {
             rows.append(Row(id: "spelling", symbol: "text.badge.checkmark", title: "Review Spelling…", keywords: "check typos corrections", run: closing { page.toggleSpellingReview() }))

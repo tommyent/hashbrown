@@ -469,6 +469,8 @@ struct HashbrownCommands: Commands {
             Button("Export as PDF…") { page?.exportPDF() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(page == nil)
+            Button("Export as HTML…") { page?.exportHTML() }
+                .disabled(page?.kind != .markdown)
             Button("Export as Markdown Without Comments…") { page?.exportMarkdownWithoutComments() }
                 .disabled(page?.kind != .markdown)
             // Reveal in Finder is in here too. It was only in the toolbar, which has it no longer.
