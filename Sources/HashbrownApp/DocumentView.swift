@@ -195,6 +195,7 @@ struct DocumentView: View {
                 sidebarQuery = ""
                 workspace = next
             }
+            tabs.saveWorkspaceThenSwitch = { next in switchAfterSave = next; savingWorkspace = true }
             workspace = linked(handed?.workspace ?? (try? JSONDecoder().decode(Workspace.self, from: savedWorkspace)) ?? Workspace())
             wire()
             if let fileURL { ReadRecord.mark(fileURL) }

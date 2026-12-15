@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 final class Palette: ObservableObject {
     enum Step: Hashable {
+        case templates
         case commands, themes, headings, recent, files, search, sidebar, zoom, rename, saveWorkspace
         case font(WritableKeyPath<Typography, String>), fileFont, headingFonts, headingColors, ink(Int)
         case textSize, spacing, readingWidth, editingWidth, alignment, numbers, covers, indentWidth, appearance
@@ -30,7 +31,7 @@ final class Palette: ObservableObject {
     }
 
     let page: PageController
-    private let workspace: Binding<Workspace>
+    let workspace: Binding<Workspace>
     @Published private(set) var steps: [Step]
     @Published var query = "" {
         didSet {
@@ -49,6 +50,7 @@ final class Palette: ObservableObject {
     /// The theme the page had as Change Theme opened, put back by Esc.
     private var themeBefore: HBTheme?
     private var fontRows: [Row] = []
+    private lazy var templateRows = templateCommands
     private var fontTask: Task<Void, Never>?
     private var searching: Task<Void, Never>?
     private let heldFolders = SidebarHold()
@@ -83,6 +85,7 @@ final class Palette: ObservableObject {
     var placeholder: String {
         switch step {
         case .commands: "Search commands…"
+        case .templates: "Search templates…"
         case .themes: "Search themes…"
         case .font: "Search fonts…"
         case .fileFont: "Search fonts for this file…"
@@ -251,6 +254,7 @@ final class Palette: ObservableObject {
     var rows: [Row] {
         switch step {
         case .commands: return narrowed(commands)
+        case .templates: return narrowed(templateRows)
         case .themes: return narrowed(themes)
         case .headings: return headings
         case .recent: return narrowed(StartPane.recent(StartPane.recentFiles(), limit: 30).map(fileRow))
@@ -300,7 +304,7 @@ final class Palette: ObservableObject {
         }
     }
 
-    private func closing(_ action: @escaping () -> Void) -> () -> Void {
+    func closing(_ action: @escaping () -> Void) -> () -> Void {
         { [weak self] in
             self?.close()
             action()
@@ -375,6 +379,7 @@ final class Palette: ObservableObject {
             guard let name = saved.name else { continue }
             rows.append(Row(id: "workspace " + name, symbol: "square.stack.3d.up", title: "Open Workspace “\(name)”", run: closing { SidebarOpen.openWorkspace(saved) }))
         }
+        rows.append(contentsOf: actionCommands)
         rows.append(contentsOf: layoutCommands)
         for tab in SettingsTab.shown {
             rows.append(Row(id: "settings \(tab.id)", symbol: tab.symbol, title: "Open \(tab.rawValue) Settings…",
