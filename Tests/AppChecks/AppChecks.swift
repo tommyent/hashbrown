@@ -5534,7 +5534,7 @@ import WebKit
 
     /// View → Tabs in Sidebar: while the sidebar is open the tabs are a list at its top and the top bar has no row
     /// of them; with the sidebar gone they're back in the bar; and a new tab takes the window's folders.
-    /// A file picked in the sidebar loads into the same tab: the window's document is pointed at the other file
+    /// When a link or Folder Review navigates in place, the window's document is pointed at the other file
     /// (`SidebarOpen.show`, seen with a real document on macOS 27), and the page follows its document. This
     /// holds the page's half: another file and other contents in the same window show that file, scrolled to
     /// the line the pick asked for, with the first file's history gone.
@@ -5758,6 +5758,38 @@ import WebKit
             createdWindows.append(win)
             return (win, doc, tabs)
         }
+
+        let guide = folder.appendingPathComponent("Field guide.md")
+        let readme = folder.appendingPathComponent("README.md")
+        let map = folder.appendingPathComponent("Map.md")
+        for file in [guide, readme, map] { try? Data("# Notes\n".utf8).write(to: file) }
+        let (guideWindow, guideDoc, guideTabs) = makeWindow(file: guide)
+        let (readmeWindow, readmeDoc, readmeTabs) = makeWindow(file: readme)
+        readmeWindow.addTabbedWindow(guideWindow, ordered: .above)
+        readmeWindow.tabGroup?.selectedWindow = guideWindow
+        let reused = SidebarOpen.open(map, from: guideWindow, newTab: false)
+        let group = guideWindow.tabGroup
+        expect(!reused && guideDoc.fileURL == guide && group?.windows.count == 3 &&
+               group?.selectedWindow === createdWindows.last && handedSidebars[map] == expectedSidebar,
+               "a sidebar click opens a separate tab and preserves the named Field guide tab")
+        let tabCount = group?.windows.count
+        SidebarOpen.open(readme, from: guideWindow, newTab: false)
+        expect(readmeDoc.shown && group?.windows.count == tabCount,
+               "an open README receives focus without adding or replacing a tab")
+        let next = folder.appendingPathComponent("Next.md")
+        try? Data("# Next\n".utf8).write(to: next)
+        let navigated = SidebarOpen.open(next, from: guideWindow, newTab: false, replaceNamed: true)
+        expect(navigated && guideDoc.fileURL == next && group?.windows.count == tabCount,
+               "links and Folder Review can still navigate in place")
+        let (draft, draftDoc, draftTabs) = makeWindow(file: nil)
+        draftDoc.updateChangeCount(.changeDone)
+        let edited = folder.appendingPathComponent("edited.md")
+        try? Data("Text\n".utf8).write(to: edited)
+        SidebarOpen.open(edited, from: draft, newTab: false)
+        expect(draftDoc.isDocumentEdited && draftDoc.fileURL == nil && draft.tabGroup?.windows.count == 2,
+               "a sidebar click leaves an edited Untitled document in its own tab")
+        draftDoc.updateChangeCount(.changeCleared)
+        _ = (guideTabs, readmeTabs, draftTabs)
 
         // Case 1: current tab holds a file -> opens in a tab right after it, keeping the sidebar.
         let (win1, doc1, tabs1) = makeWindow(file: existing)
@@ -6457,18 +6489,24 @@ import WebKit
                "clicking a pinned file keeps the highlight on its Pinned row even when its folder is open",
                "keptPinned=\(String(describing: keptPinned)), afterUnpin=\(String(describing: afterUnpin)), keptTree=\(String(describing: keptTree))")
 
-        // Opening a pinned file from outside the workspace's folders in the tab.
+        // An outside pin can fill a blank tab, but must not replace another pin.
         let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false
         let doc = ReadingDocument()
-        doc.fileURL = f1
+        doc.fileURL = nil
         doc.addWindowController(NSWindowController(window: win))
         NSDocumentController.shared.addDocument(doc)
         defer { NSDocumentController.shared.removeDocument(doc); win.close() }
         let openedHere = SidebarOpen.open(f3, from: win, newTab: false)
         expect(openedHere && doc.fileURL == f3 && doc.read == Data("# Outside Brief\n".utf8),
-               "a pinned file from outside the workspace’s folders opens in the tab",
+               "a pinned file from outside the workspace’s folders fills a blank tab",
                "opened=\(openedHere), url=\(doc.fileURL?.lastPathComponent ?? "nil")")
+        let originalOpen = SidebarOpen.openDocument
+        var requested: URL?
+        SidebarOpen.openDocument = { url, done in requested = url; done(nil, nil) }
+        SidebarOpen.open(f1, from: win, newTab: false)
+        SidebarOpen.openDocument = originalOpen
+        expect(requested == f1 && doc.fileURL == f3, "opening another pin keeps the active pinned file")
 
         // Live sidebar renders Pinned section above the folders and syncs pins across tabs of the window.
         func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
@@ -6674,6 +6712,8 @@ import WebKit
     /// A document that reads its file as the app's does (`HashbrownDocument.init(configuration:)`).
     final class ReadingDocument: NSDocument {
         var read = Data()
+        var shown = false
+        override func showWindows() { shown = true }
         override func read(from wrapper: FileWrapper, ofType typeName: String) throws {
             guard wrapper.isRegularFile, let data = wrapper.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
             read = data

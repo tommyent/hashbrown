@@ -262,13 +262,13 @@ struct DocumentView: View {
     }
 
     /// What the page needs from its window: the sidebar's folders, for links to files in them, and a way to
-    /// open the file a link points at, in this tab or a new one, as a click in the sidebar does.
+    /// open a link or step through Folder Review in this tab.
     private func wire() {
         page.workspaceFolders = workspace.folders
         page.workspaceTrees = FolderTrees.listing(json: workspace.includeJSON, html: workspace.includeHTML, hidden: workspace.hidden)
         page.openFile = { [weak page] url, anchor, newTab in
             if let anchor { Anchors.pending[url.standardizedFileURL] = anchor }
-            SidebarOpen.open(url, from: page?.textView?.window, newTab: newTab)
+            SidebarOpen.open(url, from: page?.textView?.window, newTab: newTab, replaceNamed: true)
             NotificationCenter.default.post(name: Anchors.arrived, object: nil)
         }
     }

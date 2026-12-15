@@ -6,7 +6,9 @@ Add folders to a window's sidebar with **File → Add Folder to Sidebar…** (`�
 
 **File → Include JSON Files** and **File → Include HTML Files** add those file types to the sidebar. Both options start off and are saved with the workspace. JSON files open read-only, re-indented for reading. HTML files open read-only, so their source stays as written.
 
-Click a sidebar file to read it in the current tab. A tab with unsaved edits stays open, and the file opens in another tab. `⌘`-click opens a new tab. Press `⌥⌘F` to search folder and file paths. Words match in the order you type them. Press Return to open the first match, use Down and Return for another, or press Escape to clear the search. Press `⇧⌘F` to search inside files.
+Click a file in the sidebar to switch to its tab. If the file isn’t open, Hashbrown opens it beside the current tab or uses the current tab if it’s a blank Untitled page. `⌘`-click keeps even a blank tab open. The same rules apply to pinned files and search results.
+
+Press `⌥⌘F` to search folder and file paths. Words match in the order you type them. Press Return to open the first match, use Down and Return for another, or press Escape to clear the search. Press `⇧⌘F` to search inside files.
 
 Use `⌥⌘←` and `⌥⌘→` to switch tabs or `⌘1` through `⌘9` to jump by position. Right-click a tab and choose **Rename Tab…** to rename its file.
 

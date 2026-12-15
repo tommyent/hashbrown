@@ -896,14 +896,6 @@ enum SidebarOpen {
         }
     }
 
-    /// Whether a newly created file should open in a tab of its own instead of taking `window`'s tab:
-    /// yes whenever that tab holds a file or has anything typed in it; a blank Untitled tab is taken instead.
-    static func opensNewFileInNewTab(window: NSWindow?, current: URL? = nil, hasText: Bool = false) -> Bool {
-        if current != nil || hasText { return true }
-        guard let window, let old = NSDocumentController.shared.document(for: window) else { return true }
-        return old.fileURL != nil || old.isDocumentEdited
-    }
-
     /// Newly created files (e.g. from a template) that should open in Edit even when non-empty.
     private static var openInEdit: Set<String> = []
 
@@ -920,14 +912,13 @@ enum SidebarOpen {
     @discardableResult
     static func openNewFile(_ url: URL, from window: NSWindow?, current: URL? = nil, hasText: Bool = false) -> Bool {
         markOpenInEdit(url)
-        return open(url, from: window, newTab: opensNewFileInNewTab(window: window, current: current, hasText: hasText))
+        return open(url, from: window, newTab: current != nil || hasText)
     }
 
-    /// Shows the file in this tab, unless the tab's page has unsaved edits or a new tab was asked for: then in
-    /// a tab after it, with the window's sidebar. A file that's already open is brought forward instead.
-    /// True when the file is now the tab's own.
+    /// Sidebar picks reuse only a blank Untitled tab. Links and Folder Review can navigate a named tab in place.
+    /// An already-open file always comes forward. Returns true only when this tab took the file.
     @discardableResult
-    static func open(_ url: URL, from window: NSWindow?, newTab: Bool) -> Bool {
+    static func open(_ url: URL, from window: NSWindow?, newTab: Bool, replaceNamed: Bool = false) -> Bool {
         // A link to a file is opened as its file: AppKit hands a document the link itself, which can't be read.
         let url = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true ? url.resolvingSymlinksInPath() : url
         let controller = NSDocumentController.shared
@@ -935,7 +926,8 @@ enum SidebarOpen {
             open.showWindows()
             return false
         }
-        if !newTab, let old = window.flatMap({ controller.document(for: $0) }), !old.isDocumentEdited {
+        if !newTab, let old = window.flatMap({ controller.document(for: $0) }),
+           !old.isDocumentEdited, old.fileURL == nil || replaceNamed {
             do {
                 try show(url, in: old)
                 return true
@@ -1124,7 +1116,7 @@ private struct FolderList: View {
                     // Arrow keys only move the highlight. A click opens a file, as Return does; a folder's row
                     // opens and closes it by its own tap (FolderRow), which still works once it's highlighted.
                     guard NSApp.currentEvent?.type != .keyDown else { return }
-                    // The click's own modifiers: ⌘-click opens a new tab.
+                    // ⌘-click keeps even a blank Untitled tab.
                     // Opened in this tab, the row keeps the highlight: `shownCurrent` here is still the file before.
                     if let row, !isFolderRow(row), open(row.url, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true) { return }
                     DispatchQueue.main.async { selection = shownCurrent }
@@ -1410,7 +1402,7 @@ private struct FolderList: View {
         workspace.folders.flatMap { trees.trees[$0]?.files ?? [] }
     }
 
-    /// The lines Search in Files found, under the file each is in. A line opens its file there; ⌘-click, in a new tab.
+    /// The lines Search in Files found, under the file each is in.
     private var results: some View {
         ForEach(found, id: \.file) { file in
             Section {
@@ -1435,12 +1427,10 @@ private struct FolderList: View {
         }
     }
 
-    /// Opens a file at a line, in this tab unless it has unsaved edits or ⌘ is down; the window's own file just scrolls.
+    /// Open a search hit like any other sidebar file. The current file just scrolls.
     private func open(_ url: URL, line: Int) {
         Anchors.pending[url.standardizedFileURL] = .line(line)
-        if url != current {
-            SidebarOpen.open(url, from: window, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
-        }
+        open(url, newTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
         NotificationCenter.default.post(name: Anchors.arrived, object: nil)
     }
 
@@ -1552,7 +1542,7 @@ private struct FolderList: View {
         if isFolder(url) {
             if searching { closedWhileSearching.formSymmetricDifference([url]) } else { workspace.expanded.formSymmetricDifference([url]) }
         } else if url != current {
-            return SidebarOpen.open(url, from: window, newTab: newTab)
+            return SidebarOpen.open(url, from: window, newTab: newTab || current != nil || page?.hasText == true)
         }
         return false
     }
