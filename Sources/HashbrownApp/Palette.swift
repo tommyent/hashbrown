@@ -53,6 +53,8 @@ final class Palette: ObservableObject {
     private lazy var templateRows = templateCommands
     private var fontTask: Task<Void, Never>?
     private var searching: Task<Void, Never>?
+    private var loadingFolders = false
+    @Published private(set) var searchPending = false
     private let heldFolders = SidebarHold()
     private var listing: AnyCancellable?
     private var folderFiles: [URL] = []
@@ -499,10 +501,11 @@ final class Palette: ObservableObject {
         listing = trees.$trees.sink { [weak self, folders = space.folders] snapshot in
             guard let self else { return }
             let files = folders.flatMap { snapshot[$0]?.files ?? [] }
-            guard files != self.folderFiles else { return }
+            let loading = folders.contains { snapshot[$0] == nil }
+            guard files != self.folderFiles || loading != self.loadingFolders else { return }
+            self.loadingFolders = loading
             self.folderFiles = files
-            self.selected = 0
-            self.updateResults()
+            self.keepingSelection { self.updateResults(refresh: true) }
         }
     }
 
@@ -511,14 +514,35 @@ final class Palette: ObservableObject {
         listing = nil
         heldFolders.take([], from: nil)
         searching?.cancel()
+        loadingFolders = false
+        searchPending = false
         folderFiles = []
         fileRows = []
         found = []
     }
 
-    private func updateResults() {
+    /// A folder can finish scanning while the user is choosing a result with the arrow keys.
+    private func keepingSelection(_ update: () -> Void) {
+        let before = rows
+        let hasResults = step == .search || !fileRows.isEmpty
+        let previous = hasResults && before.indices.contains(selected) ? before[selected].id : nil
+        update()
+        selected = previous.flatMap { id in rows.firstIndex { $0.id == id } } ?? 0
+    }
+
+    private func updateResults(refresh: Bool = false) {
         if step == .search {
-            found = []
+            if refresh && !found.isEmpty {
+                let visible = Set(folderFiles)
+                found.removeAll { !visible.contains($0.file) }
+            } else if !found.isEmpty {
+                // Keep only hits the user can still open while the full search catches up.
+                let needle = query.trimmingCharacters(in: .whitespaces)
+                found = needle.isEmpty ? [] : found.compactMap { file in
+                    let hits = file.hits.filter { $0.text.range(of: needle, options: .caseInsensitive) != nil }
+                    return hits.isEmpty ? nil : ContentSearch.FileHits(file: file.file, hits: hits)
+                }
+            }
             search()
         } else {
             let words = query.lowercased().split(separator: " ")
@@ -543,15 +567,16 @@ final class Palette: ObservableObject {
 
     private func search() {
         searching?.cancel()
+        searchPending = !query.isEmpty && (loadingFolders || !folderFiles.isEmpty)
         guard !query.isEmpty, !folderFiles.isEmpty else { return }
         let (query, files) = (query, folderFiles)
         searching = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
             let result = await Task.detached(priority: .userInitiated) { ContentSearch.search(query, in: files) }.value
-            guard !Task.isCancelled else { return }
-            self?.found = result
-            self?.selected = 0
+            guard let self, !Task.isCancelled else { return }
+            self.keepingSelection { self.found = result }
+            self.searchPending = self.loadingFolders
         }
     }
 
@@ -688,7 +713,8 @@ struct PaletteView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if rows.isEmpty {
-                            Text(palette.step == .search && !palette.query.isEmpty ? "No lines hold that." : "Nothing matches.")
+                            Text(palette.searchPending ? "Searching…" :
+                                 palette.step == .search && !palette.query.isEmpty ? "No lines hold that." : "Nothing matches.")
                                 .font(.system(size: 13)).foregroundStyle(color(theme.muted))
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).frame(height: Self.rowHeight)
                         }
