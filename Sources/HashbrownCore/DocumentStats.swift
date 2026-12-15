@@ -193,9 +193,11 @@ public struct DocumentStats: Equatable, Sendable {
         guard diagram.kind.drawable else { return count(text: source) }
         var total = DocumentStats.zero
         switch diagram.kind {
-        case .flow(_, let nodes, let edges):
+        case .flow(_, let nodes, let edges), .state(_, let nodes, let edges), .classes(_, let nodes, let edges):
             for node in nodes { total += count(text: node.label) }
             for edge in edges { if let label = edge.label { total += count(text: label) } }
+        case .gantt(let title, let tasks):
+            for label in MermaidDiagram.scheduleLabels(title, tasks) { total += count(text: label) }
         case .sequence(let actors, let messages):
             for actor in actors { total += count(text: actor) }
             for message in messages { total += count(text: message.text) }

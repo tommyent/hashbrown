@@ -19,12 +19,48 @@ enum MermaidArtist {
     static func describe(_ diagram: MermaidDiagram) -> String {
         guard diagram.kind.drawable else { return "Can't draw this diagram: \(kindName(diagram)). Its source: \(diagram.source)" }
         switch diagram.kind {
-        case .flow(_, let nodes, let edges):
-            let label = Dictionary(nodes.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first })
-            let links = edges.map { "\(label[$0.from] ?? $0.from) to \(label[$0.to] ?? $0.to)" }
-            return (["Flowchart"] + links).joined(separator: ". ")
+        case .flow(_, let nodes, let edges), .state(_, let nodes, let edges), .classes(_, let nodes, let edges):
+            var words = [String]()
+            switch diagram.kind {
+            case .state: words.append("State diagram")
+            case .classes: words.append("Class diagram")
+            default: words.append("Flowchart")
+            }
+            let names = nodes.map { node in
+                node.shape == .initial ? "Start" : node.shape == .final ? "End" : node.label
+            }
+            if edges.isEmpty || nodes.first?.shape == .classBox { words += names }
+            let label = Dictionary(zip(nodes.map(\.id), names), uniquingKeysWith: { first, _ in first })
+            for edge in edges {
+                let relation = edge.marker.map { "\($0)" } ?? (edge.dashed ? "dependency" : "link")
+                let a = label[edge.from]?.components(separatedBy: "\n").first ?? edge.from
+                let b = label[edge.to]?.components(separatedBy: "\n").first ?? edge.to
+                let phrase = edge.markerAtStart ? "\(b) to \(a)" : "\(a) to \(b)"
+                words.append((nodes.first?.shape == .classBox ? relation + " " : "") + phrase + (edge.label.map { ": " + $0 } ?? ""))
+            }
+            return words.joined(separator: ". ")
         case .sequence(_, let messages):
-            return (["Sequence diagram"] + messages.map { "\($0.from) to \($0.to): \($0.text)" }).joined(separator: ". ")
+            return (["Sequence diagram"] + messages.map { message -> String in
+                switch message.event {
+                case .group, .branch: return message.text
+                case .end: return "End"
+                case .activate: return "Activate \(message.from)"
+                case .deactivate: return "Deactivate \(message.from)"
+                case .note(let side):
+                    let span = message.from == message.to ? message.from : "\(message.from) and \(message.to)"
+                    return "Note \(side) \(span): \(message.text)"
+                default: return "\(message.from) to \(message.to): \(message.text)"
+                }
+            }).joined(separator: ". ")
+        case .gantt(let title, let tasks):
+            var words = ["Gantt chart"]
+            if let title { words.append(title) }
+            for task in tasks {
+                if let section = task.section { words.append(section) }
+                let tags = task.tags.isEmpty ? "" : ", " + task.tags.joined(separator: ", ")
+                words.append("\(task.label)\(tags), \(MermaidDiagram.ScheduledTask.date(task.start)) to \(MermaidDiagram.ScheduledTask.date(task.end))")
+            }
+            return words.joined(separator: ". ")
         case .pie(let title, let slices):
             return ([title ?? "Pie chart"] + slices.map { "\($0.label) \($0.value.formatted())" }).joined(separator: ". ")
         case .unsupported:
@@ -60,13 +96,16 @@ enum MermaidArtist {
         // Every kind's own height, inside the block's 12-point padding.
         guard diagram.kind.drawable else { return fallbackHeight(diagram, width: width - 24, scale: scale) + 24 }
         switch diagram.kind {
-        case .flow(let direction, let nodes, let edges):
+        case .flow(let direction, let nodes, let edges), .state(let direction, let nodes, let edges), .classes(let direction, let nodes, let edges):
             // As laid out, shrunk to the block's width as it's drawn.
             let size = flowLayout(direction: direction, nodes: nodes, edges: edges, scale: scale).size
             let fit = size.width > 0 ? min(1, (width - 24) / size.width) : 1
             return max(size.height * fit, 24 * scale) + 24
-        case .sequence(_, let messages):
-            return (CGFloat(max(messages.count, 1)) * 42 + 70) * scale
+        case .sequence(let actors, let messages):
+            let fit = max(0, width - 24) / max(320, CGFloat(actors.count) * 126)
+            return sequenceHeight(messages) * min(fit, scale) + 24
+        case .gantt(let title, let tasks):
+            return scheduleHeight(title, tasks) * min(max(0, width - 24) / 400, scale) + 24
         case .pie(let title, let slices):
             return ((title == nil ? 0 : 24) + max(196, CGFloat(slices.count) * 20 + 8)) * scale + 24
         case .unsupported:
@@ -78,7 +117,9 @@ enum MermaidArtist {
     static func labels(_ diagram: MermaidDiagram) -> [String] {
         guard diagram.kind.drawable else { return [diagram.source] }
         switch diagram.kind {
-        case .flow(_, let nodes, let edges): return nodes.map(\.label) + edges.compactMap(\.label)
+        case .flow(_, let nodes, let edges), .state(_, let nodes, let edges), .classes(_, let nodes, let edges):
+            return nodes.map(\.label) + edges.compactMap(\.label)
+        case .gantt(let title, let tasks): return MermaidDiagram.scheduleLabels(title, tasks)
         case .sequence(let actors, let messages): return actors + messages.map(\.text)
         case .pie: return []
         case .unsupported: return [diagram.source]
@@ -92,8 +133,10 @@ enum MermaidArtist {
             return
         }
         switch diagram.kind {
-        case .flow(let direction, let nodes, let edges):
+        case .flow(let direction, let nodes, let edges), .state(let direction, let nodes, let edges), .classes(let direction, let nodes, let edges):
             drawFlow(direction: direction, nodes: nodes, edges: edges, in: rect, theme: theme, scale: scale, highlight: highlight)
+        case .gantt(let title, let tasks):
+            drawSchedule(title, tasks, in: rect, theme: theme, scale: scale, highlight: highlight)
         case .sequence(let actors, let messages):
             drawSequence(actors: actors, messages: messages, in: rect, theme: theme, scale: scale, highlight: highlight)
         case .pie(let title, let slices):
@@ -103,15 +146,34 @@ enum MermaidArtist {
         }
     }
 
-    /// A label with the find color behind it when it holds a match.
-    private static func drawLabel(_ text: String, index: Int, font: NSFont, at point: NSPoint, theme: HBTheme, highlight: (Int) -> NSColor?) {
-        let found = highlight(index)
-        let label = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: found == nil ? theme.diagramInk : theme.findInk])
+    /// A single row, bounded by its lane even for very long labels.
+    static func rowLabel(_ text: String, in box: NSRect, theme: HBTheme, found: NSColor? = nil,
+                         bold: Bool = false, centered: Bool = false) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        style.alignment = centered ? .center : .left
+        let font = NSFont.systemFont(ofSize: bold ? 12 : 11, weight: bold ? .semibold : .regular)
+        let label = NSAttributedString(string: text, attributes: [.font: font, .paragraphStyle: style,
+                                                                  .foregroundColor: found == nil ? theme.diagramInk : theme.findInk])
         if let found {
             found.setFill()
-            SafePath.rounded(NSRect(origin: point, size: label.size()).insetBy(dx: -3, dy: -1), radius: 3).fill()
+            SafePath.rounded(box, radius: 3).fill()
         }
-        label.draw(at: point)
+        let height = ceil(label.size().height)
+        label.draw(in: NSRect(x: box.minX + 3, y: box.midY - height / 2, width: max(1, box.width - 6), height: height))
+    }
+
+    /// Fit a row-based diagram to a narrow window or a single PDF page.
+    static func drawRows(in rect: NSRect, scale: CGFloat, height: CGFloat, minWidth: CGFloat, draw: (NSRect) -> Void) {
+        let fit = min(scale, rect.height / height, rect.width / minWidth)
+        guard fit > 0 else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let transform = NSAffineTransform()
+        transform.translateX(by: rect.minX, yBy: rect.midY - height * fit / 2)
+        transform.scale(by: fit)
+        transform.concat()
+        draw(NSRect(x: 0, y: 0, width: rect.width / fit, height: height))
     }
 
     /// A flowchart laid out at `scale`, its labels measured as they're drawn.
@@ -170,6 +232,11 @@ enum MermaidArtist {
             path.lineJoinStyle = .round
             path.stroke()
             if edge.arrow { arrowhead(from: up(route.points[route.points.count - 2]), to: up(route.points[route.points.count - 1]), size: 8 * scale) }
+            if let marker = edge.marker {
+                let tip = edge.markerAtStart ? 0 : route.points.count - 1
+                let neighbour = tip + (edge.markerAtStart ? 1 : -1)
+                drawMarker(marker, at: up(route.points[tip]), toward: up(route.points[neighbour]), theme: theme, scale: scale)
+            }
         }
         for (index, node) in nodes.enumerated() {
             guard let frame = layout.frames[node.id].map(up) else { continue }
@@ -178,6 +245,14 @@ enum MermaidArtist {
             theme.diagramStroke.setStroke()
             let path: NSBezierPath
             switch node.shape {
+            case .initial, .final:
+                theme.diagramInk.setFill()
+                theme.diagramInk.setStroke()
+                if node.shape == .final {
+                    NSBezierPath(ovalIn: frame).stroke()
+                    NSBezierPath(ovalIn: frame.insetBy(dx: 4 * scale, dy: 4 * scale)).fill()
+                } else { NSBezierPath(ovalIn: frame).fill() }
+                continue
             case .circle: path = NSBezierPath(ovalIn: frame)
             case .diamond:
                 path = NSBezierPath()
@@ -188,14 +263,21 @@ enum MermaidArtist {
                 path.close()
             case .round, .stadium:
                 path = SafePath.rounded(frame, radius: min(16 * scale, frame.height / 2))
-            case .rect:
+            case .rect, .classBox:
                 path = SafePath.rounded(frame, radius: 6 * scale)
             }
             path.fill()
             path.lineWidth = 1
             path.stroke()
-            drawWrapped(flowLabel(node.label, edge: false, scale: scale, color: found == nil ? theme.diagramInk : theme.findInk),
-                        width: 156 * scale, centredIn: frame)
+            let label = flowLabel(node.label, edge: false, scale: scale, color: found == nil ? theme.diagramInk : theme.findInk)
+            drawWrapped(label, width: 156 * scale, centredIn: frame)
+            if node.shape == .classBox, let name = node.label.split(separator: "\n").first, node.label.contains("\n") {
+                let header = label.attributedSubstring(from: NSRange(location: 0, length: name.utf16.count))
+                let height = header.boundingRect(with: NSSize(width: 156 * scale, height: .greatestFiniteMagnitude),
+                                                 options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+                let y = frame.maxY - 8 * scale - ceil(height)
+                NSBezierPath.strokeLine(from: NSPoint(x: frame.minX, y: y), to: NSPoint(x: frame.maxX, y: y))
+            }
         }
         // Edge labels follow the node labels in `labels`, counted whether or not the edge can be drawn.
         var nextLabel = nodes.count
@@ -210,6 +292,29 @@ enum MermaidArtist {
         }
     }
 
+    private static func drawMarker(_ marker: MermaidDiagram.Edge.Marker, at tip: NSPoint, toward other: NSPoint,
+                                   theme: HBTheme, scale: CGFloat) {
+        let angle = atan2(other.y - tip.y, other.x - tip.x)
+        func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+            NSPoint(x: tip.x + (x * cos(angle) - y * sin(angle)) * scale,
+                    y: tip.y + (x * sin(angle) + y * cos(angle)) * scale)
+        }
+        let diamond = marker == .composition || marker == .aggregation
+        let path = NSBezierPath()
+        path.move(to: point(diamond ? 6 : 10, -5))
+        path.line(to: tip)
+        path.line(to: point(diamond ? 6 : 10, 5))
+        if marker != .association {
+            if diamond { path.line(to: point(12, 0)) }
+            path.close()
+            (marker == .composition ? theme.accent : theme.diagramFill).setFill()
+            path.fill()
+            theme.accent.setFill()
+        }
+        path.lineWidth = 1.5 * scale
+        path.stroke()
+    }
+
     /// Text wrapped at `width`, centred in `frame`.
     private static func drawWrapped(_ text: NSAttributedString, width: CGFloat, centredIn frame: NSRect) {
         let size = text.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading]).size
@@ -217,39 +322,116 @@ enum MermaidArtist {
                   options: [.usesLineFragmentOrigin, .usesFontLeading])
     }
 
-    private static func drawSequence(actors: [String], messages: [MermaidDiagram.Message], in rect: NSRect, theme: HBTheme, scale: CGFloat, highlight: (Int) -> NSColor?) {
-        let count = max(actors.count, 1)
-        let gap = rect.width / CGFloat(count)
-        var xOf: [String: CGFloat] = [:]
-        for (index, actor) in actors.enumerated() {
-            let x = rect.minX + gap * (CGFloat(index) + 0.5)
-            xOf[actor] = x
-            let box = NSRect(x: x - 46 * scale, y: rect.maxY - 32 * scale, width: 92 * scale, height: 26 * scale)
-            let found = highlight(index)
-            (found ?? theme.diagramNode).setFill()
-            SafePath.rounded(box, radius: 6 * scale).fill()
-            let label = NSAttributedString(string: actor, attributes: [.font: NSFont.systemFont(ofSize: 11 * scale, weight: .semibold), .foregroundColor: found == nil ? theme.diagramInk : theme.findInk])
-            label.draw(at: NSPoint(x: box.midX - label.size().width / 2, y: box.midY - label.size().height / 2))
-            theme.rule.setStroke()
-            let line = NSBezierPath()
-            line.move(to: NSPoint(x: x, y: rect.maxY - 34 * scale))
-            line.line(to: NSPoint(x: x, y: rect.minY + 8))
-            line.stroke()
+    private static func rowHeight(_ message: MermaidDiagram.Message) -> CGFloat {
+        switch message.event {
+        case .activate, .deactivate, .end: return 10
+        case .group, .branch: return 26
+        case .note: return 34
+        default: return message.from == message.to ? 51 : 38
         }
-        for (index, message) in messages.enumerated() {
-            guard let a = xOf[message.from], let b = xOf[message.to] else { continue }
-            let y = rect.maxY - (56 + CGFloat(index) * 36) * scale
-            theme.accent.setStroke()
-            let path = NSBezierPath()
-            path.move(to: NSPoint(x: a, y: y))
-            path.line(to: NSPoint(x: b, y: y))
-            if message.dashed { path.setLineDash([3 * scale, 3 * scale], count: 2, phase: 0) }
-            path.stroke()
-            if message.arrow {
-                theme.accent.setFill()
-                arrowhead(from: NSPoint(x: a, y: y), to: NSPoint(x: b, y: y), size: 8 * scale)
+    }
+
+    static func sequenceHeight(_ messages: [MermaidDiagram.Message]) -> CGFloat {
+        messages.reduce(54) { $0 + rowHeight($1) }
+    }
+
+    private static func drawSequence(actors: [String], messages: [MermaidDiagram.Message], in rect: NSRect, theme: HBTheme, scale: CGFloat, highlight: (Int) -> NSColor?) {
+        drawRows(in: rect, scale: scale, height: sequenceHeight(messages), minWidth: max(320, CGFloat(actors.count) * 126)) { area in
+            let gap = area.width / CGFloat(max(actors.count, 1))
+            var xOf = [String: CGFloat]()
+            for (index, actor) in actors.enumerated() {
+                let x = gap * (CGFloat(index) + 0.5)
+                xOf[actor] = x
+                let width = min(170, gap - 12)
+                let box = NSRect(x: x - width / 2, y: area.maxY - 32, width: width, height: 26)
+                theme.diagramNode.setFill()
+                SafePath.rounded(box, radius: 6).fill()
+                rowLabel(actor, in: box, theme: theme, found: highlight(index), bold: true, centered: true)
+                theme.diagramStroke.setStroke()
+                NSBezierPath.strokeLine(from: NSPoint(x: x, y: box.minY), to: NSPoint(x: x, y: 6))
             }
-            drawLabel(message.text, index: actors.count + index, font: NSFont.systemFont(ofSize: 11 * scale), at: NSPoint(x: min(a, b) + 8, y: y + 4 * scale), theme: theme, highlight: highlight)
+            // Draw the frames and activations under the arrows they span.
+            var top = area.maxY - 40
+            var groups = [(y: CGFloat, inset: CGFloat)]()
+            var active = [String: [CGFloat]]()
+            func activation(_ actor: String, _ start: CGFloat, _ end: CGFloat, _ level: Int) {
+                guard let x = xOf[actor] else { return }
+                let bar = NSRect(x: x - 4 + CGFloat(min(level, 5)) * 3, y: end, width: 8, height: start - end)
+                theme.diagramNode.setFill()
+                bar.fill()
+                theme.diagramStroke.setStroke()
+                NSBezierPath(rect: bar).stroke()
+            }
+            for (index, message) in messages.enumerated() {
+                let h = rowHeight(message)
+                defer { top -= h }
+                let y = top - (message.event == .activate || message.event == .deactivate ? 5 : 26)
+                if message.activation == true || message.event == .activate { active[message.to, default: []].append(y) }
+                if message.activation == false || message.event == .deactivate, let start = active[message.from]?.popLast() {
+                    activation(message.from, start, y, active[message.from]?.count ?? 0)
+                }
+                let found = highlight(actors.count + index)
+                switch message.event {
+                case .group, .branch:
+                    if message.event == .group { groups.append((top, 3 + CGFloat(min(8, groups.count)) * 8)) }
+                    guard let frame = groups.last else { continue }
+                    let band = NSRect(x: frame.inset, y: top - 23, width: area.width - frame.inset * 2, height: 23)
+                    theme.diagramNode.setFill()
+                    SafePath.rounded(band, radius: 4).fill()
+                    rowLabel(message.text, in: band.insetBy(dx: 6, dy: 0), theme: theme, found: found, bold: true)
+                case .end:
+                    guard let frame = groups.popLast() else { continue }
+                    theme.diagramStroke.setStroke()
+                    SafePath.rounded(NSRect(x: frame.inset, y: top - 4, width: area.width - 2 * frame.inset, height: frame.y - top + 4), radius: 5).stroke()
+                default: break
+                }
+            }
+            for (actor, starts) in active {
+                for (level, y) in starts.enumerated() { activation(actor, y, 6, level) }
+            }
+            top = area.maxY - 40
+            for (index, message) in messages.enumerated() {
+                defer { top -= rowHeight(message) }
+                guard let a = xOf[message.from], let b = xOf[message.to], message.event != .activate, message.event != .deactivate else { continue }
+                let found = highlight(actors.count + index)
+                if case .note(let side) = message.event {
+                    let w = min(area.width - 32, max(132, abs(a - b) + 84))
+                    let left = side == "left of" ? a - w - 10 : side == "right of" ? a + 10 : (a + b - w) / 2
+                    let box = NSRect(x: max(16, min(area.width - w - 16, left)), y: top - 29, width: w, height: 24)
+                    theme.diagramNode.setFill()
+                    theme.accent.setStroke()
+                    let path = SafePath.rounded(box, radius: 4)
+                    path.fill()
+                    path.stroke()
+                    rowLabel(message.text, in: box, theme: theme, found: found, centered: true)
+                    continue
+                }
+                let y = top - 26, same = a == b
+                let tip = NSPoint(x: b, y: same ? y - 16 : y)
+                let path = NSBezierPath()
+                path.move(to: NSPoint(x: a, y: y))
+                var lastX = a
+                if same {
+                    lastX += a > area.midX ? -36 : 36
+                    path.line(to: NSPoint(x: lastX, y: y))
+                    path.line(to: NSPoint(x: lastX, y: tip.y))
+                }
+                path.line(to: tip)
+                theme.accent.setStroke()
+                theme.accent.setFill()
+                if message.dashed { path.setLineDash([3, 3], count: 2, phase: 0) }
+                path.stroke()
+                let last = NSPoint(x: lastX, y: tip.y)
+                if message.arrow { arrowhead(from: last, to: tip, size: 9) }
+                if message.event == .openArrow { drawMarker(.association, at: tip, toward: last, theme: theme, scale: 1) }
+                if message.event == .cross {
+                    for dy in [-4, 4] as [CGFloat] {
+                        NSBezierPath.strokeLine(from: NSPoint(x: b - 4, y: y + dy), to: NSPoint(x: b + 4, y: y - dy))
+                    }
+                }
+                let label = NSRect(x: same ? a - gap / 2 + 8 : min(a, b) + 8, y: y + 2, width: same ? gap - 16 : abs(a - b) - 16, height: 21)
+                rowLabel(message.text, in: label, theme: theme, found: found, centered: true)
+            }
         }
     }
 

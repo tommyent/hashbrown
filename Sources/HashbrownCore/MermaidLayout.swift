@@ -34,6 +34,7 @@ public struct MermaidLayout: Equatable, Sendable {
             let text = measure(node.label, maxWidth - 2 * padX, false)
             var size = CGSize(width: min(max(text.width + 2 * padX, minWidth), maxWidth), height: max(minHeight, text.height + 2 * padY))
             switch node.shape {
+            case .initial, .final: size = CGSize(width: 18 * s, height: 18 * s)
             case .diamond: size = CGSize(width: size.width * 1.4, height: size.height * 1.3)
             case .circle: size = CGSize(width: max(size.width, size.height), height: max(size.width, size.height))
             default: break

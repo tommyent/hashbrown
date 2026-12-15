@@ -28,6 +28,15 @@ Hashbrown reads Markdown, Quarto `.qmd`, plain text, JSON, HTML, YAML, CSV, and 
 
 ![A rendered page with a task list, a callout, a table, and a flowchart](screenshots/reading-light.png)
 
+Put a diagram in a fenced `mermaid` block. Hashbrown draws flowcharts, pie charts and common forms of four other diagrams.
+
+- **State diagrams** use `stateDiagram-v2` or `stateDiagram`. Use `[*]` for the start and end, and a line like `Draft --> Ready : publish` for a transition.
+- **Class diagrams** use `classDiagram`. List a class’s fields and methods inside braces, then link classes with relationships such as `Report *-- Reading`.
+- **Gantt charts** use `gantt`. Give the first task a date like `2026-06-01`. Use whole days or weeks, sections, milestones and dependencies such as `after draft`.
+- **Sequence diagrams** use `sequenceDiagram`. Add notes, activations, `autonumber`, loops and branches with `alt`, `opt` or `par`.
+
+For nested states, schedules with excluded dates and other unsupported forms, Hashbrown shows the source so you can still read and edit it.
+
 Pinch to zoom around the pointer, or use `⌘+`, `⌘−`, and `⌘0`. Find with `⌘F`, then move between matches with `⌘G` and `⇧⌘G`. `⌘R` puts the Markdown source beside the page.
 
 Press `⌥⌘I` or choose **View → Document Statistics** for the page's word count, character count (with and without spaces), and estimated reading time, plus the same counts for the current selection. **View → Show Word Count** keeps a floating word count pill in the bottom corner of the page that updates as you read, write, or select text; click it for the full breakdown. The pill starts off. Both commands are also in the command palette (`⇧⌘P`). LaTeX formulas and YAML front matter count as their source text. Selections in HTML Preview are not counted; switch to Source to count a selection there. Hashbrown counts words on large pages in the background.

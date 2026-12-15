@@ -2,7 +2,7 @@ import Foundation
 
 public struct MermaidDiagram: Equatable, Sendable {
     public enum Direction: String, Sendable { case LR, RL, TB, BT }
-    public enum Shape: Equatable, Sendable { case rect, round, diamond, circle, stadium }
+    public enum Shape: Equatable, Sendable { case rect, round, diamond, circle, stadium, initial, final, classBox }
     public struct Node: Equatable, Sendable, Identifiable {
         public var id: String
         public var label: String
@@ -14,9 +14,15 @@ public struct MermaidDiagram: Equatable, Sendable {
         public var label: String?
         public var dashed: Bool
         public var arrow: Bool
+        public enum Marker: Sendable { case inheritance, composition, aggregation, association }
+        public var marker: Marker?
+        public var markerAtStart = false
     }
     public enum Kind: Equatable, Sendable {
         case flow(direction: Direction, nodes: [Node], edges: [Edge])
+        case state(direction: Direction, nodes: [Node], edges: [Edge])
+        case classes(direction: Direction, nodes: [Node], edges: [Edge])
+        case gantt(title: String?, tasks: [ScheduledTask])
         case sequence(actors: [String], messages: [Message])
         case pie(title: String?, slices: [Slice])
         case unsupported(String)
@@ -28,6 +34,11 @@ public struct MermaidDiagram: Equatable, Sendable {
         public var dashed: Bool
         /// `->>` and `-->>` end in an arrowhead; `->` and `-->` are lines.
         public var arrow = true
+        public enum Event: Equatable, Sendable {
+            case message, cross, openArrow, note(String), group, branch, end, activate, deactivate
+        }
+        public var event = Event.message
+        public var activation: Bool?
     }
     public struct Slice: Equatable, Sendable {
         public var label: String
@@ -45,6 +56,13 @@ public struct MermaidDiagram: Equatable, Sendable {
             .filter { !$0.isEmpty && !$0.hasPrefix("%%") }
         guard let first = lines.first?.lowercased() else {
             return MermaidDiagram(kind: .unsupported("Empty diagram"), source: source)
+        }
+        if first == "statediagram" || first == "statediagram-v2" || first == "classdiagram" {
+            let graph = parseUML(lines.dropFirst(), classes: first == "classdiagram")
+            return MermaidDiagram(kind: graph ?? .unsupported(lines[0]), source: source)
+        }
+        if first == "gantt" {
+            return MermaidDiagram(kind: parseGantt(lines.dropFirst()) ?? .unsupported(lines[0]), source: source)
         }
         if first.hasPrefix("sequencediagram") {
             return MermaidDiagram(kind: parseSequence(Array(lines.dropFirst())), source: source)
@@ -193,35 +211,63 @@ public struct MermaidDiagram: Equatable, Sendable {
         var messages: [Message] = []
         /// `participant U as Owner`: U is written in the messages, Owner is what's shown.
         var aliases: [String: String] = [:]
-        func actor(_ name: String) {
-            let clean = name.trimmingCharacters(in: .whitespaces)
-            let shown = aliases[clean] ?? clean
-            guard !shown.isEmpty, !actors.contains(shown) else { return }
-            actors.append(shown)
+        var seen = Set<String>()
+        func actor(_ name: String) -> String {
+            let shown = aliases[name] ?? name
+            if seen.insert(shown).inserted { actors.append(shown) }
+            return shown
         }
+        var groups = [String]()
+        var number: Int?
+        let fallback = Kind.unsupported("sequenceDiagram")
         for line in lines {
-            if line.lowercased().hasPrefix("participant ") || line.lowercased().hasPrefix("actor ") {
-                let name = line.split(separator: " ", maxSplits: 1).last.map(String.init) ?? ""
-                let parts = name.components(separatedBy: " as ").map { $0.trimmingCharacters(in: .whitespaces) }
-                if parts.count > 1, !parts[0].isEmpty, !parts[1].isEmpty { aliases[parts[0]] = parts.dropFirst().joined(separator: " as ") }
-                actor(parts[0])
+            if line == "autonumber" { number = 1; continue }
+            if let m = line.wholeMatch(of: #/(?i)(?:participant|actor)\s+(\S+)(?:\s+as\s+(.+))?/#) {
+                let name = String(m.1)
+                if let alias = m.2 { aliases[name] = String(alias) }
+                _ = actor(name)
                 continue
             }
-            let tokens = ["-->>", "->>", "-->", "->"]
-            guard let token = tokens.first(where: { line.contains($0) }), let range = line.range(of: token) else { continue }
-            let from = String(line[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-            var rest = String(line[range.upperBound...])
-            var text = ""
-            if let colon = rest.firstIndex(of: ":") {
-                text = rest[rest.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                rest = String(rest[..<colon]).trimmingCharacters(in: .whitespaces)
+            if let m = line.wholeMatch(of: #/(?i)note\s+(left of|right of|over)\s+([^,:\s]+)(?:\s*,\s*([^,:\s]+))?\s*:\s*(.+)/#) {
+                let first = actor(String(m.2)), last = m.3.map { actor(String($0)) } ?? first
+                messages.append(Message(from: first, to: last, text: String(m.4), dashed: false, event: .note(m.1.lowercased())))
+                continue
             }
-            let to = rest.trimmingCharacters(in: .whitespaces)
-            actor(from)
-            actor(to)
-            messages.append(Message(from: aliases[from] ?? from, to: aliases[to] ?? to, text: text, dashed: token.contains("--"), arrow: token.hasSuffix(">>")))
+            if let m = line.wholeMatch(of: #/(activate|deactivate)\s+(\S+)/#) {
+                let name = actor(String(m.2))
+                messages.append(Message(from: name, to: name, text: "", dashed: false,
+                                        event: m.1 == "activate" ? .activate : .deactivate))
+                continue
+            }
+            if let m = line.wholeMatch(of: #/(loop|opt|alt|par|else|and|end)(?:\s+.*)?/#) {
+                let event: Message.Event
+                switch m.1 {
+                case "end":
+                    guard groups.popLast() != nil else { return fallback }
+                    event = .end
+                case "else", "and":
+                    guard groups.last == (m.1 == "else" ? "alt" : "par") else { return fallback }
+                    event = .branch
+                default:
+                    groups.append(String(m.1))
+                    event = .group
+                }
+                messages.append(Message(from: "", to: "", text: event == .end ? "" : line, dashed: false, event: event))
+                continue
+            }
+            guard let m = line.wholeMatch(of: #/([^:]+?)\s*(--?>>?|--?x|--?\))\s*([+-])?\s*([^:]+?)(?:\s*:\s*(.*))?/#) else { return fallback }
+            let token = m.2
+            let from = actor(String(m.1)), to = actor(String(m.4))
+            var text = m.5.map(String.init) ?? ""
+            if let next = number {
+                text = "\(next). " + text
+                number = next + 1
+            }
+            let event: Message.Event = token.hasSuffix("x") ? .cross : token.hasSuffix(")") ? .openArrow : .message
+            messages.append(Message(from: from, to: to, text: text, dashed: token.hasPrefix("--"), arrow: token.hasSuffix(">>"),
+                                    event: event, activation: m.3.map { $0 == "+" }))
         }
-        return .sequence(actors: actors, messages: messages)
+        return groups.isEmpty ? .sequence(actors: actors, messages: messages) : fallback
     }
 
     private static func parsePie(_ lines: [String], titleLine: String) -> Kind {
@@ -251,7 +297,8 @@ public extension MermaidDiagram.Kind {
     /// shown as its source.
     var drawable: Bool {
         switch self {
-        case .flow(_, let nodes, _): !nodes.isEmpty
+        case .flow(_, let nodes, _), .state(_, let nodes, _), .classes(_, let nodes, _): !nodes.isEmpty
+        case .gantt(_, let tasks): !tasks.isEmpty
         case .sequence(let actors, _): !actors.isEmpty
         case .pie(_, let slices): !slices.isEmpty
         case .unsupported: false

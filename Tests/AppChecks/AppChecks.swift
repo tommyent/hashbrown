@@ -944,7 +944,8 @@ import WebKit
     /// was cut off after five lines, broken syntax an empty box); a sequence diagram shows a participant's alias; a pie
     /// has its title, and a colour of its own for each slice in every theme.
     @MainActor static func checkDiagramKinds() {
-        let gantt = "gantt\n    title Release plan\n    dateFormat  YYYY-MM-DD\n    section Polish\n    Toolbar      :a1, 2026-11-20, 3d\n    History      :after a1, 4d\n    Find         :after a1, 2d\n    Sidebar      :after a1, 1d"
+        let plan = "gantt\n    title Release plan\n    dateFormat  YYYY-MM-DD\n    section Polish\n    Toolbar      :a1, 2026-11-20, 3d\n    History      :after a1, 4d\n    Find         :after a1, 2d\n    Sidebar      :after a1, 1d"
+        let gantt = plan + "\n    Publish :after missing, 1d"
         let broken = "flowchart TD\n    A --> \n    --> B[["
         let ganttHeight = MermaidArtist.height(MermaidDiagram.parse(gantt), width: 600, scale: 1)
         // What it draws, given all the room it wants: its lowest ink, plus the block's padding.
@@ -977,6 +978,13 @@ import WebKit
             return bins
         }
         let brokenInk = ink(broken).values.reduce(0, +)
+        for source in [plan, "stateDiagram-v2\n[*] --> Ready\nReady --> [*]",
+                       "classDiagram\nReport *-- Reading", "sequenceDiagram\nopt Check\nNote over A,B: Ready\nA-)B: Send\nend"] {
+            let diagram = MermaidDiagram.parse(source)
+            let size = NSSize(width: 560, height: MermaidArtist.height(diagram, width: 584, scale: 1) - 24)
+            expect(diagram.kind.drawable && ink(source, size: size).values.reduce(0, +) > 200,
+                   "draw a native " + String(source.prefix { !$0.isNewline }))
+        }
         expect(ganttHeight >= needed && said.allSatisfy { $0.hasPrefix("Can't draw this diagram") } && brokenInk > 200,
                "a diagram it can't draw shows all its source, saying so", "gantt \(ganttHeight) of \(needed); \(said); broken syntax drew \(brokenInk) points")
 
