@@ -45,6 +45,32 @@ extension AppChecks {
             expect(Set(search.rows.map(\.detail)) == ["config.json · line 1", "presentation.html · line 1"],
                    "content search includes enabled formats and skips hidden folders", "\(search.rows.map(\.detail))")
             expect(listing.scans[folder] == 1, "two palette searches and multiple queries share one sidebar scan")
+            files.query = ""
+            files.move(6)
+            search.move(1)
+            let chosenFile = files.rows[files.selected].id
+            let chosenHit = search.rows[search.selected].id
+            try Data("needle".utf8).write(to: folder.appendingPathComponent("added.md"))
+            listing.scan(folder)
+            wait { search.rows.count == 3 && files.rows.contains { $0.title == "added.md" } }
+            expect(files.rows[files.selected].id == chosenFile, "a new file does not move the selection to another file",
+                   "\(chosenFile) became \(files.rows[files.selected].id)")
+            let hits = search.rows
+            expect(hits.count == 3 && hits[search.selected].id == chosenHit,
+                   "a refreshed content search keeps the selected match", "\(hits.map(\.id)) row \(search.selected)")
+            search.query = "need"
+            expect(search.rows.count == 3, "still-matching hits stay available while the next query runs")
+            search.query = "needle"
+            expect(search.rows.count == 3, "typing more of a match never blanks the list")
+            search.query = "absent"
+            expect(search.rows.isEmpty, "Return cannot open a stale hit for an unrelated search")
+            expect(search.searchPending, "do not report no matches during the search")
+            wait { !search.searchPending }
+            expect(search.rows.isEmpty && !search.searchPending, "report no matches once the current search finishes")
+            search.query = "needle"
+            wait { !search.searchPending }
+            search.query = ""
+            expect(!search.searchPending && search.rows.isEmpty, "clearing the field cancels pending results")
             search.close()
             expect(listing.shown.contains(folder), "closing one search keeps the other listing")
             files.close()
