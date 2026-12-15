@@ -308,11 +308,11 @@ struct HashbrownCommands: Commands {
         }
         CommandGroup(after: .pasteboard) {
             // For handing a passage to a coding agent: its Markdown, where it is, or the file.
-            Button("Copy as Markdown") { page.map { $0.copy($0.selectionMarkdown()) } }
+            Button("Copy as Markdown") { if let page { page.copy(page.selectionMarkdown()) } }
                 .disabled(page?.kind != .markdown)
-            Button("Copy Location") { page.map { $0.copy($0.selectionLocation()) } }
+            Button("Copy Location") { if let page { page.copy(page.selectionLocation()) } }
                 .disabled(page?.kind != .markdown || page?.fileURL == nil)
-            Button("Copy Path") { page.map { $0.copy($0.fileURL?.path) } }
+            Button("Copy Path") { if let page { page.copy(page.fileURL?.path) } }
                 .disabled(page?.fileURL == nil)
             Divider()
             Group {

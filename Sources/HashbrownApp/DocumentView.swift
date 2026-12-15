@@ -1341,6 +1341,7 @@ struct InsertMenu: View {
     var body: some View {
         ForEach(Insertable.blocks) { item in
             Button { page?.insert(item) } label: { Label(item.title, systemImage: item.symbol) }
+                .disabled(item == .contents && page?.hasLinkableHeading != true)
         }
         Menu("Callout") {
             ForEach(Insertable.callouts) { item in

@@ -1510,6 +1510,17 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(HeadingOutline.entries(windows).map(\.line), [5, 9, 11, 13, 16, 18, 26], "Windows line endings and a byte order mark")
     }
 
+    func testContentsUseTheSameAnchorsAsTheOutlineAndLinkChecker() throws {
+        let text = "# Guide\n\n> ## Notes\n\n## Notes\n\n## Notes-1\n\n## Notes\n"
+        let document = MDDocument.parse(text)
+        XCTAssertEqual(HeadingOutline.entries(text).map(\.anchor), ["guide", "notes-1", "notes-1-1", "notes-2"])
+        let list = try XCTUnwrap(HeadingOutline.contents(in: document))
+        let links = LinkCheck.links(in: MDDocument(blocks: [list]))
+        XCTAssertEqual(links.map(\.target), ["#notes-1", "#notes-1-1", "#notes-2"])
+        XCTAssertEqual(LinkCheck.anchors(in: document), ["guide", "notes", "notes-1", "notes-1-1", "notes-2"])
+        XCTAssertNil(HeadingOutline.contents(in: MDDocument.parse("No headings here.\n")))
+    }
+
     /// B7.5: GFM footnotes: references and definitions are read, written back as they were, and exported.
     func testFootnotes() {
         let text = "A claim[^1] and another[^note].\n\n[^1]: The first source.\n\n[^note]: A *named* one.\n\nNot notes: [^ spaced], [^] and a[^1]: inside.\n"

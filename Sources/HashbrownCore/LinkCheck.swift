@@ -78,26 +78,7 @@ public enum LinkCheck {
 
     /// The anchors a document's headings answer to. A repeated heading also gets `-1`, `-2`, as on GitHub.
     public static func anchors(in document: MDDocument) -> Set<String> {
-        var seen: [String: Int] = [:]
-        var result: Set<String> = []
-        func visit(_ blocks: [MDBlock]) {
-            for block in blocks {
-                switch block {
-                case .heading(_, _, let inlines):
-                    let base = slug(inlines.plain)
-                    let count = seen[base, default: 0]
-                    seen[base] = count + 1
-                    result.insert(base)
-                    if count > 0 { result.insert("\(base)-\(count)") }
-                case .quote(_, let inner), .callout(_, _, _, let inner):
-                    visit(inner)
-                default:
-                    break
-                }
-            }
-        }
-        visit(document.blocks)
-        return result
+        Set(HeadingOutline.targets(in: document, includingNested: true).map(\.heading.anchor))
     }
 
     /// A link to a line, as coding agents write them: `notes.md:120` (`notes.md:120:5` names a column too),

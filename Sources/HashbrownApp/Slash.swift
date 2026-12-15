@@ -115,6 +115,10 @@ struct SlashCommand {
                 return { $0.insertDate(picker.dateValue) }
             }) { _ in },
             insert(.table, ["grid"]),
+            SlashCommand(title: Insertable.contents.title, symbol: Insertable.contents.symbol,
+                         keywords: ["toc", "outline"], prepare: { $0.hasLinkableHeading ? nil : "Add a heading first." }) {
+                $0.insert(.contents)
+            },
             insert(.code, ["pre", "snippet"]),
             insert(.diagram, ["mermaid", "chart", "flow"]),
             insert(.math, ["math", "mathblock", "latex", "equation"]),
@@ -357,7 +361,10 @@ extension PageController {
         let lower = query.lowercased()
         func hit(_ text: String) -> Bool { lower.isEmpty || text.lowercased().contains(lower) }
         var rows = headings.filter { hit($0.title) }.map { heading in
-            SlashCommand(title: heading.title, symbol: "number", keywords: []) { $0.insertLink(text: heading.title, target: "#" + LinkCheck.slug(heading.title)) }
+            SlashCommand(title: heading.title, symbol: "number", keywords: []) { page in
+                guard let target = HeadingOutline.targets(in: page.document).first(where: { $0.block == heading.id }) else { return }
+                page.insertLink(text: heading.title, target: "#" + target.heading.anchor)
+            }
         }
         // A file's row is its name, then its folder: files whose name has what was typed, then those whose path has.
         let targets = linkTargets()

@@ -68,6 +68,8 @@ Markdown markers become page structure as you type: `#` and a space start a head
 
 The **Insert** menu and the plus button add pictures, tables, code blocks, diagrams, formulas, dividers, and callouts. Type `/` on an empty line to see the list. Scroll and click a row, or type to narrow the list, choose with the arrow keys, and press Return.
 
+Choose **Insert → Table of Contents** or type `/toc` on an empty line to insert a list of Markdown links. Subheadings nest under their sections. If the page starts with a single top-level title above other headings, the list starts with the first section. You can edit the list like any other text. It stays as written when you rename a heading.
+
 In the `/` menu and command palette, hover over a command to select it. You can move the pointer away and press Return to run it.
 
 Press Escape in a code block or callout to continue below it. Return does the same at the end of a code block or while editing a callout. Use Shift-Return for another line inside either block. To insert a command between two callouts, click the gap and type `/`.

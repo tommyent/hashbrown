@@ -6934,6 +6934,35 @@ import WebKit
                "Copy Section as Markdown ends at the next peer heading and keeps original bytes", copiedSection ?? "nil")
     }
 
+    static func checkTableOfContents() {
+        let sections = "## Notes\n\nFirst.\n\n#### *A closer look*\n\n## Notes\n\nSecond.\n"
+        let source = "# Field guide\n\n" + sections
+        let page = Page(source)
+        page.controller.open("#notes-1")
+        expect(page.controller.currentHeading == page.controller.headings.last?.id && page.saved.isEmpty,
+               "a numbered fragment goes to the second Notes without editing the page")
+        guard let command = SlashCommand.matching("toc").first, command.title == "Table of Contents" else {
+            return expect(false, "/toc offers a table of contents")
+        }
+        let window = NSWindow(contentRect: page.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = page.view
+        window.makeFirstResponder(page.view)
+        let undo = page.view.undoManager!
+        undo.groupsByEvent = false
+        page.view.setSelectedRange(NSRange(location: 0, length: 0))
+        undo.beginUndoGrouping()
+        command.run(page.controller)
+        undo.endUndoGrouping()
+        let list = "- [Notes](#notes)\n  - [A closer look](#a-closer-look)\n- [Notes](#notes-1)"
+        expectSaved(page, "# Field guide\n\n" + list + "\n\n" + sections,
+                    "contents link to repeated headings, skip a leading title and nest skipped levels")
+        undo.undo()
+        expectSaved(page, source, "one Undo removes only the inserted contents")
+        let plain = Page("A paragraph.\n")
+        command.run(plain.controller)
+        expect(plain.saved.isEmpty, "a page without headings stays untouched")
+    }
+
     static func checkHeadingNavigation() {
         let source = "# Introduction\n\nWords.\n\n## Fact Sheet\n\nAmounts.\n\n### Detail\n\nMore.\n\n## Fact Sheet\n\nAgain.\n"
         let page = Page(source)
@@ -11287,6 +11316,7 @@ import WebKit
         ("checkFactSheetTableSource", checkFactSheetTableSource),
         ("checkCopyMarkdown", checkCopyMarkdown),
         ("checkCopyLocation", checkCopyLocation),
+        ("checkTableOfContents", checkTableOfContents),
         ("checkHeadingNavigation", checkHeadingNavigation),
         ("checkHeadingPickerShowsMore", checkHeadingPickerShowsMore),
         ("checkSlashListLooks", checkSlashListLooks),

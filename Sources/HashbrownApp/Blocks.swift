@@ -37,7 +37,7 @@ enum BlockStyle: Equatable {
 
 /// A block the Insert menu adds under the caret's block.
 enum Insertable: String, CaseIterable, Identifiable {
-    case image, table, code, diagram, math, divider, note, tip, important, warning, caution
+    case image, table, contents, code, diagram, math, divider, note, tip, important, warning, caution
     case html, centered, folding
 
     var id: String { rawValue }
@@ -46,6 +46,7 @@ enum Insertable: String, CaseIterable, Identifiable {
         switch self {
         case .image: "Image…"
         case .table: "Table"
+        case .contents: "Table of Contents"
         case .code: "Code Block"
         case .diagram: "Diagram"
         case .math: "Formula"
@@ -61,6 +62,7 @@ enum Insertable: String, CaseIterable, Identifiable {
         switch self {
         case .image: "photo"
         case .table: "tablecells"
+        case .contents: "list.bullet.indent"
         case .code: "chevron.left.forwardslash.chevron.right"
         case .diagram: "point.3.connected.trianglepath.dotted"
         case .math: "function"
@@ -88,7 +90,7 @@ enum Insertable: String, CaseIterable, Identifiable {
     }
 
     /// Callouts and HTML sit in submenus of their own.
-    static let blocks: [Insertable] = [.image, .table, .code, .diagram, .math, .divider]
+    static let blocks: [Insertable] = [.image, .table, .contents, .code, .diagram, .math, .divider]
     static let callouts: [Insertable] = [.note, .tip, .important, .warning, .caution]
     static let htmlBlocks: [Insertable] = [.html, .centered, .folding]
 }
@@ -492,6 +494,8 @@ extension PageController {
             panel.allowsMultipleSelection = true
             panel.prompt = "Insert"
             if panel.runModal() == .OK { insertImages(panel.urls) }
+        case .contents:
+            if let list = HeadingOutline.contents(in: document) { insert([list]) }
         case .table:
             let id = UUID()
             let header = (1...3).map { MDCell(inlines: [.text("Column \($0)")]) }

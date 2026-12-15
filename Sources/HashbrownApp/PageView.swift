@@ -864,14 +864,14 @@ final class PageController: ObservableObject {
 
     /// Scrolls to the heading an anchor names, by GitHub's rule for anchors, and flashes it.
     func scrollToHeading(_ anchor: String) {
-        guard let textView, let storage = textView.textStorage else { return }
-        let slug = LinkCheck.slug
-        let target = slug(anchor.removingPercentEncoding ?? anchor)
-        storage.enumerateAttribute(HBKey.kind, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
-            guard (value as? String) == "heading", slug(textView.readText(in: range).text) == target else { return }
-            textView.scrollRangeToVisible(range)
-            self.flash(range)
-            stop.pointee = true
+        let anchor = LinkCheck.slug(anchor.removingPercentEncoding ?? anchor)
+        guard let target = HeadingOutline.targets(in: document, includingNested: true)
+            .first(where: { $0.heading.anchor == anchor }) else { return }
+        if headings.contains(where: { $0.id == target.block }) {
+            jumpToHeading(target.block)
+        } else if let range = shown.order.first(where: { $0.id == target.block.uuidString })?.range {
+            textView?.scrollRangeToVisible(range)
+            flash(range)
         }
     }
 
@@ -921,6 +921,8 @@ final class PageController: ObservableObject {
     func headings(matching query: String) -> [HeadingEntry] {
         headings.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
     }
+
+    var hasLinkableHeading: Bool { headings.contains { !LinkCheck.slug($0.title).isEmpty } }
 
     func headingLines() -> [UUID: Int] {
         let source = MarkdownSerializer.serializeDocument(document) as NSString
@@ -1266,10 +1268,7 @@ final class PageController: ObservableObject {
         }
         // Files as they'd be written in a link from here, then this page's headings.
         let files = linkTargets().filter { $0 != fileURL }.map { linkPath(to: $0) }
-        let headings = document.blocks.compactMap { block -> String? in
-            if case .heading(_, _, let inlines) = block { return "#" + LinkCheck.slug(inlines.plain) }
-            return nil
-        }
+        let headings = HeadingOutline.targets(in: document).map { "#" + $0.heading.anchor }
         let alert = NSAlert()
         alert.messageText = current.isEmpty ? "Add a link" : "Edit the link"
         alert.informativeText = "Paste a web address, or start typing the name of a Markdown file in this window’s folders or a heading on this page."
@@ -2137,10 +2136,14 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             menu.addItem(ActionMenuItem("Comment…") { [weak page] in page?.openCommentComposer() })
         }
         if selectedRange().length > 0 {
-            menu.addItem(ActionMenuItem("Copy as Markdown") { [weak page] in page.map { $0.copy($0.selectionMarkdown()) } })
+            menu.addItem(ActionMenuItem("Copy as Markdown") { [weak page] in
+                if let page { page.copy(page.selectionMarkdown()) }
+            })
         }
         if page.fileURL != nil {
-            menu.addItem(ActionMenuItem("Copy Location") { [weak page] in page.map { $0.copy($0.selectionLocation()) } })
+            menu.addItem(ActionMenuItem("Copy Location") { [weak page] in
+                if let page { page.copy(page.selectionLocation()) }
+            })
         }
         guard let raw = storage.attribute(HBKey.block, at: index, effectiveRange: nil) as? String,
               let id = UUID(uuidString: raw),
