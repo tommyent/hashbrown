@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Custom themes — Hashbrown</title>
+  <meta name="description" content="Make a Hashbrown theme as a short JSON file of colors. Download the Harbor example, change it, and import it.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Custom themes — Hashbrown">
+  <meta property="og:description" content="Write a theme as a short JSON file of colors, then import, update or remove it in Hashbrown.">
+  <meta property="og:url" content="https://tommyent.github.io/hashbrown/themes.html">
+  <meta property="og:image" content="https://tommyent.github.io/hashbrown/screenshots/appearance.png">
+  <link rel="canonical" href="https://tommyent.github.io/hashbrown/themes.html">
+  <link rel="icon" type="image/png" href="icon.png">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ink: #2b241e;
+      --muted: #5d5147;
+      --paper: #fffdf8;
+      --gold: #f5d986;
+      --gold-edge: #a9874c;
+      --gold-muted: #544327;
+      --rule: #bcaa91;
+      --card: #f8f1e3;
+      --card-edge: #dccdb5;
+      --button: #2b241e;
+      --button-ink: #ffffff;
+      --button-hover: #583423;
+      --focus: #934224;
+      --end: #2b241e;
+      --end-ink: #fffdf8;
+      --shadow: 0 .8rem 1.15rem #51330c2e;
+      --chip-edge: #00000038;
+      --measure: 75rem;
+      --display: Georgia, serif;
+      --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ink: #f1e9dd;
+        --muted: #c8baa8;
+        --paper: #1b1714;
+        --gold: #4a3a1b;
+        --gold-edge: #6f5832;
+        --gold-muted: #dccaa4;
+        --rule: #53473b;
+        --card: #25201b;
+        --card-edge: #3e352c;
+        --button: #f5d986;
+        --button-ink: #2b241e;
+        --button-hover: #ffe7a3;
+        --focus: #f2a27a;
+        --end: #110e0c;
+        --end-ink: #e9dfd2;
+        --shadow: 0 .8rem 1.4rem #00000073;
+        --chip-edge: #ffffff59;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 1rem/1.55 "Avenir Next", system-ui, sans-serif;
+    }
+    ::selection { background: #934224; color: white; }
+    h1, h2, h3, p, figure, pre, dl, dd, ol { margin: 0; }
+    a { color: inherit; text-underline-offset: .22em; }
+    a:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+    code, pre { font-family: var(--mono); font-size: .88em; }
+    :not(pre) > code {
+      padding: .05em .32em;
+      border-radius: .3em;
+      background: var(--card);
+      border: 1px solid var(--card-edge);
+      white-space: nowrap;
+    }
+    .wrap { inline-size: min(var(--measure), calc(100% - 2 * clamp(1.125rem, 4vw, 3rem))); margin-inline: auto; }
+    .masthead, .hero { background: var(--gold); }
+    .masthead .wrap, .end .wrap {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: .5rem 1.5rem;
+      padding-block: .9rem;
+    }
+    .masthead .wrap { border-block-end: 1px solid var(--gold-edge); }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: .55rem;
+      text-decoration: none;
+      font-size: 1.2rem;
+      font-weight: 750;
+    }
+    .brand img { display: block; border-radius: .6rem; }
+    nav { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; }
+    nav a { display: inline-flex; align-items: center; min-block-size: 2.5rem; font-weight: 650; }
+    nav a:hover, .end a:hover { text-decoration-thickness: .14em; }
+    .hero { padding-block: clamp(2.5rem, 5vw, 4.5rem); }
+    .intro {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(18rem, 25rem);
+      align-items: center;
+      gap: 2rem clamp(1.75rem, 5vw, 5rem);
+    }
+    h1, h2 { font-family: var(--display); font-weight: 400; letter-spacing: -.035em; }
+    h1 { font-size: clamp(2.5rem, 5.3vw, 5rem); line-height: .99; }
+    h1 span { display: block; }
+    h2 { font-size: clamp(1.8rem, 3vw, 2.6rem); line-height: 1.06; text-wrap: balance; }
+    h3 { font-size: 1.1rem; line-height: 1.25; }
+    .pitch { max-inline-size: 44ch; margin-block-start: 1.1rem; font-size: clamp(1rem, 1.65vw, 1.22rem); }
+    .download {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-block-size: 2.9rem;
+      margin-block-start: 1.2rem;
+      padding: .6rem 1.05rem;
+      border-radius: .55rem;
+      background: var(--button);
+      color: var(--button-ink);
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .download:hover { background: var(--button-hover); }
+    .aside { max-inline-size: 44ch; margin-block-start: .65rem; color: var(--gold-muted); font-size: .9rem; }
+    .file {
+      border-radius: .7rem;
+      background: var(--paper);
+      border: 1px solid var(--gold-edge);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .file figcaption {
+      padding: .45rem .9rem;
+      border-block-end: 1px solid var(--card-edge);
+      background: var(--card);
+      color: var(--muted);
+      font-size: .82rem;
+      font-weight: 650;
+    }
+    .file pre { padding: .9rem 1rem 1rem; overflow-x: auto; line-height: 1.5; }
+    .chip {
+      display: inline-block;
+      inline-size: .8em;
+      block-size: .8em;
+      margin-inline-end: .35em;
+      border-radius: 50%;
+      outline: 1px solid var(--chip-edge);
+      outline-offset: -1px;
+      vertical-align: -.05em;
+    }
+    .doc > section {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
+      gap: 1rem clamp(2rem, 5vw, 5rem);
+      padding-block: clamp(2.25rem, 5vw, 4rem);
+      border-block-end: 1px solid var(--rule);
+    }
+    .doc > section:last-child { border-block-end: 0; }
+    .body > * + * { margin-block-start: 1rem; }
+    .body p, .body dd, .steps p { color: var(--muted); max-inline-size: 64ch; }
+    .body strong { color: var(--ink); font-weight: 650; }
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.5rem clamp(1.5rem, 4vw, 3rem);
+      padding: 0;
+      list-style: none;
+    }
+    .steps p { margin-block-start: .4rem; }
+    .prompt {
+      padding: 1rem 1.15rem;
+      border-radius: .6rem;
+      background: var(--card);
+      border: 1px solid var(--card-edge);
+      border-inline-start: 4px solid var(--gold-edge);
+      font-family: inherit;
+      font-size: 1rem;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .snippet {
+      padding: .8rem 1rem;
+      border-radius: .6rem;
+      background: var(--card);
+      border: 1px solid var(--card-edge);
+      overflow-x: auto;
+    }
+    .keys { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .55rem 1.25rem; }
+    .keys dt { padding-block-start: .1rem; }
+    .table { overflow-x: auto; }
+    table { inline-size: 100%; border-collapse: collapse; font-size: .95rem; }
+    th, td { padding: .5rem .75rem .5rem 0; border-block-end: 1px solid var(--rule); text-align: start; vertical-align: top; }
+    th { color: var(--muted); font-size: .8rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+    td:first-child code { white-space: normal; }
+    td:last-child { color: var(--muted); white-space: nowrap; }
+    .end { background: var(--end); color: var(--end-ink); }
+    .end a { display: inline-flex; align-items: center; min-block-size: 2.5rem; }
+    .end a:focus-visible { outline-color: #f5d986; }
+    .skip {
+      position: absolute;
+      inset: .5rem auto auto .5rem;
+      translate: 0 -150%;
+      background: var(--paper);
+      padding: .6rem;
+    }
+    .skip:focus { translate: 0; }
+    @media (max-width: 59rem) {
+      .intro, .doc > section { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 42rem) {
+      .steps, .keys { grid-template-columns: 1fr; }
+      .keys { row-gap: .2rem; }
+      .keys dd { margin-block-end: .6rem; }
+      td:last-child { white-space: normal; }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main" class="skip">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="icon.png" width="40" height="40" alt="">Hashbrown</a>
+      <nav aria-label="Main">
+        <a href="https://github.com/tommyent/hashbrown">GitHub</a>
+        <a href="https://github.com/tommyent/hashbrown/releases/latest/download/Hashbrown.dmg">Download</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero" aria-labelledby="headline">
+      <div class="wrap intro">
+        <div>
+          <h1 id="headline"><span>Make your own</span> theme.</h1>
+          <p class="pitch">A Hashbrown theme is a short JSON file of colors. Start from Harbor, change what you like, and import it.</p>
+          <a class="download" href="Harbor.json" download="Harbor.json">Download Harbor.json</a>
+          <p class="aside">Or choose View → Theme → Custom Themes → Save Example Theme… in Hashbrown.</p>
+        </div>
+        <figure class="file">
+          <figcaption>Harbor.json</figcaption>
+<pre><code>{
+  "id": "harbor",
+  "name": "Harbor",
+  "light": {
+    "paper": <i class="chip" style="background:#F4F8F3" aria-hidden="true"></i>"#F4F8F3",
+    "ink": <i class="chip" style="background:#17383F" aria-hidden="true"></i>"#17383F",
+    "accent": <i class="chip" style="background:#00776D" aria-hidden="true"></i>"#00776D",
+    "link": <i class="chip" style="background:#2666A2" aria-hidden="true"></i>"#2666A2",
+    "code": <i class="chip" style="background:#E3EEE9" aria-hidden="true"></i>"#E3EEE9",
+    "second": <i class="chip" style="background:#EC9144" aria-hidden="true"></i>"#EC9144"
+  },
+  "dark": {
+    "paper": <i class="chip" style="background:#0F2631" aria-hidden="true"></i>"#0F2631",
+    "ink": <i class="chip" style="background:#DDF1ED" aria-hidden="true"></i>"#DDF1ED",
+    "accent": <i class="chip" style="background:#6FE2C6" aria-hidden="true"></i>"#6FE2C6",
+    "link": <i class="chip" style="background:#92CDFF" aria-hidden="true"></i>"#92CDFF",
+    "code": <i class="chip" style="background:#142F3B" aria-hidden="true"></i>"#142F3B",
+    "second": <i class="chip" style="background:#F6AF70" aria-hidden="true"></i>"#F6AF70"
+  }
+}</code></pre>
+        </figure>
+      </div>
+    </section>
+
+    <div class="doc wrap">
+      <section aria-labelledby="add">
+        <h2 id="add">Add it to Hashbrown</h2>
+        <div class="body">
+          <ol class="steps">
+            <li><h3>Import</h3><p>Choose View → Theme → Custom Themes → Import Theme… and pick the file. It becomes the theme for the mode the window is in, light or dark. To choose the mode yourself, click its preview in Settings → Appearance, then use Custom Themes under the swatches.</p></li>
+            <li><h3>Switch to it</h3><p>Pick an imported theme from Custom Themes, in View → Theme or Settings → Appearance, or with Change Theme in the command palette (⇧⌘P).</p></li>
+            <li><h3>Update</h3><p>Hashbrown keeps its own copy, so edits to the file don’t show by themselves. Import the edited file again and choose Replace. Pages using the theme take the new colors.</p></li>
+            <li><h3>Remove</h3><p>Choose Custom Themes → Remove Theme and pick the theme. Pages using it go back to the default themes. Your JSON file stays where it is.</p></li>
+          </ol>
+          <p>Print and PDF keep using Solar Dusk.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="agent">
+        <h2 id="agent">Have an agent write one</h2>
+        <div class="body">
+          <p>Give a coding agent this page, a name and the colors you have in mind, as in this prompt.</p>
+          <pre class="prompt">Read https://tommyent.github.io/hashbrown/themes.html and write a Hashbrown theme file, Fjord.json, modeled on Harbor.json. Give it the id "fjord" and the name "Fjord", with a light and a dark palette in cool greys and deep blue. Use only the keys the guide lists, as six-digit hex colors, and keep the backgrounds as readable as the guide requires.</pre>
+          <p>If Hashbrown refuses the file, its message names the color or rule to change. Pass that back to the agent.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="format">
+        <h2 id="format">What goes in the file</h2>
+        <div class="body">
+          <p>One JSON object with these four keys and no others, as plain JSON with no comments. The file can be up to 16 KB.</p>
+          <dl class="keys">
+            <dt><code>id</code></dt>
+            <dd>1 to 64 characters from a–z, 0–9, hyphen and underscore. Case is ignored, so <code>Harbor</code> and <code>harbor</code> are the same id. Importing a file whose id you already have offers to replace that theme.</dd>
+            <dt><code>name</code></dt>
+            <dd>1 to 48 characters on one line, shown in menus. No other theme, built in or imported, can have the same name, whatever its capitals.</dd>
+            <dt><code>light</code>, <code>dark</code></dt>
+            <dd>A palette for each look. Include one or both.</dd>
+          </dl>
+          <p>A palette gives hex colors such as <code>"#00776D"</code> to the keys below, with or without the <code>#</code>. <code>paper</code>, <code>ink</code> and <code>accent</code> are required. A key you leave out takes the color in the last column.</p>
+          <div class="table">
+            <table>
+              <thead><tr><th scope="col">Key</th><th scope="col">Colors</th><th scope="col">If left out</th></tr></thead>
+              <tbody>
+                <tr><td><code>paper</code></td><td>Page background</td><td>Required</td></tr>
+                <tr><td><code>ink</code></td><td>Text, code included</td><td>Required</td></tr>
+                <tr><td><code>accent</code></td><td>Main color for buttons, the caret, ticked task boxes, quote bars, selection and the top bar</td><td>Required</td></tr>
+                <tr><td><code>second</code></td><td>Second color, in the swatch and the top bar</td><td><code>accent</code></td></tr>
+                <tr><td><code>muted</code></td><td>Quieter text such as list markers, and diagram outlines</td><td><code>ink</code></td></tr>
+                <tr><td><code>link</code></td><td>Links</td><td><code>accent</code></td></tr>
+                <tr><td><code>line</code></td><td>Horizontal rules and table lines</td><td><code>accent</code></td></tr>
+                <tr><td><code>code</code></td><td>Code block and diagram background</td><td><code>paper</code></td></tr>
+                <tr><td><code>header</code></td><td>Table header row</td><td><code>code</code></td></tr>
+                <tr><td><code>node</code></td><td>Diagram boxes</td><td><code>code</code></td></tr>
+                <tr><td><code>find</code></td><td>The current find match, and other matches more faintly</td><td><code>#FBE18B</code> light, <code>#F3B743</code> dark</td></tr>
+                <tr><td><code>focus</code></td><td>Rim of the find bar and the far end of the top bar</td><td><code>find</code></td></tr>
+                <tr><td><code>keyword</code>, <code>type</code></td><td>Keywords and type names in code</td><td><code>accent</code></td></tr>
+                <tr><td><code>string</code>, <code>number</code></td><td>Strings and numbers in code</td><td><code>second</code></td></tr>
+                <tr><td><code>comment</code></td><td>Comments in code</td><td><code>muted</code></td></tr>
+                <tr><td><code>accentInk</code></td><td>Symbols drawn on the accent, such as the Edit pencil</td><td><code>paper</code></td></tr>
+                <tr><td><code>note</code>, <code>tip</code>, <code>important</code>, <code>warning</code>, <code>caution</code></td><td>Callouts of each kind</td><td><code>accent</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Settings → Typography can give each heading level one of these colors.</p>
+          <p><strong>Keep it readable.</strong> The backgrounds of a <code>light</code> palette (<code>paper</code>, <code>code</code>, <code>header</code> and <code>node</code>) must be light enough for black text to read at 4.5:1. Those of a <code>dark</code> palette must be dark enough for white text. The table header must keep <code>ink</code> readable at 4.5:1 too. Hashbrown moves any text color that reads below 4.5:1 on the page or code background toward black or white, keeping its hue.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="looks">
+        <h2 id="looks">One look or two</h2>
+        <div class="body">
+          <p>With both palettes, the swatch is split. Hashbrown uses <code>light</code> when the page is light and <code>dark</code> when it is dark.</p>
+          <p>With only one, Hashbrown shows that look in whichever mode you choose it for, so a dark theme can be your light-mode theme too. Put the palette under the key that matches its backgrounds.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="names">
+        <h2 id="names">Give each theme its own id and name</h2>
+        <div class="body">
+          <p>The id decides whether an import adds a theme or replaces one. To keep Harbor and add a variant, change both.</p>
+          <pre class="snippet"><code>"id": "harbor-dusk",
+"name": "Harbor Dusk",</code></pre>
+          <p>Hashbrown refuses a name another theme already has, built in or imported, whatever the id. Use a new name for each new id.</p>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer class="end">
+    <div class="wrap">
+      <span>Hashbrown for Mac</span>
+      <nav aria-label="Footer">
+        <a href="./">Home</a>
+        <a href="https://github.com/tommyent/hashbrown/blob/main/docs/README.md">Docs</a>
+        <a href="https://github.com/tommyent/hashbrown/releases/latest/download/Hashbrown.dmg">Download</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
