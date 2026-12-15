@@ -13,7 +13,12 @@ hashbrown comments notes.md --reply 7f3a1b "Yes, cold cache." --by claude
 hashbrown comments notes.md --resolve 7f3a1b # Remove a comment and its markers
 hashbrown pdf README.md -o README.pdf        # Export a PDF
 hashbrown workspaces --json                  # List saved workspaces and their folders
+hashbrown theme guide                        # Read the offline theme guide
+hashbrown theme example                      # Print Harbor.json
+hashbrown theme check Fjord.json --json      # Check a theme without importing it
 ```
+
+For a coding agent, start with `hashbrown theme guide`. The [guide](themes.md) and [example](Harbor.json) ship with the app. `theme check` uses the importer’s file size, color and contrast rules. It returns 0 for a valid theme, 1 for an unreadable or invalid file and 2 for incorrect usage. With `--json` the result contains `valid` and either `name` or `error`. Only the app checks for a name already in use and asks before replacing a theme with the same id.
 
 Given a folder, `check` scans Markdown files, including those Git ignores. It uses the sidebar’s default folder scan and ignores window-specific settings such as hidden folders. Name a file explicitly to check it regardless of the folder scan rules. Exit codes are 0 if the check finds no issues, 1 if it finds a broken link, and 2 for misuse. Its JSON contains `files`, `links`, `web`, and `issues`. Each issue includes the file, link text, target, problem, image flag, and a line number when found. `--web` also asks each web address's server.
 

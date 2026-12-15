@@ -12,6 +12,18 @@ extension AppChecks {
             let file = try ThemeFile(data: Data(source.utf8))
             defer { app.removeTheme(file.id) }
             app.appearance = .paper
+            let block = "```json\n\(source)\n```\n"
+            let draft = Page("# Sample\n\n" + block)
+            let picker = Palette(page: draft.controller, workspace: .constant(Workspace()))
+            picker.query = "theme guide"
+            expect(picker.rows.first?.id == "themeGuide", "the bundled guide is discoverable")
+            picker.query = "apply theme"
+            expect(picker.rows.first?.id == "applyTheme", "the page offers its theme block")
+            picker.submit()
+            expect(app.lightTheme == file.id && draft.saved.isEmpty, "applying the block does not edit the draft")
+            app.lightTheme = before.1
+            let ambiguous = Page(block + "\n" + block)
+            expect(ambiguous.controller.themeDraft == nil, "never guess which of two JSON blocks to use")
             app.installTheme(file, forDark: true)
             expect(app.theme(dark: true).id == file.id && !app.theme(dark: true).isDark, "one look works in either slot")
             let page = Page("Notes\n")

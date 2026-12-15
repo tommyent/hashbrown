@@ -12,7 +12,7 @@ APPEX="$APP/Contents/PlugIns/HashbrownQuickLook.appex"
 # The commit the app is built from, kept in its Info.plist for `hashbrown --version`: "-dirty" when a file that goes
 # into the app isn't as committed, "unknown" outside Git.
 COMMIT="$(git rev-parse HEAD 2>/dev/null)" || COMMIT=unknown
-[[ -z "$(git status --porcelain -- Sources Support Resources Examples docs/Harbor.json scripts/build.sh scripts/sparkle.sh LICENSE ACKNOWLEDGEMENTS.md 2>/dev/null)" ]] || COMMIT+=-dirty
+[[ -z "$(git status --porcelain -- Sources Support Resources Examples docs/Harbor.json docs/themes.md scripts/build.sh scripts/sparkle.sh LICENSE ACKNOWLEDGEMENTS.md 2>/dev/null)" ]] || COMMIT+=-dirty
 rm -rf dist
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APPEX/Contents/MacOS"
 
@@ -41,7 +41,7 @@ cp Support/Info.plist "$APP/Contents/Info.plist"
 cp Support/QuickLookInfo.plist "$APPEX/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :HashbrownGitCommit string $COMMIT" "$APP/Contents/Info.plist"
 cp Resources/AppIcon.png "$APP/Contents/Resources/AppIcon.png"
-cp docs/Harbor.json "$APP/Contents/Resources/Harbor.json"
+cp docs/Harbor.json docs/themes.md "$APP/Contents/Resources/"
 cp Examples/welcome.md "$APP/Contents/Resources/welcome.md" 2>/dev/null || true
 # Hashbrown's own licence, beside the notices of what it's built with (the themes, Sparkle) that
 # Hashbrown › Acknowledgements shows.

@@ -18,6 +18,9 @@ hashbrown: Markdown for the Mac, from the command line
                      [--resolve <ID>]
   hashbrown pdf <file> [-o <out.pdf>]          Export a file as a PDF
   hashbrown workspaces [--json]                List the workspaces saved in Hashbrown: names, folders, hidden folders
+  hashbrown theme guide                        Print the offline guide to making a theme
+  hashbrown theme example                      Print the Harbor theme as JSON
+  hashbrown theme check <file> [--json]        Validate a theme without importing it
   hashbrown --version
 
 check looks at links to files, pictures and #headings without leaving this Mac; --web also asks each web
@@ -268,6 +271,32 @@ case "comments":
                 }
             }
         }
+    }
+
+case "theme":
+    if arguments.first == "check", arguments.count == 2 {
+        do {
+            let theme = try ThemeFile(url: fileURL(arguments[1]))
+            if json { printJSON(["valid": true, "name": theme.name]) }
+            else { print("Valid Hashbrown theme: \(theme.name)") }
+        } catch {
+            if json { printJSON(["valid": false, "error": error.localizedDescription]) }
+            else { FileHandle.standardError.write(Data(("hashbrown theme: \(error.localizedDescription)\n").utf8)) }
+            exit(1)
+        }
+    } else if arguments.isEmpty || arguments == ["guide"] || arguments == ["example"] {
+        let name = arguments == ["example"] ? "Harbor.json" : "themes.md"
+        #if SWIFT_PACKAGE
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("docs")
+        #else
+        guard let executable = Bundle.main.executableURL else { fail("hashbrown theme: cannot locate the app") }
+        let folder = executable.resolvingSymlinksInPath().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources")
+        #endif
+        print(read(folder.appendingPathComponent(name)), terminator: "")
+    } else {
+        fail("usage: hashbrown theme guide | example | check <file> [--json]")
     }
 
 case "pdf":

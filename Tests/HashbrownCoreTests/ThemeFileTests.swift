@@ -14,6 +14,9 @@ final class ThemeFileTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(sample.light).isDark)
         XCTAssertTrue(try XCTUnwrap(sample.dark).isDark)
         let guide = try String(contentsOf: docs.appendingPathComponent("themes.html"), encoding: .utf8)
+        let offline = try String(contentsOf: docs.appendingPathComponent("themes.md"), encoding: .utf8)
+        XCTAssertTrue(offline.contains(String(decoding: data, as: UTF8.self)))
+        XCTAssertEqual(try ThemeFile(url: docs.appendingPathComponent("Harbor.json")).id, sample.id)
         let plain = guide.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
         XCTAssertTrue(plain.contains(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)))
     }

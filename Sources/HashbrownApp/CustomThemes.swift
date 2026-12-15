@@ -4,14 +4,19 @@ import UniformTypeIdentifiers
 
 extension ThemeFile {
     var pair: ThemePair { ThemePair(id: id, name: name, light: light, dark: dark) }
+}
 
-    init(url: URL) throws {
-        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-            throw Problem("Choose a JSON file.")
+extension PageController {
+    /// Use the edited block directly. The JSON reader's reformatted text is never written to disk.
+    var themeDraft: String? {
+        guard kind == .markdown else { return nil }
+        var draft: String?
+        for block in document.blocks {
+            guard case .code(_, let language, let text) = block, language?.lowercased() == "json" else { continue }
+            guard draft == nil else { return nil }
+            draft = text
         }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        try self.init(data: handle.read(upToCount: Self.byteLimit + 1) ?? Data())
+        return draft
     }
 }
 
@@ -21,6 +26,18 @@ extension AppState {
     }
 
     func pair(_ id: String) -> ThemePair? { importedThemes[id]?.pair ?? ThemePair.named(id) }
+
+    func openThemeGuide() {
+        do {
+            guard let url = Bundle.main.url(forResource: "themes", withExtension: "md") else {
+                throw ThemeFile.Problem("This copy of Hashbrown is missing the theme guide.")
+            }
+            PendingDocument.prepare(try String(contentsOf: url, encoding: .utf8))
+            NSDocumentController.shared.newDocument(nil)
+        } catch {
+            NSApp.presentError(error)
+        }
+    }
 
     func saveExampleTheme() {
         let panel = NSSavePanel()
@@ -45,8 +62,12 @@ extension AppState {
         panel.prompt = "Import"
         panel.title = "Import Theme"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        acceptTheme(forDark: dark) { try ThemeFile(url: url) }
+    }
+
+    func acceptTheme(forDark dark: Bool, read: () throws -> ThemeFile) {
         do {
-            let file = try ThemeFile(url: url)
+            let file = try read()
             guard !(ThemePair.all + importedPairs).contains(where: {
                 $0.id != file.id && $0.name.localizedCaseInsensitiveCompare(file.name) == .orderedSame
             }) else {
@@ -89,6 +110,7 @@ struct CustomThemeMenu: View {
             }
         }
         if !pairs.isEmpty { Divider() }
+        Button("Open Theme Guide") { app.openThemeGuide() }
         Button("Import Theme…") { app.importTheme(forDark: forDark) }
         Button("Save Example Theme…") { app.saveExampleTheme() }
         if !pairs.isEmpty {

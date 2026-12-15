@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 
 /// The command palette (⇧⌘P), the Rex way: a list of commands, typed to narrow. A row with › doesn't run; it
-/// opens a next step inside the palette (→ or ↩ goes in, Esc comes back). The model is here and the view is
+/// opens a next step inside the palette (→ or ↩ goes in, ← or Esc comes back). The model is here and the view is
 /// thin, so the checks can drive it as the keys do.
 @MainActor
 final class Palette: ObservableObject {
@@ -51,6 +51,7 @@ final class Palette: ObservableObject {
     private var themeBefore: HBTheme?
     private var fontRows: [Row] = []
     private lazy var templateRows = templateCommands
+    private lazy var themeDraft = page.themeDraft
     private var fontTask: Task<Void, Never>?
     private var searching: Task<Void, Never>?
     private var loadingFolders = false
@@ -136,7 +137,14 @@ final class Palette: ObservableObject {
         return true
     }
 
-    /// Esc: back a step, or closes from the first. Leaving Change Theme puts the page's theme back.
+    /// Let the field move the caret, collapse a selection or compose text before using Left to go back.
+    func goBackWithLeft(selection: NSRange) -> Bool {
+        guard steps.count > 1, selection.location == 0, selection.length == 0 else { return false }
+        back()
+        return true
+    }
+
+    /// Esc goes back a step, or closes from the first. Leaving Change Theme puts the page's theme back.
     func back() {
         stopListing()
         endFontPreview()
@@ -382,6 +390,15 @@ final class Palette: ObservableObject {
             rows.append(Row(id: "workspace " + name, symbol: "square.stack.3d.up", title: "Open Workspace “\(name)”", run: closing { SidebarOpen.openWorkspace(saved) }))
         }
         rows.append(contentsOf: actionCommands)
+        rows.append(Row(id: "themeGuide", symbol: "book", title: "Open Theme Guide", keywords: "custom colors json example",
+                        run: closing { AppState.shared.openThemeGuide() }))
+        if let themeDraft {
+            rows.append(Row(id: "applyTheme", symbol: "paintpalette", title: "Apply Theme from Page", keywords: "custom import colors",
+                            run: closing {
+                let app = AppState.shared
+                app.acceptTheme(forDark: app.showsDark) { try ThemeFile(data: Data(themeDraft.utf8)) }
+            }))
+        }
         rows.append(contentsOf: layoutCommands)
         for tab in SettingsTab.shown {
             rows.append(Row(id: "settings \(tab.id)", symbol: tab.symbol, title: "Open \(tab.rawValue) Settings…",
@@ -685,7 +702,7 @@ struct PaletteView: View {
                     Button { palette.back() } label: { Image(systemName: "chevron.left") }
                         .buttonStyle(.plain)
                         .foregroundStyle(color(theme.muted))
-                        .help("Back (Esc)")
+                        .help("Back (← or Esc)")
                         .accessibilityLabel("Back")
                 } else {
                     Image(systemName: "magnifyingglass").foregroundStyle(color(theme.muted)).accessibilityHidden(true)
@@ -751,7 +768,8 @@ struct PaletteView: View {
                 }
             }
             Rectangle().fill(color(theme.tableLine)).frame(height: 1)
-            Text(palette.takesText ? "↩ go   esc back" : "↩ go   → open a step   esc back   ↑↓ move")
+            Text(palette.steps.count == 1 ? "↩ go   → open a step   esc close   ↑↓ move" :
+                 palette.takesText ? "↩ go   ← or esc back" : "↩ go   → open a step   ← or esc back   ↑↓ move")
                 .font(.system(size: 11)).foregroundStyle(color(theme.muted))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
@@ -860,7 +878,7 @@ private struct PalettePointer: NSViewRepresentable {
 /// The palette over the page's top, with its model for as long as it shows.
 struct PaletteHost: View {
     @StateObject private var palette: Palette
-    @State private var escape: Any?
+    @State private var navigation: Any?
 
     init(page: PageController, workspace: Binding<Workspace>, start: Palette.Step) {
         _palette = StateObject(wrappedValue: Palette(page: page, workspace: workspace, start: start))
@@ -882,9 +900,14 @@ struct PaletteHost: View {
             let page = palette.page
             palette.onClose = { page.palette = nil }
             // Esc goes back whatever in the palette's window has the keys, not only when its field does.
-            escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [palette] event in
-                guard event.keyCode == 53, let window = event.window, window === page.textView?.window,
+            navigation = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [palette] event in
+                guard let window = event.window, window === page.textView?.window,
                       (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return event }
+                if event.keyCode == 123, !event.isARepeat,
+                   event.modifierFlags.isDisjoint(with: [.shift, .option, .command, .control]),
+                   let field = window.firstResponder as? NSTextView, field.isFieldEditor,
+                   palette.goBackWithLeft(selection: field.selectedRange()) { return nil }
+                guard event.keyCode == 53 else { return event }
                 palette.back()
                 return nil
             }
@@ -892,8 +915,8 @@ struct PaletteHost: View {
         .onDisappear {
             palette.stopListing()
             palette.endFontPreview()
-            if let escape { NSEvent.removeMonitor(escape) }
-            escape = nil
+            if let navigation { NSEvent.removeMonitor(navigation) }
+            navigation = nil
         }
     }
 }

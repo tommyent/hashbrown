@@ -239,7 +239,7 @@
           <h1 id="headline"><span>Make your own</span> theme.</h1>
           <p class="pitch">A Hashbrown theme is a short JSON file of colors. Start from Harbor, change what you like, and import it.</p>
           <a class="download" href="Harbor.json" download="Harbor.json">Download Harbor.json</a>
-          <p class="aside">Or choose View → Theme → Custom Themes → Save Example Theme… in Hashbrown.</p>
+          <p class="aside">Prefer to work in Hashbrown? Choose Settings → Appearance → Custom Themes → Open Theme Guide.</p>
         </div>
         <figure class="file">
           <figcaption>Harbor.json</figcaption>
@@ -268,6 +268,23 @@
     </section>
 
     <div class="doc wrap">
+      <section aria-labelledby="editor">
+        <h2 id="editor">Try it in the editor</h2>
+        <div class="body">
+          <p><strong>Open Theme Guide</strong> opens a copy of the <a href="themes.md" download="themes.md">offline guide</a> in Hashbrown. Press ⌘E and edit the example. Change both the id and the name to keep Harbor too.</p>
+          <p>Press ⇧⌘P and choose <strong>Apply Theme from Page</strong> to use the colors in the current appearance. Keep one JSON code block in the guide. Save the page to keep your Markdown draft, or copy the JSON into a separate file to share the theme.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="window">
+        <h2 id="window">How the window gets its colors</h2>
+        <div class="body">
+          <p><strong>Sidebar.</strong> Hashbrown darkens <code>paper</code> with 5% black for a light look and 30% for a dark look. The selected tab in the sidebar gets a tint of <code>accent</code>.</p>
+          <p><strong>Tabs across the top.</strong> The active tab uses <code>ink</code> for its title and a faint fill. Other titles use <code>muted</code>.</p>
+          <p><strong>Top bar.</strong> The gradient blends <code>accent</code>, <code>second</code> and <code>focus</code> from left to right over <code>paper</code>. With the gradient off, the tabs sit on the window background.</p>
+        </div>
+      </section>
+
       <section aria-labelledby="add">
         <h2 id="add">Add it to Hashbrown</h2>
         <div class="body">
@@ -284,8 +301,9 @@
       <section aria-labelledby="agent">
         <h2 id="agent">Have an agent write one</h2>
         <div class="body">
-          <p>Give a coding agent this page, a name and the colors you have in mind, as in this prompt.</p>
-          <pre class="prompt">Read https://tommyent.github.io/hashbrown/themes.html and write a Hashbrown theme file, Fjord.json, modeled on Harbor.json. Give it the id "fjord" and the name "Fjord", with a light and a dark palette in cool greys and deep blue. Use only the keys the guide lists, as six-digit hex colors, and keep the backgrounds as readable as the guide requires.</pre>
+          <p>Give a coding agent the <a href="themes.md" download="themes.md">Markdown guide</a> and <a href="Harbor.json" download="Harbor.json">Harbor.json</a>. An agent that can run commands on your Mac can also get both from the app, offline.</p>
+          <pre class="prompt">Read the output of hashbrown theme guide. Start from hashbrown theme example and write Fjord.json. Use the id "fjord" and the name "Fjord", with light and dark palettes in cool grays and deep blue. Run hashbrown theme check Fjord.json and fix any errors. Leave it for me to import.</pre>
+          <p>The command is inside the app at <code>Hashbrown.app/Contents/Helpers/hashbrown</code>. The check validates the file without importing it. Hashbrown checks for name conflicts when you import.</p>
           <p>If Hashbrown refuses the file, its message names the color or rule to change. Pass that back to the agent.</p>
         </div>
       </section>

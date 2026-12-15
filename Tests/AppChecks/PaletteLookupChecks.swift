@@ -2,6 +2,32 @@ import AppKit
 import SwiftUI
 
 extension AppChecks {
+    static func checkPaletteLeftArrow() {
+        let page = Page("# Sample\n")
+        let menu = Palette(page: page.controller, workspace: .constant(Workspace()))
+        let start = NSRange(location: 0, length: 0)
+        var closed = false
+        menu.onClose = { closed = true }
+        expect(!menu.goBackWithLeft(selection: start) && !closed, "Left never dismisses the root palette")
+        menu.query = "heading font"
+        menu.submit()
+        menu.submit()
+        expect(menu.steps.count == 3, "selecting a heading opens its font picker")
+        menu.query = "Mono"
+        expect(!menu.goBackWithLeft(selection: NSRange(location: 4, length: 0)), "Left moves inside the query")
+        expect(!menu.goBackWithLeft(selection: NSRange(location: 0, length: 4)), "Left collapses selected text")
+        expect(menu.goBackWithLeft(selection: start) && menu.step == .headingFonts && menu.query.isEmpty,
+               "at the start of the query Left goes back exactly one level")
+        expect(menu.goBackWithLeft(selection: start) && menu.step == .commands && !closed,
+               "Left in an empty field returns to commands")
+        let before = page.controller.theme
+        menu.query = "change theme"
+        menu.submit()
+        menu.move(menu.selected == 0 ? 1 : -1)
+        expect(menu.goBackWithLeft(selection: start) && page.controller.theme == before,
+               "Left cancels the theme preview like Escape")
+    }
+
     static func checkPaletteAliases() {
         let page = Page("# Notes\n\nTest.\n")
         let root = FileManager.default.homeDirectoryForCurrentUser

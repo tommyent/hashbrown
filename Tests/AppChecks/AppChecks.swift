@@ -11253,6 +11253,7 @@ import WebKit
         ("checkPalette", checkPalette),
         ("checkPaletteLookup", checkPaletteLookup),
         ("checkPaletteAliases", checkPaletteAliases),
+        ("checkPaletteLeftArrow", checkPaletteLeftArrow),
         ("checkCustomThemes", checkCustomThemes),
         ("checkPaletteTypography", checkPaletteTypography),
         ("checkPaletteFileActions", checkPaletteFileActions),

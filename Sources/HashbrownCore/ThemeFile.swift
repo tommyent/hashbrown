@@ -2,9 +2,9 @@
 import AppKit
 
 /// Both looks share a name. Only the colors from the JSON file are used to draw a page.
-struct ThemeFile {
+public struct ThemeFile {
     let id: String
-    let name: String
+    public let name: String
     let light: HBTheme?
     let dark: HBTheme?
     let data: Data
@@ -13,6 +13,15 @@ struct ThemeFile {
     struct Problem: LocalizedError {
         let errorDescription: String?
         init(_ message: String) { errorDescription = message }
+    }
+
+    public init(url: URL) throws {
+        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw Problem("Choose a JSON file.")
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        try self.init(data: handle.read(upToCount: Self.byteLimit + 1) ?? Data())
     }
 
     init(data: Data) throws {

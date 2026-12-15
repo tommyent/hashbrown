@@ -19,7 +19,7 @@ enum WelcomeDocument {
     - While you edit, misspelled words on the page, in tables, and in callouts are underlined. Nothing is autocorrected. Checking starts on
     - Press ⇧⌘P for the command palette: commands, headings (⌃⌘O), recent files, and Markdown files in the window's folders
     - Pick a theme in Settings › Appearance. There are 55 built-in themes with 83 looks. Match System follows the Mac
-    - To make a theme, choose Custom Themes › Save Example Theme… in Appearance. Edit the JSON colors yourself or give the file to an agent. Choose Import Theme… to try it. [Custom theme guide](https://tommyent.github.io/hashbrown/themes.html)
+    - In Appearance, choose Custom Themes › Open Theme Guide. Edit the example on the page and use Apply Theme from Page in the palette. For a coding agent, the bundled `hashbrown theme guide` command prints the same [guide](https://tommyent.github.io/hashbrown/themes.html) offline.
     - In a Git folder, the margin marks what changed since the last commit. View › Version History lists committed versions, and ⌃⌘D compares the selected one line by line
 
     ### A task list

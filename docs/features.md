@@ -24,7 +24,9 @@ Press `⌥⌘I` or choose **View → Document Statistics** for the page's word c
 
 **Settings → Appearance** has 55 themes. Counting a theme's light and dark looks apart, there are 83. **Match System** follows the Mac and uses the themes you chose for light and dark mode. **View → Theme** lists the ones you used last. Web images load by default. Turn them off in **Settings → General**. See [Privacy](privacy.md) for network behavior.
 
-**View → Command Palette…** (`⇧⌘P`) lists commands. Jump to headings (`⌃⌘O` opens them directly) or open recent files. **Open File** and **Search in Folder** use the sidebar's file types and hidden folders. Type `json`, `html` or `hidden` to find those settings. **Change Theme** tries each theme on the front page as you move through the list.
+**View → Command Palette…** (`⇧⌘P`) lists commands. Press → or Return to open a step. Press ← at the start of the field or Escape to go back one step. If there’s text to the left or a selection, ← works as it does in any text field.
+
+Jump to headings (`⌃⌘O` opens them directly) or open recent files. **Open File** and **Search in Folder** use the sidebar's file types and hidden folders. Type `json`, `html` or `hidden` to find those settings. **Change Theme** tries each theme on the front page as you move through the list.
 
 **New File**, **New Folder** and **New from Template** show the destination folder. The palette uses the open file’s folder when it belongs to the workspace and is visible, otherwise the first folder you added. **Switch Workspace** keeps the current tabs. **Open Workspace** opens a separate window. Search for `rename workspace`, `close other tabs` or `move tab` to manage the window.
 
@@ -41,6 +43,8 @@ Search for **Text Size**, **Line Spacing**, **Reading Width**, **Editing Width**
 Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the default theme for light mode. Pages break between lines and table rows.
 
 ## Make your own theme
+
+In **Settings → Appearance → Custom Themes**, choose **Open Theme Guide** to open an [editable copy](themes.md) in Hashbrown. Edit the example and choose **Apply Theme from Page** in the command palette. Keep one JSON code block on the page. Applying it updates the theme for the current appearance. Saving the page keeps the Markdown draft.
 
 A theme is a short JSON file of colors. Choose **View → Theme → Custom Themes → Import Theme…**, or **Custom Themes** in **Settings → Appearance**, to add one. Pick an imported theme from **Custom Themes** or with **Change Theme** in the command palette. To update a theme, import the edited file again. **Remove Theme** in the same menu takes it out and leaves the file alone.
 
