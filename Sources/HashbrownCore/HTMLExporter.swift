@@ -64,10 +64,13 @@ private final class HTMLWriter {
     let escape = HTMLFilePreview.escape
     var remaining = 64 * 1024 * 1024
     var anchors: IndexingIterator<[String]>
+    let headingIDs: Set<String>
 
     init(_ document: MDDocument, folder: URL?) {
         self.folder = folder
-        anchors = HeadingOutline.targets(in: document, includingNested: true).map(\.heading.anchor).makeIterator()
+        let ids = HeadingOutline.targets(in: document, includingNested: true).map(\.heading.anchor)
+        anchors = ids.makeIterator()
+        headingIDs = Set(ids)
     }
 
     func blocks(_ blocks: [MDBlock], insideList: Bool = false) -> String {
@@ -117,9 +120,10 @@ private final class HTMLWriter {
         "<div class=\"scroll\"><table>\(rows)</table></div>"
     }
 
-    func link(_ url: String?, _ content: String) -> String {
-        guard let url, let href = address(url) else { return content }
-        return "<a href=\"\(href)\">\(content)</a>"
+    // A remote badge inside a link must keep the destination of the link.
+    func link(_ url: String?, _ content: (Bool) -> String) -> String {
+        guard let url, let href = address(url) else { return content(false) }
+        return "<a href=\"\(href)\">\(content(true))</a>"
     }
 
     func address(_ source: String) -> String? {
@@ -127,38 +131,56 @@ private final class HTMLWriter {
         guard !url.isEmpty, !url.hasPrefix("/"), !url.hasPrefix("~"), !url.contains("\\"),
               url.rangeOfCharacter(from: .controlCharacters) == nil,
               HTMLSafe.allows(url, schemes: HTMLSafe.linkSchemes) else { return nil }
+        if url.hasPrefix("#") {
+            let fragment = String(url.dropFirst())
+            let id = LinkCheck.slug(fragment.removingPercentEncoding ?? fragment)
+            if headingIDs.contains(id) { return "#" + escape(id) }
+        }
         return escape(url)
     }
 
-    func inline(_ words: [MDInline]) -> String {
-        words.map { word -> String in
+    func inline(_ words: [MDInline], insideLink: Bool = false) -> String {
+        var anchor = false
+        let result = words.map { word -> String in
+            let linked = insideLink || anchor
             switch word {
             case .text(let text), .verbatim(let text): return escape(text)
             case .softBreak: return "\n"
             case .hardBreak: return "<br>\n"
             case .code(let code): return "<code>\(escape(code))</code>"
-            case .emphasis(let nested): return "<em>\(inline(nested))</em>"
-            case .strong(let nested): return "<strong>\(inline(nested))</strong>"
-            case .strike(let nested): return "<del>\(inline(nested))</del>"
+            case .emphasis(let nested): return "<em>\(inline(nested, insideLink: linked))</em>"
+            case .strong(let nested): return "<strong>\(inline(nested, insideLink: linked))</strong>"
+            case .strike(let nested): return "<del>\(inline(nested, insideLink: linked))</del>"
             case .link(let nested, let address), .reference(let nested, _, let address, _):
-                return link(address, inline(nested))
-            case .image(let alt, let source): return picture(source, alt: alt)
+                if linked { return inline(nested, insideLink: true) }
+                return link(address) { inline(nested, insideLink: $0) }
+            case .image(let alt, let source): return picture(source, alt: alt, linked: linked)
             case .math(let latex): return math(latex, display: false)
             case .definition: return ""
             case .footnote(let label, let definition):
                 let id = "fn:" + escape(label)
+                if linked && !definition { return "<sup>\(escape(label))</sup>" }
                 return definition ? "<strong id=\"\(id)\">\(escape(label)).</strong>"
                     : "<sup><a href=\"#\(id)\">\(escape(label))</a></sup>"
             case .html(let source):
                 guard let tag = InlineTag(source), HTMLSafe.inText.contains(tag.name) else { return "" }
-                if tag.closing { return "</\(tag.name)>" }
-                if tag.name == "img" { return picture(tag.attributes["src"] ?? "", alt: tag.attributes["alt"] ?? "") }
-                if tag.name == "a", let value = tag.attributes["href"], let href = address(value) {
+                if tag.name == "a" {
+                    if tag.closing {
+                        defer { anchor = false }
+                        return anchor ? "</a>" : ""
+                    }
+                    guard !linked, let value = tag.attributes["href"], let href = address(value) else { return "" }
+                    anchor = true
                     return "<a href=\"\(href)\">"
+                }
+                if tag.closing { return "</\(tag.name)>" }
+                if tag.name == "img" {
+                    return picture(tag.attributes["src"] ?? "", alt: tag.attributes["alt"] ?? "", linked: linked)
                 }
                 return "<\(tag.name)>"
             }
         }.joined()
+        return anchor ? result + "</a>" : result
     }
 
     // The same filtered drawing instructions as the page, including Markdown inside details.
@@ -176,7 +198,7 @@ private final class HTMLWriter {
                     let tag = run.script > 0 ? "sup" : "sub"
                     body = "<\(tag)>\(body)</\(tag)>"
                 }
-                return link(run.link, body)
+                return link(run.link) { _ in body }
             }.joined()
         }
         func align(_ side: Align?) -> String { side.map { " class=\"\($0.rawValue)\"" } ?? "" }
@@ -186,7 +208,9 @@ private final class HTMLWriter {
                 let tag = level == 0 ? "p" : "h\(level)"
                 return "<\(tag)\(align(side))>\(runs(words))</\(tag)>"
             case .pictures(let pictures, let side):
-                let body = pictures.map { link($0.link, picture($0.source, alt: $0.alt)) }.joined(separator: " ")
+                let body = pictures.map { image in
+                    link(image.link) { picture(image.source, alt: image.alt, linked: $0) }
+                }.joined(separator: " ")
                 return "<p\(align(side))>\(body)</p>"
             case .table(let rows, _):
                 return table(rows.map { row in
@@ -208,10 +232,10 @@ private final class HTMLWriter {
         }.joined()
     }
 
-    func picture(_ source: String, alt: String) -> String {
+    func picture(_ source: String, alt: String, linked: Bool = false) -> String {
         let label = escape(alt.isEmpty ? "Image" : alt)
         if let scheme = URLComponents(string: source)?.scheme?.lowercased(), HTMLSafe.pictureSchemes.contains(scheme) {
-            return link(source, label)
+            return linked ? label : link(source) { _ in label }
         }
         guard remaining > 0, let data = HTMLFilePreview.asset(source, folder: folder),
               data.prefix(11).lowercased() == "data:image/" else {
