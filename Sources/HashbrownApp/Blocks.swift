@@ -382,6 +382,56 @@ extension PageController {
 
     // MARK: Markdown typed on the page
 
+    /// The second closing star finishes **words**. A backslash before the opening pair keeps both pairs literal.
+    func completeBold(before at: Int) -> Bool {
+        guard editing, kind == .markdown, let textView, let storage = textView.textStorage,
+              at >= 4, at <= storage.length else { return false }
+        let text = storage.string as NSString
+        guard text.substring(with: NSRange(location: at - 1, length: 1)) == "*" else { return false }
+        let start = text.lineRange(for: NSRange(location: at - 1, length: 0)).location
+        let line = text.substring(with: NSRange(location: start, length: at - start - 1))
+        guard let opening = line.range(of: "**", options: .backwards) else { return false }
+        let before = line[..<opening.lowerBound], words = line[opening.upperBound...]
+        guard before.last != "*", let first = words.first, let last = words.last,
+              !first.isWhitespace, !last.isWhitespace, first != "*", last != "*", last != "\\",
+              !words.contains("`"), !before.contains("`") || !MarkdownParser.outsideCode(before).contains("`") else { return false }
+
+        let escaped = before.last == "\\"
+        let from = start + before.utf16.count - (escaped ? 1 : 0)
+        let range = NSRange(location: from, length: at - from)
+        var plain = true
+        storage.enumerateAttributes(in: range) { attrs, _, stop in
+            if attrs[HBKey.kind] as? String == "code" ||
+                [HBKey.code, HBKey.fromTag, HBKey.tag, HBKey.image, HBKey.math, HBKey.definition,
+                 HBKey.verbatim, HBKey.footnote, .link, .attachment].contains(where: { attrs[$0] != nil }) {
+                plain = false
+                stop.pointee = true
+            }
+        }
+        guard plain else { return false }
+        let base = textView.typingAttributes
+        let piece: NSMutableAttributedString
+        if escaped {
+            piece = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: NSRange(location: from + 1, length: range.length - 1)))
+            piece.append(NSAttributedString(string: "*", attributes: base))
+        } else {
+            let inner = NSRange(location: from + 2, length: words.utf16.count)
+            piece = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: inner))
+            let all = NSRange(location: 0, length: piece.length)
+            piece.enumerateAttributes(in: all) { attrs, span, _ in
+                guard let font = attrs[.font] as? NSFont else { return }
+                let bold = Typography.font(font.pointSize, level: attrs[HBKey.level] as? Int ?? 0, bold: true,
+                                           italic: NSFontManager.shared.traits(of: font).contains(.italicFontMask),
+                                           list: attrs[HBKey.kind] as? String == "list", theme: theme)
+                piece.addAttribute(.font, value: bold, range: span)
+            }
+            piece.addAttribute(HBKey.strong, value: true, range: all)
+        }
+        replaceInline(range, with: piece)
+        textView.typingAttributes = base
+        return true
+    }
+
     /// Called as a space is typed at `at`. A Markdown marker at the start of a paragraph (`#`, `-`, `1.`, `>`, `[]`)
     /// becomes the block it stands for, and `[]` at the start of a list item makes it a task. Undo puts the
     /// marker back as text.
@@ -687,7 +737,7 @@ extension PageController {
     /// was written. False for a line of words, or with other Markdown in it, which the text view pastes as usual; so
     /// does a caret in code, a link, a tag or Markdown kept as written, whose text is what's pasted there.
     private func paste(line inlines: [MDInline], replacing range: NSRange? = nil) -> Bool {
-        guard let textView, let storage = textView.textStorage, inlines.contains(where: { if case .text = $0 { return false }; return true }) else { return false }
+        guard let textView, inlines.contains(where: { if case .text = $0 { return false }; return true }) else { return false }
         if case .code = currentStyle { return false }
         let base = typingAttributes(proposed: textView.typingAttributes)
         guard [HBKey.code, .link, HBKey.tag, HBKey.verbatim, HBKey.definition, HBKey.math].allSatisfy({ base[$0] == nil }) else { return false }
@@ -719,12 +769,16 @@ extension PageController {
             }
             line.append(NSAttributedString(string: words, attributes: attrs))
         }
-        let selection = range ?? textView.selectedRange()
-        guard textView.shouldChangeText(in: selection, replacementString: line.string) else { return true }
-        storage.replaceCharacters(in: selection, with: line)
-        textView.didChangeText()
-        textView.setSelectedRange(NSRange(location: selection.location + line.length, length: 0))
+        replaceInline(range ?? textView.selectedRange(), with: line)
         return true
+    }
+
+    private func replaceInline(_ range: NSRange, with line: NSAttributedString) {
+        guard let textView, let storage = textView.textStorage,
+              textView.shouldChangeText(in: range, replacementString: line.string) else { return }
+        storage.replaceCharacters(in: range, with: line)
+        textView.didChangeText()
+        textView.setSelectedRange(NSRange(location: range.location + line.length, length: 0))
     }
 
     /// Makes the selection a link to `target`, or with an empty target, plain text again.

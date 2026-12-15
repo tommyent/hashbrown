@@ -654,6 +654,13 @@ enum PageRenderer {
 }
 
 enum MarkdownBridge {
+    /// A fallback face (notably emoji) can lose the bold font trait inside a strong span.
+    static func traits(_ attrs: [NSAttributedString.Key: Any]) -> NSFontTraitMask {
+        var traits = (attrs[.font] as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
+        if attrs[HBKey.strong] as? Bool == true { traits.insert(.boldFontMask) }
+        return traits
+    }
+
     /// The page as last read: each block's id and range, in order, and its text and styles by id. A block whose
     /// text and styles still match is kept exactly as it was, so saving writes it back as the author wrote it.
     /// Only blocks that changed are rebuilt.
@@ -1016,8 +1023,7 @@ enum MarkdownBridge {
             // The break after a `<br>` and the picture after an `<img>` are the page's; the file has the tag.
             if attrs[.attachment] != nil || attrs[HBKey.shownForTag] != nil || attrs[HBKey.emptyBlock] != nil { return }
             let raw = (storage.string as NSString).substring(with: subrange)
-            let font = attrs[.font] as? NSFont
-            let traits = font.map { NSFontManager.shared.traits(of: $0) } ?? []
+            let traits = Self.traits(attrs)
             // What an HTML tag around the text gave it isn't Markdown's to write: the tag is in the text itself.
             let fromTag = attrs[HBKey.fromTag] as? Int ?? 0
             // Headings are set semibold throughout, so there only the **bold** mark counts.

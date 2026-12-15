@@ -607,8 +607,7 @@ extension PageController {
         func styleFlags(at idx: Int) -> (bold: Bool, italic: Bool, strike: Bool, link: String?, ref: ReferenceMark?) {
             let attrs = copy.attributes(at: idx, effectiveRange: nil)
             let fromTag = attrs[HBKey.fromTag] as? Int ?? 0
-            let font = attrs[.font] as? NSFont
-            let traits = font.map { NSFontManager.shared.traits(of: $0) } ?? []
+            let traits = MarkdownBridge.traits(attrs)
             let bold = (isHeading ? (attrs[HBKey.strong] as? Bool) == true : traits.contains(.boldFontMask))
                 && (fromTag & TagEffect.bold == 0)
             let italic = traits.contains(.italicFontMask) && (fromTag & TagEffect.italic == 0)

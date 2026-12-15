@@ -1158,7 +1158,7 @@ final class PageController: ObservableObject {
     func toggleTrait(_ trait: NSFontTraitMask) {
         func toggled(_ attrs: [NSAttributedString.Key: Any]) -> NSFont {
             let font = (attrs[.font] as? NSFont) ?? Typography.font(Typography.body(zoom), theme: theme)
-            let wanted = NSFontManager.shared.traits(of: font).symmetricDifference(trait)
+            let wanted = MarkdownBridge.traits(attrs).symmetricDifference(trait)
             let kind = attrs[HBKey.kind] as? String
             let mono = kind == "code" || attrs[HBKey.code] as? Bool == true || (attrs[HBKey.fromTag] as? Int ?? 0) & TagEffect.mono != 0
             return Typography.font(font.pointSize, level: attrs[HBKey.level] as? Int ?? 0,
@@ -1172,6 +1172,7 @@ final class PageController: ObservableObject {
             if case .code? = currentStyle { return }
             var attrs = textView.typingAttributes
             attrs[.font] = toggled(attrs)
+            if trait == .boldFontMask { attrs[HBKey.strong] = nil }
             attrs[HBKey.armed] = range.location
             textView.typingAttributes = attrs
             return
@@ -1180,6 +1181,7 @@ final class PageController: ObservableObject {
             storage.enumerateAttributes(in: range) { attrs, sub, _ in
                 storage.addAttribute(.font, value: toggled(attrs), range: sub)
             }
+            if trait == .boldFontMask { storage.removeAttribute(HBKey.strong, range: range) }
         }
     }
 
@@ -1200,6 +1202,7 @@ final class PageController: ObservableObject {
         var turnedOn = false
         restyle(range) { storage in
             let on = (storage.attribute(HBKey.code, at: range.location, effectiveRange: nil) as? Bool) == true
+            storage.removeAttribute(HBKey.strong, range: range)
             if on {
                 storage.removeAttribute(HBKey.code, range: range)
                 storage.addAttribute(.font, value: Typography.font(Typography.body(zoom), theme: theme), range: range)
@@ -1239,7 +1242,7 @@ final class PageController: ObservableObject {
     private func applyHeading(_ level: Int, to storage: NSMutableAttributedString, range: NSRange, wasHeading: Bool) {
         let size = level == 0 ? Typography.body(zoom) : Typography.heading(level, zoom: zoom)
         storage.enumerateAttributes(in: range) { attrs, span, _ in
-            let traits = (attrs[.font] as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
+            let traits = MarkdownBridge.traits(attrs)
             // In a heading the weight is visual. Only explicitly bold words have a strong mark.
             let bold = wasHeading ? attrs[HBKey.strong] as? Bool == true : traits.contains(.boldFontMask)
             let code = attrs[HBKey.code] as? Bool == true
@@ -1312,6 +1315,7 @@ final class PageController: ObservableObject {
         restyle(range) { storage in
             storage.addAttribute(.font, value: Typography.font(Typography.body(zoom), theme: theme), range: range)
             storage.addAttribute(.foregroundColor, value: theme.ink, range: range)
+            storage.removeAttribute(HBKey.strong, range: range)
             storage.removeAttribute(.strikethroughStyle, range: range)
             storage.removeAttribute(.link, range: range)
             storage.removeAttribute(.underlineStyle, range: range)
@@ -1347,9 +1351,9 @@ final class PageController: ObservableObject {
         }
         var next = FormatBarState(style: currentStyle)
         if range.length > 0, range.location < storage.length {
-            let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
-            let heading = (storage.attribute(HBKey.kind, at: range.location, effectiveRange: nil) as? String) == "heading"
-            let traits = font.map { NSFontManager.shared.traits(of: $0) } ?? []
+            let attrs = storage.attributes(at: range.location, effectiveRange: nil)
+            let heading = attrs[HBKey.kind] as? String == "heading"
+            let traits = MarkdownBridge.traits(attrs)
             next.hasSelection = true
             // A heading's weight is the heading, not bold.
             next.bold = !heading && traits.contains(.boldFontMask)
@@ -2957,6 +2961,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         if let text = string as? String, let page {
             let range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+            if text == "*", range.length == 0, range == selectedRange(), !hasMarkedText(), page.completeBold(before: range.location) { return }
             if text == "]", range.length == 0, range == selectedRange(), page.completeWikiLink(before: range.location) { return }
             if range.length == 0, text == " ", page.typedMarker(before: range.location) { return }
             if text == "/", range.length == 0, range == selectedRange(), page.editing, page.kind == .markdown,

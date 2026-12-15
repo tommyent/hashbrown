@@ -127,6 +127,8 @@ enum HelpDocument {
 
         Every command with a keyboard shortcut, menu by menu. Hashbrown → Welcome to Hashbrown is the longer tour, and the `hashbrown` command is under Settings → Command Line.
 
+        While editing Markdown on the page, type `**bold**` to make **bold** text. Type `\\**bold**` to keep the asterisks.
+
         """ + sections.joined(separator: "\n\n") + "\n"
     }
 

@@ -352,6 +352,65 @@ import WebKit
         return disagreed
     }
 
+    static func checkTypedBold() {
+        func type(_ keys: String, in page: Page) {
+            for key in keys { page.type(String(key)) }
+        }
+        let page = Page("Before after.\n\n_Keep this._\n")
+        page.view.setSelectedRange(NSRange(location: 7, length: 0))
+        type("**bold 🥔*", in: page)
+        expect(page.view.string.hasPrefix("Before **bold 🥔*after."), "the first closing star stays visible")
+        page.view.insertText("*", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let font = page.view.textStorage?.attribute(.font, at: 7, effectiveRange: nil) as? NSFont
+        expect(page.view.string.hasPrefix("Before bold 🥔after.") && font.map { NSFontManager.shared.traits(of: $0).contains(.boldFontMask) } == true,
+               "the final star replaces the markers with bold text", page.view.string)
+        expectSaved(page, "Before **bold 🥔**after.\n\n_Keep this._\n", "bold saves as Markdown and leaves other blocks untouched")
+        type(" and ", in: page)
+        expectSaved(page, "Before **bold 🥔** and after.\n\n_Keep this._\n", "typing resumes after the bold words in the surrounding style")
+        let span = (page.view.string as NSString).range(of: "bold 🥔")
+        for clear in [false, true] {
+            let reopened = Page(page.saved)
+            reopened.view.setSelectedRange(span)
+            if clear { reopened.controller.clearFormatting() } else { reopened.controller.toggleTrait(.boldFontMask) }
+            expectSaved(reopened, "Before bold 🥔 and after.\n\n_Keep this._\n", clear ? "Clear Formatting removes bold" : "⌘B removes bold across font changes")
+        }
+
+        let literal = Page("")
+        type("\\**bold**", in: literal)
+        expect(literal.view.string == "**bold**\n" && Page(literal.saved).view.string == literal.view.string,
+               "a backslash keeps the stars literal through save and reopen", literal.saved)
+        for source in ["`tick`\n", "Try <code>tick</code>.\n", "```\ntick\n```\n"] {
+            let code = Page(source)
+            code.type("**bold*", after: "ti")
+            code.type("*")
+            expect(code.view.string.contains("ti**bold**ck"), "code keeps typed stars", code.saved)
+        }
+        for keys in ["****", "** space**", "**space **", "***three***", "before `**example**`"] {
+            let plain = Page("")
+            type(keys, in: plain)
+            expect(plain.view.string == keys + "\n", "incomplete or non-bold markers stay literal", plain.view.string)
+        }
+        let heading = Page("")
+        type("# **Title** here", in: heading)
+        expectSaved(heading, "# **Title** here\n", "the heading and bold shortcuts work together")
+
+        let item = Page("- Try it\n")
+        item.type(" **this*", after: "Try")
+        let window = NSWindow(contentRect: item.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = item.view
+        window.makeFirstResponder(item.view)
+        let undo = item.view.undoManager!
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        item.type("*")
+        undo.endUndoGrouping()
+        expectSaved(item, "- Try **this** it\n", "a list item keeps its marker")
+        undo.undo()
+        expect(item.view.string.contains("Try **this* it"), "Undo restores the text before the closing keystroke", item.view.string)
+        undo.redo()
+        expectSaved(item, "- Try **this** it\n", "Redo restores bold")
+    }
+
     /// The Notion-like editing: Markdown typed on the page, block styles, lists, inserting, dropping and pasting.
     static func checkBlocks() {
         func typed(_ keys: [String], into markdown: String = "") -> Page {
@@ -11245,6 +11304,7 @@ import WebKit
     /// The checks the full run takes by name, in its order, after the edits written out in `main`.
     private static let named: [(name: String, run: @MainActor () -> Void)] = [
         ("checkBlocks", checkBlocks),
+        ("checkTypedBold", checkTypedBold),
         ("checkHTML", checkHTML),
         ("checkInlineHTML", checkInlineHTML),
         ("checkFootnotes", checkFootnotes),

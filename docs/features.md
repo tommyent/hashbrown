@@ -101,6 +101,8 @@ Turn on **Edit Page** (`⌘E`) to type directly into a Markdown page, tick task 
 
 Choose **Edit → Review Spelling** or search for **Review Spelling** in the command palette. The list beside the page checks Markdown prose and plain text. Select a word to jump to it. Click a suggestion to apply it, or **Dismiss** to skip that occurrence for this review. Use **Undo** to reverse a correction. For a table cell or callout, right-click the underlined word in its editor.
 
+On the page, type `**bold**` to make **bold** text as you type the last asterisk. Type `\**bold**` to keep the asterisks. Code spans and code blocks keep asterisks as typed.
+
 Markdown markers become page structure as you type: `#` and a space start a heading, `-` starts a list, `1.` a numbered list, `[]` a task, and `>` a quote. A code fence or `---` followed by Return makes a code block or divider. Tab and Shift-Tab indent and outdent list items; Backspace at the start of one makes a paragraph.
 
 The **Insert** menu and the plus button add pictures, tables, code blocks, diagrams, formulas, dividers, and callouts. Type `/` on an empty line to see the list. Scroll and click a row, or type to narrow the list, choose with the arrow keys, and press Return.
