@@ -146,9 +146,11 @@ public enum AgentFiles {
         return safe.isEmpty ? "Agent" : safe
     }
 
-    /// Folder Review's rule: read while the file has the date it had when it was marked.
+    /// Folder Review's rule: read while the file has the date it had when it was marked. To the millisecond: a
+    /// copy given its file's date reads it back up to half a microsecond off (APFS, 2026-12-17).
     public static func isRead(_ record: AgentRecord, stamp: Double?) -> Bool {
-        record.read != nil && record.read == stamp
+        guard let read = record.read, let stamp else { return false }
+        return abs(read - stamp) < 0.001
     }
 
     /// The record with a file just arrived at its top. A file already there moves up and keeps its mark and copy.

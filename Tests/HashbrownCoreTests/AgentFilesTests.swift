@@ -119,6 +119,8 @@ final class AgentFilesTests: XCTestCase {
         XCTAssertTrue(AgentFiles.isRead(record, stamp: 100))
         XCTAssertFalse(AgentFiles.isRead(record, stamp: 101), "changed since it was marked")
         XCTAssertFalse(AgentFiles.isRead(record, stamp: nil), "gone, with no copy")
+        XCTAssertTrue(AgentFiles.isRead(record, stamp: 100.0000005), "its copy, given the file's date, reads it back a little off")
+        XCTAssertFalse(AgentFiles.isRead(record, stamp: 100.002), "a file written again two milliseconds later is new")
     }
 
     func testTheRecordAndItsGroups() {
