@@ -23,6 +23,8 @@ struct DocumentView: View {
     @State private var sidebarQuery = ""
     @State private var outlineHeight = OutlineSplit.savedHeight()
     @State private var outlineExpanded = true
+    /// This is the From agents window: its sidebar lists the files agents sent (`FromAgents`).
+    @State private var agents = false
     @State private var searchRequests = 0
     @State private var savingWorkspace = false
     /// When the user picks "Save…" while switching away from unsaved folders, the workspace to switch to once saved.
@@ -50,6 +52,7 @@ struct DocumentView: View {
             _sidebarWidth = State(initialValue: handed.width)
             _outlineHeight = State(initialValue: handed.outlineHeight)
             _outlineExpanded = State(initialValue: handed.outlineExpanded)
+            _agents = State(initialValue: handed.agents)
         }
     }
 
@@ -70,7 +73,7 @@ struct DocumentView: View {
             if showsSidebar {
                 HStack(spacing: 0) {
                     DocumentSidebar(workspace: $workspace, query: $sidebarQuery, current: fileURL, searchRequests: searchRequests,
-                                    page: page, outlineHeight: $outlineHeight, outlineExpanded: $outlineExpanded, tabs: tabsListed ? tabs : nil,
+                                    page: page, outlineHeight: $outlineHeight, outlineExpanded: $outlineExpanded, tabs: tabsListed ? tabs : nil, agents: agents,
                                     onSaveWorkspace: { next in switchAfterSave = next; savingWorkspace = true })
                         .font((page.fontPreview ?? app.typography).interfaceFont())
                         .scrollContentBackground(.hidden)
@@ -232,7 +235,7 @@ struct DocumentView: View {
 
     private var sidebar: WindowTabs.Sidebar {
         .init(shown: showsSidebar, workspace: workspace, query: sidebarQuery, width: sidebarWidth,
-              outlineHeight: outlineHeight, outlineExpanded: outlineExpanded, review: page.folderReview)
+              outlineHeight: outlineHeight, outlineExpanded: outlineExpanded, review: page.folderReview, agents: agents)
     }
 
     /// Another tab of this window changed the sidebar, or this tab has just joined the window.
@@ -247,6 +250,7 @@ struct DocumentView: View {
         outlineHeight = theirs.outlineHeight
         outlineExpanded = theirs.outlineExpanded
         page.folderReview = theirs.review
+        agents = theirs.agents
     }
 
     /// The saved copy of a named workspace, which another window may have changed. One that's been deleted comes
@@ -278,6 +282,7 @@ struct DocumentView: View {
             if let review = page.folderReview {
                 FolderReviewStrip(review: review, page: page, current: fileURL)
             }
+            if agents { AgentStrip(page: page, current: fileURL) }
             if page.editing, page.kind == .markdown {
                 EditBar(page: page)
                     .padding(.horizontal, 16)

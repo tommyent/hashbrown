@@ -113,7 +113,33 @@ struct SettingsView: View {
                 }
                 .onAppear { opensMarkdown = AppState.opensMarkdown() }
             }
+            Section {
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Text((app.defaultFolder.path as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                            .help(app.defaultFolder.path)
+                        Button("Choose…") { chooseDefaultFolder() }
+                    }
+                } label: {
+                    Text("Default folder")
+                    Text("A new page is saved here first. Copies of agents’ temporary files go in its From agents folder.")
+                }
+            }
         }
+    }
+
+    /// Another default folder. The one there now needn't exist yet: it's made when something goes in it.
+    private func chooseDefaultFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.message = "Where Hashbrown keeps new pages and copies of agents’ temporary files."
+        let current = app.defaultFolder
+        panel.directoryURL = FileManager.default.fileExists(atPath: current.path) ? current : current.deletingLastPathComponent()
+        if panel.runModal() == .OK, let url = panel.url { app.defaultFolder = url }
     }
 
     private var quickLook: some View {

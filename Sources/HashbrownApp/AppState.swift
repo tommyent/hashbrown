@@ -72,6 +72,12 @@ final class AppState: ObservableObject {
             }
         }
     }
+    static let defaultFolderKey = "defaultFolder"
+    /// Where Hashbrown keeps files of its own: copies of agents' temporary files (`From agents/`), and where a new
+    /// page is saved first. `~/Documents/Hashbrown` until another is chosen; made when something goes in it.
+    @Published var defaultFolder: URL {
+        didSet { defaults.set(defaultFolder.standardizedFileURL.path, forKey: Self.defaultFolderKey) }
+    }
     /// Saved workspaces, sorted by name, for File → Open Workspace and the Dock menu.
     @Published private(set) var workspaces: [Workspace] {
         didSet { defaults.set(try? JSONEncoder().encode(workspaces), forKey: "workspaces") }
@@ -121,6 +127,7 @@ final class AppState: ObservableObject {
         qlPlain = defaults.object(forKey: "qlPlain") as? Bool ?? true
         workspaces = defaults.data(forKey: "workspaces").flatMap { try? JSONDecoder().decode([Workspace].self, from: $0) } ?? []
         templatesFolder = defaults.string(forKey: Self.templatesFolderKey).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        defaultFolder = defaults.string(forKey: Self.defaultFolderKey).map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AgentFiles.defaultFolder()
         licenseKey = defaults.string(forKey: "licenseKey") ?? ""
         license = LicenseKey.verify(licenseKey)
         // Left by the checksum keys before signed ones. (`automaticUpdates`, the update switch before Sparkle,

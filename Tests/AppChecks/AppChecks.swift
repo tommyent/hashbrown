@@ -11423,6 +11423,7 @@ import WebKit
         ("checkWorkspaceSwitcher", checkWorkspaceSwitcher),
         ("checkPinnedFiles", checkPinnedFiles),
         ("checkTemplates", checkTemplates),
+        ("checkFromAgents", checkFromAgents),
         ("checkTableCells", checkTableCells),
         ("checkFactSheetTableSource", checkFactSheetTableSource),
         ("checkCopyMarkdown", checkCopyMarkdown),
@@ -11597,6 +11598,7 @@ import WebKit
             checkPinnedFiles()
             checkTemplates()
             checkTheTabsScroll()
+            checkFromAgents()
             exit(failures == 0 ? 0 : 1)
         }
         if CommandLine.arguments.contains("--cold-spell") {

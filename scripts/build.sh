@@ -47,6 +47,10 @@ cp Examples/welcome.md "$APP/Contents/Resources/welcome.md" 2>/dev/null || true
 # Hashbrown › Acknowledgements shows.
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 cp ACKNOWLEDGEMENTS.md "$APP/Contents/Resources/ACKNOWLEDGEMENTS.md"
+# The agents' marks on the tabs of files they sent (LobeHub Icons, MIT: the licence goes with them).
+mkdir -p "$APP/Contents/Resources/AgentIcons"
+cp Resources/AgentIcons/claudecode.svg Resources/AgentIcons/gemini.svg Resources/AgentIcons/grok.svg Resources/AgentIcons/openai.svg \
+  Resources/AgentIcons/LICENSE "$APP/Contents/Resources/AgentIcons/"
 # Sparkle with its symlinks; its XPC services are for sandboxed apps, which Hashbrown isn't, so they stay out.
 mkdir -p "$APP/Contents/Frameworks"
 rsync -a --exclude XPCServices "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/"

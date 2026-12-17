@@ -888,6 +888,30 @@ enum SidebarOpen {
         }
     }
 
+    /// A window of its own for a file, with this sidebar: how the From agents window is made. `made` has the
+    /// window, or nil when the file didn't open.
+    static func openWindow(_ url: URL, sidebar: WindowTabs.Sidebar, made: @escaping (NSWindow?) -> Void = { _ in }) {
+        handoff[url] = sidebar
+        // Not a tab of the window in front, as `openWorkspace`'s isn't.
+        let tabbing = NSWindow.allowsAutomaticWindowTabbing
+        NSWindow.allowsAutomaticWindowTabbing = false
+        openDocument(url) { document, error in
+            NSWindow.allowsAutomaticWindowTabbing = tabbing
+            guard let document else {
+                handoff[url] = nil
+                if let error { NSApp.presentError(error) }
+                return made(nil)
+            }
+            let new = document.windowControllers.first?.window
+            // Made a tab anyway, if the window came after the setting was back: taken out.
+            if let new, let joined = new.tabGroup, joined.windows.count > 1 {
+                joined.removeWindow(new)
+                new.makeKeyAndOrderFront(nil)
+            }
+            made(new)
+        }
+    }
+
     /// Opens a file as a new document window (`NSDocumentController.shared.openDocument` in the app;
     /// the checks substitute an off-screen document).
     static var openDocument: (URL, @escaping (NSDocument?, Error?) -> Void) -> Void = { url, done in
@@ -917,8 +941,9 @@ enum SidebarOpen {
 
     /// Sidebar picks reuse only a blank Untitled tab. Links and Folder Review can navigate a named tab in place.
     /// An already-open file always comes forward. Returns true only when this tab took the file.
+    /// `sidebar` is the new tab's, where the window's may not be known yet (the From agents window just made).
     @discardableResult
-    static func open(_ url: URL, from window: NSWindow?, newTab: Bool, replaceNamed: Bool = false) -> Bool {
+    static func open(_ url: URL, from window: NSWindow?, newTab: Bool, replaceNamed: Bool = false, sidebar: WindowTabs.Sidebar? = nil) -> Bool {
         // A link to a file is opened as its file: AppKit hands a document the link itself, which can't be read.
         let url = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true ? url.resolvingSymlinksInPath() : url
         let controller = NSDocumentController.shared
@@ -938,7 +963,7 @@ enum SidebarOpen {
             }
         }
         let scrollY = SidebarScroll.offset(in: window)
-        handoff[url] = WindowTabs.sidebar(of: window)
+        handoff[url] = WindowTabs.sidebar(of: window) ?? sidebar
         openDocument(url) { document, error in
             guard let document else {
                 handoff[url] = nil
@@ -951,8 +976,10 @@ enum SidebarOpen {
             guard let window else { return }
             if let group = window.tabGroup, group.windows.contains(window) {
                 // The new window is the tab just after this one. If the Mac's "prefer tabs" setting already tabbed
-                // it, it's taken out of the tab bar first.
-                if new.tabGroup === group { group.removeWindow(new) }
+                // it, here or in the window in front (the From agents window opens files from the background),
+                // it's taken out of those tabs first.
+                if let joined = new.tabGroup, joined === group || joined.windows.count > 1 { joined.removeWindow(new) }
+                new.tabbingIdentifier = window.tabbingIdentifier
                 guard let index = group.windows.firstIndex(of: window) else { return }
                 group.insertWindow(new, at: index + 1)
                 group.selectedWindow = new

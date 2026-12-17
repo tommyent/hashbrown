@@ -51,6 +51,8 @@ struct DocumentSidebar: View {
     @Binding var outlineExpanded: Bool
     /// The window's tabs, when they're listed here and not in the top bar (View → Tabs in Sidebar).
     var tabs: WindowTabs?
+    /// The From agents window's sidebar: the files agents sent, in place of the folders.
+    var agents = false
     var onSaveWorkspace: ((Workspace?) -> Void)? = nil
     @State private var listHeight = FileListHeight.defaultValue
 
@@ -59,7 +61,9 @@ struct DocumentSidebar: View {
             VStack(spacing: 0) {
                 if let tabs { OpenTabs(tabs: tabs, theme: page.theme) }
                 Group {
-                    if let review = page.folderReview, workspace.folders.isEmpty, workspace.pinned.isEmpty {
+                    if agents {
+                        AgentFilesList(page: page, current: current)
+                    } else if let review = page.folderReview, workspace.folders.isEmpty, workspace.pinned.isEmpty {
                         FolderReviewFiles(review: review, page: page, current: current)
                     } else {
                         FolderSidebar(workspace: $workspace, query: $query, current: current, searchRequests: searchRequests,

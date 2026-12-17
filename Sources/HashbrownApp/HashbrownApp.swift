@@ -56,6 +56,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                      forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenApplication))
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(reopenApplication(_:reply:)),
                                                      forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEReopenApplication))
+        // A page never saved is saved first in the default folder: its Save panel starts there.
+        // (AppKit says only that a sheet will begin: the panel is the window's sheet a turn later.)
+        NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { note in
+            let window = note.object as? NSWindow
+            DispatchQueue.main.async { MainActor.assumeIsolated { Self.startInDefaultFolder(window) } }
+        }
+    }
+
+    /// The document's own Save panel, a sheet, for a page with no file yet. (Export panels are no sheets.)
+    @MainActor static func startInDefaultFolder(_ window: NSWindow?) {
+        guard let window, let panel = window.attachedSheet as? NSSavePanel, !(panel is NSOpenPanel),
+              let document = NSDocumentController.shared.document(for: window), document.fileURL == nil else { return }
+        let folder = AppState.shared.defaultFolder
+        // Made when first needed: the first write under ~/Documents asks for the Mac's permission.
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        panel.directoryURL = folder
     }
 
     @objc private func openLink(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
@@ -65,6 +81,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let open = OpenLink.parse(text) {
             // Opens a file, at a heading or a line if one is named. A file that's already open comes forward.
             let url = URL(fileURLWithPath: open.path).standardizedFileURL
+            // `hashbrown open` names who ran it: the file goes to the From agents window.
+            if let sender = OpenLink.sender(text) {
+                let anchor: Anchor? = open.line.map(Anchor.line) ?? open.heading.map(Anchor.heading)
+                MainActor.assumeIsolated {
+                    FromAgents.shared.arrived(url, from: sender, anchor: anchor)
+                    StartWindow.close()
+                }
+                return
+            }
             MainActor.assumeIsolated {
                 if let line = open.line { Anchors.pending[url] = .line(line) } else if let heading = open.heading { Anchors.pending[url] = .heading(heading) }
                 NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
@@ -137,8 +162,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor private static func showStart() {
-        if startPageWanted(documents: NSDocumentController.shared.documents.count, windowShowing: anyWindowShowing) { StartWindow.show() }
+        if startPageWanted(documents: NSDocumentController.shared.documents.count, windowShowing: anyWindowShowing),
+           !unreadAtLaunch { StartWindow.show() }
     }
+
+    /// Files from agents not read yet were opened at launch, in the From agents window, in the start page's place.
+    @MainActor private static var unreadAtLaunch = false
 
     /// The start page is for when nothing else is open: no document, and no window of any kind on screen.
     static func startPageWanted(documents: Int, windowShowing: Bool) -> Bool {
@@ -154,6 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Windows macOS restores are open by now; the From agents window is never one of them.
+        MainActor.assumeIsolated { Self.unreadAtLaunch = FromAgents.shared.openUnread() > 0 }
         Updates.start()
         Task {
             if HashbrownApp.carriedOver { await OldIdentity.handOn() }

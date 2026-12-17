@@ -13,6 +13,8 @@ final class WindowTabs: ObservableObject {
         var selected: Bool
         /// The page has edits that aren't saved.
         var edited = false
+        /// Who sent the file, when an agent did (`FromAgents`): the tab has its icon and model in place of a page's.
+        var sender: AgentSender? = nil
     }
 
     /// A window on its own is one tab: its name is nowhere else in the bar.
@@ -147,9 +149,16 @@ final class WindowTabs: ObservableObject {
             lastPeers = []
         }
         let next = (windows.count > 1 ? windows : [window])
-            .map { Tab(id: $0.windowNumber, title: $0.title, selected: windows.count < 2 || $0 === group?.selectedWindow, edited: Self.edited($0)) }
+            .map { Tab(id: $0.windowNumber, title: $0.title, selected: windows.count < 2 || $0 === group?.selectedWindow, edited: Self.edited($0),
+                       sender: FromAgents.shared.record(for: NSDocumentController.shared.document(for: $0)?.fileURL)?.sender) }
         if next != tabs { tabs = next }
         join(group)
+        // The From agents window: no other file is made one of its tabs, and macOS doesn't bring its tabs back as
+        // windows at launch (`FromAgents.openUnread` does, as one window).
+        if sidebar?.get().agents == true {
+            if window.tabbingIdentifier != FromAgents.tabbing { window.tabbingIdentifier = FromAgents.tabbing }
+            if window.isRestorable { window.isRestorable = false }
+        }
         // The system's bar is a titlebar accessory of its own, put back whenever the group changes.
         for accessory in window.titlebarAccessoryViewControllers where !accessory.isHidden && Self.holdsTabBar(accessory.view) {
             accessory.isHidden = true
@@ -202,6 +211,8 @@ final class WindowTabs: ObservableObject {
         var outlineHeight = OutlineSplit.savedHeight()
         var outlineExpanded = true
         var review: FolderReview?
+        /// The From agents window's: the files agents sent, in place of the folders.
+        var agents = false
     }
 
     /// This tab's sidebar as its page has it, and the way to give it another tab's.
@@ -213,6 +224,16 @@ final class WindowTabs: ObservableObject {
     }
 
     static func sidebar(of window: NSWindow?) -> Sidebar? { window.flatMap { models.object(forKey: $0) }?.sidebar?.get() }
+
+    /// Whether a window is one of the From agents window's tabs.
+    static func isAgents(_ window: NSWindow?) -> Bool {
+        window.flatMap { models.object(forKey: $0) }.map { !$0.closed && $0.sidebar?.get().agents == true } ?? false
+    }
+
+    /// The From agents window, by one of its tabs, if it's open.
+    static var agentsWindow: NSWindow? {
+        (models.keyEnumerator().allObjects as? [NSWindow] ?? []).first(where: isAgents)
+    }
 
     /// The order the tabs' windows were made in, and the tabs this one was last seen with.
     private static var made = 0
@@ -361,7 +382,7 @@ final class WindowTabs: ObservableObject {
             made.hasShadow = true
             made.level = .floating
             made.ignoresMouseEvents = true
-            made.contentView = NSHostingView(rootView: LiftedTab(title: moved.title, theme: theme))
+            made.contentView = NSHostingView(rootView: LiftedTab(title: moved.title, sender: tabs.first { $0.id == id }?.sender, theme: theme))
             pill = made
             lifted = id
         }
@@ -521,12 +542,14 @@ final class ClosedTabs: ObservableObject {
 /// A tab lifted off the row: its icon and name in a pill of the page's colour.
 private struct LiftedTab: View {
     let title: String
+    let sender: AgentSender?
     let theme: HBTheme
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: "doc.text").font(.system(size: 13))
+            TabIcon(sender: sender)
             Text(title).font(Typography.current.interfaceFont(weight: .medium)).lineLimit(1).truncationMode(.tail)
+            ModelTag(model: sender?.model)
             Spacer(minLength: 0)
         }
         .foregroundStyle(Color(nsColor: theme.ink))
@@ -624,8 +647,9 @@ struct TabStrip: View {
         let dragged = drag?.id == tab.id
         let pointed = hovered == tab.id && drag == nil
         return HStack(spacing: 7) {
-            Image(systemName: "doc.text").font(.system(size: 13))
+            TabIcon(sender: tab.sender)
             Text(tab.title).font((fontPreview ?? app.typography).interfaceFont(weight: tab.selected ? .medium : .regular)).lineLimit(1).truncationMode(.tail)
+            ModelTag(model: tab.sender?.model)
             Spacer(minLength: 0)
             TabClose(tab: tab, tabs: tabs, pointed: pointed)
         }
@@ -744,8 +768,9 @@ struct OpenTabs: View {
                     ForEach(tabs.tabs) { tab in
                         let pointed = hovered == tab.id
                         HStack(spacing: 7) {
-                            Image(systemName: "doc.text").font(.system(size: 13)).frame(width: 18)
+                            TabIcon(sender: tab.sender, width: 18)
                             Text(tab.title).lineLimit(1).truncationMode(.middle)
+                            ModelTag(model: tab.sender?.model)
                             Spacer(minLength: 0)
                             TabClose(tab: tab, tabs: tabs, pointed: pointed)
                         }
