@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// The coding agent a file came from: what `hashbrown open` finds out about whoever ran it, and what the
@@ -106,14 +105,20 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public var copy: String?
     /// The file's modification date when it was marked read: it's read while the file still has that date.
     public var read: Double?
+    /// The name Hashbrown shows for it, given with Rename Tab; the agent's file keeps its own.
+    public var name: String?
 
-    public init(path: String, sender: AgentSender, opened: Double, copy: String? = nil, read: Double? = nil) {
+    public init(path: String, sender: AgentSender, opened: Double, copy: String? = nil, read: Double? = nil, name: String? = nil) {
         self.path = path
         self.sender = sender
         self.opened = opened
         self.copy = copy
         self.read = read
+        self.name = name
     }
+
+    /// What its tab and its row say: the name it was given, else the file's.
+    public var shownName: String { name ?? URL(fileURLWithPath: path).lastPathComponent }
 }
 
 public enum AgentFiles {
@@ -127,16 +132,46 @@ public enum AgentFiles {
         return roots.contains { path.hasPrefix($0) }
     }
 
-    /// Where a temporary file's copy goes: `<folder>/From agents/<sender>/<name>-<6 hex of its path>.<ext>`, the
-    /// same place for the same file every time, apart for two files of one name.
-    public static func copyURL(for path: String, sender: AgentSender, in folder: URL) -> URL {
+    /// Where a temporary file's first copy goes: `<folder>/From agents/<sender>/<its own name>`, or with Finder's
+    /// number (`REPORT 2.md`, `REPORT 3.md`) when another file has that name there (`taken`). The record keeps
+    /// the place: the same file's later copies go there, and a copy is found by its record, never by its name.
+    public static func copyURL(for path: String, sender: AgentSender, in folder: URL, taken: (URL) -> Bool) -> URL {
         let file = URL(fileURLWithPath: path)
-        let tag = SHA256.hash(data: Data(path.utf8)).prefix(3).map { String(format: "%02x", $0) }.joined()
         let stem = file.deletingPathExtension().lastPathComponent
-        let ext = file.pathExtension
-        return folder.appendingPathComponent("From agents", isDirectory: true)
+        let ext = file.pathExtension.isEmpty ? "" : "." + file.pathExtension
+        let place = folder.appendingPathComponent("From agents", isDirectory: true)
             .appendingPathComponent(safeName(sender.name), isDirectory: true)
-            .appendingPathComponent(stem + "-" + tag + (ext.isEmpty ? "" : "." + ext), isDirectory: false)
+        var number = 1
+        while true {
+            let url = place.appendingPathComponent((number == 1 ? stem : "\(stem) \(number)") + ext, isDirectory: false)
+            if !taken(url) { return url }
+            number += 1
+        }
+    }
+
+    /// The extended attribute macOS keeps a download's origin in, which Finder's Get Info shows as Where from.
+    public static let whereFroms = "com.apple.metadata:kMDItemWhereFroms"
+
+    /// Writes a copy: the bytes, then where it came from (the original's path and the sender, as Where from), the
+    /// sender as a Finder tag beside the tags it had, and last the original's date, which the read mark is judged
+    /// by. All of it each time, since writing the bytes anew drops the attributes. Nothing goes in the name or the text.
+    public static func writeCopy(_ data: Data, to copy: URL, original: String, sender: String, date: Date) throws {
+        let fm = FileManager.default
+        let kept = (try? URL(fileURLWithPath: copy.path).resourceValues(forKeys: [.tagNamesKey]))?.tagNames ?? []
+        try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: copy, options: .atomic)
+        let froms = try PropertyListSerialization.data(fromPropertyList: [original, sender], format: .binary, options: 0)
+        let status = froms.withUnsafeBytes { setxattr(copy.path, whereFroms, $0.baseAddress, $0.count, 0, 0) }
+        guard status == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try (URL(fileURLWithPath: copy.path) as NSURL).setResourceValue(kept.contains(sender) ? kept : kept + [sender], forKey: .tagNamesKey)
+        try fm.setAttributes([.modificationDate: date], ofItemAtPath: copy.path)
+    }
+
+    /// The name Rename Tab gives an agent's file: none (its own again) when what's typed is empty or its own name.
+    public static func shownName(typed: String, for path: String) -> String? {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let file = URL(fileURLWithPath: path)
+        return name.isEmpty || name == file.lastPathComponent || name == file.deletingPathExtension().lastPathComponent ? nil : name
     }
 
     /// A sender's name as a folder's: no slashes or colons, no leading dot, never empty.
@@ -153,12 +188,13 @@ public enum AgentFiles {
         return abs(read - stamp) < 0.001
     }
 
-    /// The record with a file just arrived at its top. A file already there moves up and keeps its mark and copy.
+    /// The record with a file just arrived at its top. A file already there moves up and keeps its mark, copy and name.
     public static func adding(_ record: AgentRecord, to list: [AgentRecord], limit: Int = limit) -> [AgentRecord] {
         var record = record
         if let old = list.first(where: { $0.path == record.path }) {
             record.read = record.read ?? old.read
             record.copy = record.copy ?? old.copy
+            record.name = record.name ?? old.name
         }
         return Array(([record] + list.filter { $0.path != record.path }).prefix(limit))
     }

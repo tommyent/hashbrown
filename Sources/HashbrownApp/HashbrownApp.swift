@@ -56,22 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                      forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenApplication))
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(reopenApplication(_:reply:)),
                                                      forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEReopenApplication))
-        // A page never saved is saved first in the default folder: its Save panel starts there.
-        // (AppKit says only that a sheet will begin: the panel is the window's sheet a turn later.)
-        NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { note in
-            let window = note.object as? NSWindow
-            DispatchQueue.main.async { MainActor.assumeIsolated { Self.startInDefaultFolder(window) } }
-        }
-    }
-
-    /// The document's own Save panel, a sheet, for a page with no file yet. (Export panels are no sheets.)
-    @MainActor static func startInDefaultFolder(_ window: NSWindow?) {
-        guard let window, let panel = window.attachedSheet as? NSSavePanel, !(panel is NSOpenPanel),
-              let document = NSDocumentController.shared.document(for: window), document.fileURL == nil else { return }
-        let folder = AppState.shared.defaultFolder
-        // Made when first needed: the first write under ~/Documents asks for the Mac's permission.
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        panel.directoryURL = folder
+        _ = NSDocument.startSavesInDefaultFolder
     }
 
     @objc private func openLink(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
@@ -584,5 +569,29 @@ struct HashbrownCommands: Commands {
     private func showChangelog() {
         PendingDocument.prepare(ChangelogText.body)
         newTab()
+    }
+}
+
+extension NSDocument {
+    /// A page never saved is saved first in the default folder: its Save panel starts there, not in the panel's
+    /// last folder. Done in `prepareSavePanel(_:)`, which AppKit asks before it shows the panel and which SwiftUI's
+    /// documents (`SwiftUI.PlatformDocument`) leave as NSDocument has it: setting the folder once the panel was a
+    /// sheet came too late (the owner's preview, 2026-12-17). Export panels are none of the document's.
+    static let startSavesInDefaultFolder: Void = {
+        guard let own = class_getInstanceMethod(NSDocument.self, #selector(NSDocument.prepareSavePanel(_:))),
+              let ours = class_getInstanceMethod(NSDocument.self, #selector(NSDocument.hashbrownPrepareSavePanel(_:))) else { return }
+        method_exchangeImplementations(own, ours)
+    }()
+
+    /// In place of `prepareSavePanel(_:)` once swapped: this calls AppKit's own.
+    @objc private func hashbrownPrepareSavePanel(_ panel: NSSavePanel) -> Bool {
+        let proceed = hashbrownPrepareSavePanel(panel)
+        if fileURL == nil {
+            let folder = MainActor.assumeIsolated { AppState.shared.defaultFolder }
+            // Made when first needed: the first write under ~/Documents asks for the Mac's permission.
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            panel.directoryURL = folder
+        }
+        return proceed
     }
 }

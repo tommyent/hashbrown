@@ -70,20 +70,13 @@ final class FromAgents: ObservableObject {
         (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970
     }
 
-    /// Copies a file to its copy's place with its own date, which the read mark is judged by.
+    /// Copies a file to its copy's place with its own date, which the read mark is judged by, and where it came
+    /// from in the copy's metadata (`AgentFiles.writeCopy`).
     @discardableResult
-    nonisolated static func copy(_ path: String, to copy: String) -> Bool {
+    nonisolated static func copy(_ path: String, to copy: String, sender: String) -> Bool {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
               let date = (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
-        let target = URL(fileURLWithPath: copy)
-        do {
-            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: target, options: .atomic)
-            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: copy)
-            return true
-        } catch {
-            return false
-        }
+        return (try? AgentFiles.writeCopy(data, to: URL(fileURLWithPath: copy), original: path, sender: sender, date: date)) != nil
     }
 
     /// Reads each file's date, and copies a temporary file again when it changed since its copy was made.
@@ -97,7 +90,7 @@ final class FromAgents: ObservableObject {
                 for record in records {
                     let own = Self.stamp(record.path)
                     if let own, let copy = record.copy, Self.stamp(copy).map({ abs($0 - own) >= 0.001 }) ?? true {
-                        Self.copy(record.path, to: copy)
+                        Self.copy(record.path, to: copy, sender: record.sender.name)
                     }
                     stamps[record.path] = own ?? record.copy.flatMap(Self.stamp)
                 }
@@ -117,8 +110,12 @@ final class FromAgents: ObservableObject {
     func arrived(_ url: URL, from sender: AgentSender, anchor: Anchor? = nil) {
         var record = AgentRecord(path: url.path, sender: sender, opened: Date().timeIntervalSince1970)
         if AgentFiles.isTemporary(url.path) || AgentFiles.isTemporary(url.resolvingSymlinksInPath().path) {
-            let copy = AgentFiles.copyURL(for: url.path, sender: sender, in: AppState.shared.defaultFolder)
-            if Self.copy(url.path, to: copy.path) { record.copy = copy.path }
+            // Its copy's place is kept from its first arrival; a new one takes a name no other file has there.
+            let claimed = Set(records.compactMap { $0.path == url.path ? nil : $0.copy })
+            let copy = records.first { $0.path == url.path }?.copy ?? AgentFiles.copyURL(for: url.path, sender: sender, in: AppState.shared.defaultFolder) {
+                claimed.contains($0.path) || FileManager.default.fileExists(atPath: $0.path)
+            }.path
+            if Self.copy(url.path, to: copy, sender: sender.name) { record.copy = copy }
         }
         records = AgentFiles.adding(record, to: records)
         save()
@@ -186,6 +183,13 @@ final class FromAgents: ObservableObject {
     }
 
     func markUnread(_ record: AgentRecord) { set(record, read: nil) }
+
+    /// Rename Tab on an agent's file: the name Hashbrown shows; the file, the agent's, keeps its own.
+    func rename(_ record: AgentRecord, to typed: String) {
+        guard let index = records.firstIndex(where: { $0.path == record.path }) else { return }
+        records[index].name = AgentFiles.shownName(typed: typed, for: record.path)
+        save()
+    }
 
     func remove(_ record: AgentRecord) {
         records.removeAll { $0.path == record.path }
@@ -314,7 +318,7 @@ struct AgentFilesList: View {
         let unread = agents.isUnread(record)
         let shown = agents.shown(record)
         let selected = current.map { agents.record(for: $0)?.path == record.path } ?? false
-        let name = URL(fileURLWithPath: record.path).lastPathComponent
+        let name = record.shownName
         return HStack(spacing: 6) {
             Circle().fill(unread ? tint : .clear).frame(width: 7, height: 7)
             Text(name).lineLimit(1).truncationMode(.middle)

@@ -98,17 +98,68 @@ final class AgentFilesTests: XCTestCase {
     func testTheCopysName() {
         let folder = URL(fileURLWithPath: "/Users/me/Documents/Hashbrown", isDirectory: true)
         let sender = AgentSender(name: "codex-test", family: .codex)
-        let copy = AgentFiles.copyURL(for: "/tmp/a/report.md", sender: sender, in: folder)
-        XCTAssertEqual(copy.deletingLastPathComponent().path, "/Users/me/Documents/Hashbrown/From agents/codex-test")
-        XCTAssertTrue(copy.lastPathComponent.hasPrefix("report-") && copy.pathExtension == "md", copy.lastPathComponent)
-        XCTAssertEqual(copy, AgentFiles.copyURL(for: "/tmp/a/report.md", sender: sender, in: folder), "the same file goes to the same copy")
-        XCTAssertNotEqual(copy, AgentFiles.copyURL(for: "/tmp/b/report.md", sender: sender, in: folder), "two files of one name don't share a copy")
-        let odd = AgentFiles.copyURL(for: "/tmp/notes", sender: AgentSender(name: "../a/b:c", family: .other), in: folder)
+        let none: (URL) -> Bool = { _ in false }
+        let copy = AgentFiles.copyURL(for: "/tmp/a/REPORT.md", sender: sender, in: folder, taken: none)
+        XCTAssertEqual(copy.path, "/Users/me/Documents/Hashbrown/From agents/codex-test/REPORT.md", "the file's own name")
+        // Another original of that name has it: Finder's number, the first free one.
+        var there: Set<String> = [copy.path]
+        XCTAssertEqual(AgentFiles.copyURL(for: "/tmp/b/REPORT.md", sender: sender, in: folder, taken: { there.contains($0.path) }).lastPathComponent, "REPORT 2.md")
+        there.insert(copy.deletingLastPathComponent().appendingPathComponent("REPORT 2.md").path)
+        XCTAssertEqual(AgentFiles.copyURL(for: "/tmp/c/REPORT.md", sender: sender, in: folder, taken: { there.contains($0.path) }).lastPathComponent, "REPORT 3.md")
+        XCTAssertEqual(AgentFiles.copyURL(for: "/tmp/notes", sender: sender, in: folder, taken: { $0.lastPathComponent == "notes" }).lastPathComponent, "notes 2")
+        let odd = AgentFiles.copyURL(for: "/tmp/notes", sender: AgentSender(name: "../a/b:c", family: .other), in: folder, taken: none)
         XCTAssertEqual(odd.deletingLastPathComponent().lastPathComponent, "-a-b-c")
         XCTAssertEqual(odd.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent, "From agents", "a sender's name never leaves the folder")
-        XCTAssertFalse(odd.lastPathComponent.contains("."))
-        XCTAssertEqual(AgentFiles.copyURL(for: "/tmp/x.md", sender: AgentSender(name: "...", family: .other), in: folder).deletingLastPathComponent().lastPathComponent, "Agent")
+        XCTAssertEqual(AgentFiles.copyURL(for: "/tmp/x.md", sender: AgentSender(name: "...", family: .other), in: folder, taken: none).deletingLastPathComponent().lastPathComponent, "Agent")
         XCTAssertEqual(AgentFiles.defaultFolder(home: URL(fileURLWithPath: "/Users/me")).path, "/Users/me/Documents/Hashbrown")
+    }
+
+    /// Where a copy came from is in its metadata, as a download's is: Where from and a tag, never its name or text.
+    func testACopySaysWhereItCameFrom() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-copy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let copy = folder.appendingPathComponent("From agents/hb-agents/REPORT.md")
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        try AgentFiles.writeCopy(Data("# Report\n".utf8), to: copy, original: "/tmp/s/REPORT.md", sender: "hb-agents", date: date)
+        func froms() -> [String]? {
+            let size = getxattr(copy.path, AgentFiles.whereFroms, nil, 0, 0, 0)
+            guard size > 0 else { return nil }
+            var data = Data(count: size)
+            _ = data.withUnsafeMutableBytes { getxattr(copy.path, AgentFiles.whereFroms, $0.baseAddress, size, 0, 0) }
+            return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String]
+        }
+        func tags() -> [String] { (try? URL(fileURLWithPath: copy.path).resourceValues(forKeys: [.tagNamesKey]))?.tagNames ?? [] }
+        XCTAssertEqual(froms(), ["/tmp/s/REPORT.md", "hb-agents"])
+        XCTAssertEqual(tags(), ["hb-agents"])
+        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), "# Report\n", "nothing added to the text")
+        XCTAssertEqual(modified(copy), date.timeIntervalSince1970, accuracy: 0.001, "the original's date, for the read mark")
+        // Written again (a new file in its place, which has no attributes): both come back, and a tag of the owner's stays.
+        try (URL(fileURLWithPath: copy.path) as NSURL).setResourceValue(["hb-agents", "Keep"], forKey: .tagNamesKey)
+        try AgentFiles.writeCopy(Data("# Report, again\n".utf8), to: copy, original: "/tmp/s/REPORT.md", sender: "hb-agents", date: date.addingTimeInterval(5))
+        XCTAssertEqual(froms(), ["/tmp/s/REPORT.md", "hb-agents"])
+        XCTAssertEqual(Set(tags()), ["hb-agents", "Keep"])
+        XCTAssertEqual(modified(copy), date.timeIntervalSince1970 + 5, accuracy: 0.001)
+    }
+
+    private func modified(_ url: URL) -> Double {
+        (try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
+    }
+
+    /// Rename Tab on an agent's file names it for Hashbrown only; its own name again takes the name away.
+    func testTheNameHashbrownShows() {
+        XCTAssertEqual(AgentFiles.shownName(typed: "  Plan for Q3 ", for: "/tmp/s/REPORT.md"), "Plan for Q3")
+        for typed in ["", "  ", "REPORT", "REPORT.md"] {
+            XCTAssertNil(AgentFiles.shownName(typed: typed, for: "/tmp/s/REPORT.md"), typed)
+        }
+        var record = AgentRecord(path: "/tmp/s/REPORT.md", sender: AgentSender(name: "a", family: .claude), opened: 1)
+        XCTAssertEqual(record.shownName, "REPORT.md")
+        record.name = "Plan for Q3"
+        XCTAssertEqual(record.shownName, "Plan for Q3")
+        // Sent again, it keeps the name; and a record saved before names existed still reads.
+        let list = AgentFiles.adding(AgentRecord(path: record.path, sender: record.sender, opened: 2), to: [record])
+        XCTAssertEqual(list.first?.name, "Plan for Q3")
+        let old = Data(#"[{"path":"/tmp/a.md","sender":{"name":"a","family":"claude"},"opened":1}]"#.utf8)
+        XCTAssertEqual(try? JSONDecoder().decode([AgentRecord].self, from: old).first?.shownName, "a.md")
     }
 
     /// Folder Review's rule: marked at the file's date, so a file changed since is unread again.

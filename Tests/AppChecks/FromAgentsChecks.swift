@@ -101,17 +101,30 @@ extension AppChecks {
         expect(group(of: first).count == 3 && agents.records.count == 3 && agents.records.first?.path == third.path,
                "a file sent again comes forward and to the top of the list, without another tab")
 
-        // The copies: the temporary files only, in the default folder, under the sender's name.
-        let firstCopy = AgentFiles.copyURL(for: first.path, sender: lead, in: defaults)
-        let secondCopy = AgentFiles.copyURL(for: second.path, sender: lead, in: defaults)
+        // The copies: the temporary files only, in the default folder, under the sender's name, with their own names.
+        let leads = defaults.appendingPathComponent("From agents/hashbrown-lead", isDirectory: true)
+        let firstCopy = leads.appendingPathComponent("plan.md")
+        let secondCopy = leads.appendingPathComponent("notes.md")
+        func copy(of url: URL) -> String? { agents.records.first { $0.path == url.path }?.copy }
         // (The checks' home is in the system's temporary folder, so their "project" is temporary too: the rule
         // that a project's file gets no copy is AgentFilesTests'.)
-        let projectCopied = agents.records.first { $0.path == third.path }?.copy != nil
+        let projectCopied = copy(of: third) != nil
         expect(fm.fileExists(atPath: firstCopy.path) && fm.fileExists(atPath: secondCopy.path)
-               && projectCopied == AgentFiles.isTemporary(third.path)
-               && firstCopy.path.hasPrefix(defaults.appendingPathComponent("From agents/hashbrown-lead").path),
-               "a temporary file is copied into From agents/<sender>/, a file elsewhere isn't",
-               "copies \(fm.fileExists(atPath: firstCopy.path)) \(fm.fileExists(atPath: secondCopy.path)), project copied \(projectCopied), at \(firstCopy.path)")
+               && copy(of: first) == firstCopy.path && copy(of: second) == secondCopy.path
+               && projectCopied == AgentFiles.isTemporary(third.path),
+               "a temporary file is copied into From agents/<sender>/ under its own name, a file elsewhere isn't",
+               "copies \(String(describing: copy(of: first))) \(String(describing: copy(of: second))), project copied \(projectCopied)")
+        // Where it came from is in the copy's metadata, as a download's is: Where from and the sender's tag.
+        func label(_ url: URL) -> (froms: [String], tags: [String]) {
+            let size = getxattr(url.path, AgentFiles.whereFroms, nil, 0, 0, 0)
+            var data = Data(count: max(size, 0))
+            if size > 0 { _ = data.withUnsafeMutableBytes { getxattr(url.path, AgentFiles.whereFroms, $0.baseAddress, size, 0, 0) } }
+            let froms = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String] ?? []
+            return (froms, (try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.tagNamesKey]))?.tagNames ?? [])
+        }
+        expect(label(firstCopy).froms == [first.path, "hashbrown-lead"] && label(firstCopy).tags == ["hashbrown-lead"],
+               "a copy's Where from is its original's path and its sender, and its tag the sender's name",
+               "\(label(firstCopy))")
         func wait(_ done: () -> Bool) {
             let end = Date().addingTimeInterval(5)
             while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
@@ -120,8 +133,9 @@ extension AppChecks {
         try? Data("# plan.md\n\nRewritten.\n".utf8).write(to: first)
         NotificationCenter.default.post(name: ReadRecord.changed, object: nil)
         wait { (try? String(contentsOf: firstCopy, encoding: .utf8))?.contains("Rewritten") == true }
-        expect((try? String(contentsOf: firstCopy, encoding: .utf8))?.contains("Rewritten") == true,
-               "the copy follows the file when it's read again")
+        expect((try? String(contentsOf: firstCopy, encoding: .utf8))?.contains("Rewritten") == true
+               && label(firstCopy).froms == [first.path, "hashbrown-lead"] && label(firstCopy).tags == ["hashbrown-lead"],
+               "the copy follows the file when it's read again, still saying where it came from", "\(label(firstCopy))")
 
         // Mark Read: the page must show what's on disk; then its tab closes and it stays listed.
         wait { agents.stamps.count == 3 }
@@ -160,6 +174,74 @@ extension AppChecks {
                && NSDocumentController.shared.document(for: first) == nil && NSDocumentController.shared.document(for: firstCopy) == nil,
                "at launch the two unread files are the two tabs of one window; the read one stays in the list",
                "opened \(opened), tabs \(back.count)")
+
+        // ⌃⌘Return over a page of the window is Mark Read, as its button says.
+        let page = PageController()
+        page.sourceText = "# notes.md\n"
+        let host = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 600, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        windows.append(host)
+        host.contentView = NSHostingView(rootView: AgentStrip(page: page, current: second))
+        host.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .control], timestamp: 0, windowNumber: host.windowNumber,
+                                   context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+        let taken = key.map(host.performKeyEquivalent) ?? false
+        wait { agents.records.first { $0.path == second.path }.map(agents.isUnread) == false }
+        expect(taken && agents.records.first { $0.path == second.path }.map(agents.isUnread) == false
+               && NSDocumentController.shared.document(for: second)?.windowControllers.first?.window.map(WindowTabs.isAgents) != true,
+               "⌃⌘Return marks the page read and closes its tab", "key taken \(taken)")
+
+        // Another file of that name from the same sender: Finder's number. The first, sent again, keeps its copy.
+        let elsewhere = scratch.appendingPathComponent("other/notes.md")
+        try? fm.createDirectory(at: elsewhere.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("# other notes\n".utf8).write(to: elsewhere)
+        agents.arrived(elsewhere, from: lead)
+        try? Data("# notes.md\n\nSent again.\n".utf8).write(to: second)
+        agents.arrived(second, from: lead)
+        expect(copy(of: elsewhere) == leads.appendingPathComponent("notes 2.md").path && copy(of: second) == secondCopy.path
+               && (try? String(contentsOf: secondCopy, encoding: .utf8)) == "# notes.md\n\nSent again.\n"
+               && (try? String(contentsOf: leads.appendingPathComponent("notes 2.md"), encoding: .utf8)) == "# other notes\n"
+               && label(leads.appendingPathComponent("notes 2.md")).froms == [elsewhere.path, "hashbrown-lead"],
+               "a second file of one name is copied as “notes 2.md”; a file sent again writes over its own copy",
+               "\(String(describing: copy(of: elsewhere))), \(String(describing: copy(of: second)))")
+
+        // Rename Tab: an agent's file is named in Hashbrown only; any other file is renamed on disk, as before.
+        if let document = NSDocumentController.shared.document(for: third) {
+            try? WindowTabs.rename(document, to: "Codex findings")
+        }
+        let renamedTab = NSDocumentController.shared.document(for: third)?.windowControllers.first?.window
+        let renamedModel = renamedTab.flatMap { WindowTabs.models.object(forKey: $0) }
+        renamedModel?.read()
+        let shownTitle = renamedModel?.tabs.first { $0.id == renamedTab?.windowNumber }?.title
+        expect(agents.records.first { $0.path == third.path }?.shownName == "Codex findings" && fm.fileExists(atPath: third.path)
+               && !fm.fileExists(atPath: project.appendingPathComponent("Codex findings.md").path) && shownTitle == "Codex findings"
+               && WindowTabs.renameHint(third).contains("keeps its own"),
+               "Rename Tab on an agent's file changes the name its tab and row show, never the file",
+               "tab \(String(describing: shownTitle)), file there \(fm.fileExists(atPath: third.path))")
+        if let document = NSDocumentController.shared.document(for: plain) {
+            try? WindowTabs.rename(document, to: "plain renamed")
+        }
+        let moved = project.appendingPathComponent("plain renamed.md")
+        expect(fm.fileExists(atPath: moved.path) && !fm.fileExists(atPath: plain.path) && NSDocumentController.shared.document(for: moved) != nil
+               && WindowTabs.renameHint(moved) == "This also renames the file on disk.",
+               "Rename Tab on any other file renames it on disk, and says so")
+
+        // A page never saved: its Save panel starts in the default folder, whichever folder the panel was in last.
+        // A saved file's Save As starts where AppKit puts it.
+        _ = NSDocument.startSavesInDefaultFolder
+        func start(_ document: NSDocument) -> String? {
+            let panel = NSSavePanel()
+            panel.directoryURL = scratch
+            _ = document.prepareSavePanel(panel)
+            return panel.directoryURL.map(FolderScan.real)
+        }
+        let untitled = ReadingDocument()
+        let saved = ReadingDocument()
+        saved.fileURL = moved
+        let starts = (start(untitled), start(saved))
+        expect(starts.0 == FolderScan.real(defaults) && starts.1 == FolderScan.real(scratch),
+               "a new page's Save panel starts in the default folder; a saved file's doesn't", "\(starts)")
         _ = models
     }
 }

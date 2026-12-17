@@ -148,9 +148,12 @@ final class WindowTabs: ObservableObject {
             lastGroup = group
             lastPeers = []
         }
-        let next = (windows.count > 1 ? windows : [window])
-            .map { Tab(id: $0.windowNumber, title: $0.title, selected: windows.count < 2 || $0 === group?.selectedWindow, edited: Self.edited($0),
-                       sender: FromAgents.shared.record(for: NSDocumentController.shared.document(for: $0)?.fileURL)?.sender) }
+        let next = (windows.count > 1 ? windows : [window]).map { tab in
+            // An agent's file shows the name it was given with Rename Tab, if any (`FromAgents.rename`).
+            let record = FromAgents.shared.record(for: NSDocumentController.shared.document(for: tab)?.fileURL)
+            return Tab(id: tab.windowNumber, title: record?.name ?? tab.title, selected: windows.count < 2 || tab === group?.selectedWindow,
+                       edited: Self.edited(tab), sender: record?.sender)
+        }
         if next != tabs { tabs = next }
         join(group)
         // The From agents window: no other file is made one of its tabs, and macOS doesn't bring its tabs back as
@@ -269,24 +272,38 @@ final class WindowTabs: ObservableObject {
         guard let picked = tab(id), let document = NSDocumentController.shared.document(for: picked) else { return }
         select(id)
         guard let url = document.fileURL else { return document.save(nil) }
-        Workspace.askName("Rename Tab", hint: "This also renames the file on disk.", placeholder: url.lastPathComponent,
-                          label: "File name", initial: url.deletingPathExtension().lastPathComponent, button: "Rename") { typed in
-            let target = try Self.renameTarget(url, typed: typed)
-            guard target.lastPathComponent != url.lastPathComponent else { return }
-            guard document.fileURL == url else { throw CocoaError(.fileNoSuchFile) }
-            let coordinator = NSFileCoordinator(filePresenter: document)
-            var failure: NSError?
-            var moveError: Error?
-            coordinator.coordinate(writingItemAt: url, options: .forMoving, writingItemAt: target, options: [], error: &failure) { from, to in
-                do {
-                    // NSDocument.move(to:) can replace another file.
-                    try FileManager.default.moveItem(at: from, to: to)
-                    coordinator.item(at: from, didMoveTo: to)
-                    document.fileURL = to
-                } catch { moveError = error }
-            }
-            if let error = failure ?? moveError { throw error }
+        let record = FromAgents.shared.record(for: url)
+        Workspace.askName("Rename Tab", hint: Self.renameHint(url), placeholder: url.lastPathComponent, label: record == nil ? "File name" : "Name",
+                          initial: record?.name ?? url.deletingPathExtension().lastPathComponent, button: "Rename") { typed in
+            try Self.rename(document, to: typed)
         }
+    }
+
+    /// What Rename Tab does, said in its dialog.
+    static func renameHint(_ url: URL) -> String {
+        FromAgents.shared.record(for: url) == nil ? "This also renames the file on disk."
+            : "Only the name Hashbrown shows changes. The agent’s file keeps its own."
+    }
+
+    /// Renames a tab's file on disk; an agent's file only in Hashbrown, never on disk (`FromAgents.rename`).
+    static func rename(_ document: NSDocument, to typed: String) throws {
+        guard let url = document.fileURL else { return }
+        if let record = FromAgents.shared.record(for: url) { return FromAgents.shared.rename(record, to: typed) }
+        let target = try Self.renameTarget(url, typed: typed)
+        guard target.lastPathComponent != url.lastPathComponent else { return }
+        guard document.fileURL == url else { throw CocoaError(.fileNoSuchFile) }
+        let coordinator = NSFileCoordinator(filePresenter: document)
+        var failure: NSError?
+        var moveError: Error?
+        coordinator.coordinate(writingItemAt: url, options: .forMoving, writingItemAt: target, options: [], error: &failure) { from, to in
+            do {
+                // NSDocument.move(to:) can replace another file.
+                try FileManager.default.moveItem(at: from, to: to)
+                coordinator.item(at: from, didMoveTo: to)
+                document.fileURL = to
+            } catch { moveError = error }
+        }
+        if let error = failure ?? moveError { throw error }
     }
 
     static func renameTarget(_ url: URL, typed: String) throws -> URL {
@@ -382,7 +399,8 @@ final class WindowTabs: ObservableObject {
             made.hasShadow = true
             made.level = .floating
             made.ignoresMouseEvents = true
-            made.contentView = NSHostingView(rootView: LiftedTab(title: moved.title, sender: tabs.first { $0.id == id }?.sender, theme: theme))
+            let shown = tabs.first { $0.id == id }
+            made.contentView = NSHostingView(rootView: LiftedTab(title: shown?.title ?? moved.title, sender: shown?.sender, theme: theme))
             pill = made
             lifted = id
         }
