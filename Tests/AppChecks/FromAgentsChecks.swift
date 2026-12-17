@@ -333,7 +333,206 @@ extension AppChecks {
         expect(five.count == 5 && least.seen < least.whole && abs(least.fifth - fifth) < 1,
                "at the window's least width the row scrolls too, and the fifth tab, opened, is where the row starts",
                "window \(narrowest.window), bar \(narrowest.bar), row shows \(least.seen) of \(least.whole), scrolled to \(least.fifth)")
+
+        // Window › From Agents: every file read and the window closed, the item opens it with the newest file and
+        // its list; open, it's brought forward and nothing more is opened; with no file left, it has nothing to do.
+        for record in agents.records { if let shown = agents.shown(record) { _ = agents.markRead(shown, text: nil) } }
+        for window in windows where WindowTabs.isAgents(window) { window.performClose(nil) }
+        for document in NSDocumentController.shared.documents where agents.record(for: document.fileURL) != nil {
+            NSDocumentController.shared.removeDocument(document)
+        }
+        wait { agents.records.allSatisfy { !agents.isUnread($0) } && agents.hasFiles }
+        let newest = agents.records.lazy.compactMap(agents.shown).first
+        let closedBefore = WindowTabs.agentsWindow == nil && agents.records.allSatisfy { !agents.isUnread($0) }
+        handed = [:]
+        let shownFromMenu = agents.showWindow()
+        let reopened = WindowTabs.agentsWindow
+        expect(closedBefore && shownFromMenu && newest != nil && reopened != nil
+               && newest.map { handed[$0]?.agents == true && handed[$0]?.shown == true } == true
+               && reopened.flatMap { NSDocumentController.shared.document(for: $0)?.fileURL } == newest,
+               "Window › From Agents, every file read and the window closed, opens it with the newest file and its list",
+               "closed before \(closedBefore), shown \(shownFromMenu), newest \(String(describing: newest?.lastPathComponent)), window \(reopened != nil), handed \(newest.flatMap { handed[$0] }.map { "\($0.agents) \($0.shown)" } ?? "nil")")
+        let documentsBefore = NSDocumentController.shared.documents.count
+        let again = agents.showWindow()
+        expect(again && NSDocumentController.shared.documents.count == documentsBefore && WindowTabs.agentsWindow == reopened,
+               "with the window open, the item brings it forward and opens nothing more")
+        for window in reopened?.tabGroup?.windows ?? [reopened].compactMap({ $0 }) { window.performClose(nil) }
+        agents.reset()
+        expect(!agents.hasFiles && WindowTabs.agentsWindow == nil && !agents.showWindow(),
+               "with no file from agents and the window closed, the item has nothing to open (it's disabled)")
         _ = models
+    }
+
+    /// Send to Agent: the line's words from the file as saved (open comments, "edited", the file the agent can
+    /// read, the owner's words), sent only to a pane where an agent runs with nothing typed in its input; each
+    /// refusal sends nothing; no button without `rex`. Rex is a stand-in here: no real pane is touched.
+    static func checkSendToAgent() {
+        let fm = FileManager.default
+        let scratch = URL(fileURLWithPath: FolderScan.real(fm.temporaryDirectory), isDirectory: true)
+            .appendingPathComponent("hashbrown-send-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let file = scratch.appendingPathComponent("plan.md")
+        let agentText = "# Plan\n\nShip on Friday.\n\nThen rest.\n"
+        try? Data(agentText.utf8).write(to: file)
+        let agents = FromAgents.shared
+        let oldOpen = SidebarOpen.openDocument
+        let oldFolder = AppState.shared.defaultFolder
+        let oldPath = Rex.path
+        let oldRun = Rex.run
+        defer {
+            SidebarOpen.openDocument = oldOpen
+            AppState.shared.defaultFolder = oldFolder
+            Rex.path = oldPath
+            Rex.run = oldRun
+            agents.reset()
+            try? fm.removeItem(at: scratch)
+        }
+        _ = NSDocument.recordsAgentSaves
+        SidebarOpen.openDocument = { _, done in done(nil, nil) }
+        AppState.shared.defaultFolder = scratch.appendingPathComponent("Default", isDirectory: true)
+        agents.reset()
+        let pane = "block:01a28637-21ce-7e7a-a9c5-56d558826b25"
+        let sender = AgentSender(name: "hb-send-test", family: .claude, model: "Opus")
+        agents.arrived(file, from: sender, pane: pane)
+        func record() -> AgentRecord? { agents.records.first { $0.path == file.path } }
+
+        // The stand-in: what Rex answers for an agent at rest with an empty input, unless a case changes it.
+        let claudeStatus = #"{"records":[{"state":"idle","app":"claude-code","owner":{"pid":4242,"name":"claude"}}]}"#
+        let claudeProcess = #"{"foreground":{"pid":4242,"name":"claude","argv0":"claude"}}"#
+        let rule = "\u{1B}[0m\u{1B}[38;2;136;136;136m────────────\u{1B}[0m"
+        var status: (Int32, String)? = (0, claudeStatus)
+        var process = claudeProcess
+        var promptRow = "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"refactor <filepath>\"\u{1B}[0m"
+        var calls: [[String]] = []
+        func json(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
+        Rex.path = "/stand-in/rex"
+        Rex.run = { @MainActor arguments in
+            calls.append(arguments)
+            if arguments.contains("program_status") { return status.map { ($0.0, Data($0.1.utf8)) } }
+            if arguments.contains("process") { return (0, Data(process.utf8)) }
+            if arguments.contains("format") {
+                let vt = arguments.last?.contains("\"vt\"") == true
+                return (0, json(["content": vt ? ["header", promptRow, rule].joined(separator: "\r\n") : "header\n❯ "]))
+            }
+            if arguments.first == "block", arguments.contains("ls") { return (0, json(["blocks": [["block_id": pane, "label": "hb-send-test"]]])) }
+            if arguments.first == "send" { return (0, Data()) }
+            return nil
+        }
+        func send(_ note: String = "", document: NSDocument? = nil) -> (line: String?, sent: FromAgents.Sent) {
+            calls = []
+            var result: (line: String?, sent: FromAgents.Sent)?
+            Task { @MainActor in result = await agents.send(record()!, document: document, note: note) }
+            let end = Date().addingTimeInterval(10)
+            while result == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            return result ?? (nil, .refused("timed out"))
+        }
+        var sentLine: String? { calls.last.flatMap { $0.first == "send" ? $0.last : nil } }
+        let quoted = AgentFiles.shellQuoted(file.path)
+
+        // The button: only with rex here and a pane on record.
+        let offered = record().map(FromAgents.canSend) == true
+        Rex.path = nil
+        let withoutRex = record().map(FromAgents.canSend) == true
+        Rex.path = "/stand-in/rex"
+        var paneless = record()!
+        paneless.pane = nil
+        expect(offered && !withoutRex && !FromAgents.canSend(paneless),
+               "Send to Agent is offered for a file from a Rex pane, and not at all without rex on this Mac or without a pane")
+        let label = { var found: String?; Task { found = await Rex.label(pane) }; let end = Date().addingTimeInterval(5)
+            while found == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }; return found }()
+        expect(label == "hb-send-test", "the popover names the pane as Rex has it now", "\(String(describing: label))")
+
+        // Nothing on the file and nothing to say: nothing is sent, and Rex isn't asked.
+        let nothing = send()
+        expect(nothing.line == nil && nothing.sent != .sent && calls.isEmpty, "with no comments, no edits and no words of one's own, nothing is sent",
+               "\(nothing), calls \(calls)")
+
+        // The owner comments in Hashbrown, which saves: one comment, no edit.
+        var text = MarkdownComments.add(in: agentText, range: agentText.range(of: "Friday")!, text: "Why Friday?", author: NSUserName()).text
+        try? Data(text.utf8).write(to: file)
+        agents.savedHere(file)
+        let one = send()
+        expect(one.sent == .sent && sentLine == "I left 1 comment on plan.md in Hashbrown. Read it with `hashbrown comments \(quoted) --json`, reply with --reply, and re-read the file."
+               && calls.last?.prefix(6) == ["send", "--submit", "-s", pane, "-b", pane],
+               "a comment, no edit: the line counts it, says nothing of edits, and is submitted in the sender's pane",
+               "\(one), sent \(String(describing: sentLine)), calls \(calls)")
+        // A second comment and an edit to the words, saved by Hashbrown; the owner's own line after.
+        text = MarkdownComments.add(in: text, range: text.range(of: "rest")!, text: "How long?", author: NSUserName()).text
+        text = text.replacingOccurrences(of: "Ship on", with: "Ship it on")
+        try? Data(text.utf8).write(to: file)
+        agents.savedHere(file)
+        let two = send("Start with the second.")
+        expect(two.sent == .sent && sentLine == "I left 2 comments on plan.md and edited it in Hashbrown. Read them with `hashbrown comments \(quoted) --json`, reply on each with --reply, and re-read the file. Start with the second.",
+               "two comments and an edit: the owner's words, then the owner's own line", "\(String(describing: sentLine))")
+        // The agent replies and rewrites the file; Hashbrown reads it again: no longer edited.
+        text = MarkdownComments.reply(in: text, id: MarkdownComments.comments(in: text)[0].id, text: "Fridays ship.", author: "claude")!
+        Thread.sleep(forTimeInterval: 0.01)
+        try? Data(text.utf8).write(to: file)
+        agents.seen(file, text: text)
+        _ = send()
+        expect(sentLine?.hasPrefix("I left 2 comments on plan.md in Hashbrown.") == true, "once the agent wrote the file again, the owner's earlier edit isn't news",
+               "\(String(describing: sentLine))")
+
+        // Hashbrown's own save, when the page has edits: the file is saved, then the line is made from it.
+        let saving = SavingDocument()
+        saving.fileURL = file
+        saving.fileType = "net.daringfireball.markdown"
+        saving.fileModificationDate = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        saving.text = text.replacingOccurrences(of: "# Plan", with: "# The plan")
+        saving.updateChangeCount(.changeDone)
+        let editedBefore = saving.isDocumentEdited
+        let viaSave = send(document: saving)
+        let onDisk = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        expect(viaSave.sent == .sent && onDisk.contains("# The plan") && !saving.isDocumentEdited
+               && sentLine?.contains("and edited it") == true
+               && record()?.saved.map { abs($0 - (FromAgents.stamp(file.path) ?? 0)) < 0.001 } == true,
+               "Send saves the edited page first, makes the line from the file as saved, and the save is known as Hashbrown's own",
+               "edited before \(editedBefore), \(viaSave), on disk \(onDisk.contains("# The plan")), saved \(String(describing: record()?.saved)), line \(String(describing: sentLine))")
+
+        // Each refusal: said, nothing sent, the line kept to copy.
+        func refused(_ label: String, contains words: String, setUp: () -> Void) {
+            status = (0, claudeStatus)
+            process = claudeProcess
+            promptRow = "❯\u{A0}"
+            setUp()
+            let result = send()
+            let why: String
+            if case .refused(let text) = result.sent { why = text } else { why = "sent" }
+            expect(why.contains(words) && !calls.contains { $0.first == "send" } && result.line?.hasPrefix("I left 2 comments") == true,
+                   label, "\(why), calls \(calls.map { $0.joined(separator: " ") })")
+        }
+        refused("the pane gone: said, the line offered to copy, nothing typed", contains: "pane is gone") { status = (3, "") }
+        refused("no agent in the pane, a shell at its prompt: said, nothing typed", contains: "No agent") {
+            status = (0, #"{"records":[]}"#); process = #"{"foreground":{"pid":77,"name":"zsh","argv0":"-zsh"}}"#
+        }
+        refused("an agent's record left behind after it exited: no agent, nothing typed", contains: "No agent") {
+            status = (0, #"{"records":[{"state":"done","app":"claude-code","owner":{"pid":4242,"name":"claude"}}]}"#)
+            process = #"{"foreground":{"pid":77,"name":"zsh","argv0":"-zsh"}}"#
+        }
+        refused("the agent waiting on a question: said, nothing typed", contains: "waiting on an answer") {
+            status = (0, #"{"records":[{"state":"blocked","kind":"permission","app":"claude-code","owner":{"pid":4242,"name":"claude"}}]}"#)
+        }
+        refused("text waiting in the agent's input: said, nothing typed", contains: "text waiting") { promptRow = "❯\u{A0}half a thought" }
+        refused("an input box it can't read: nothing typed", contains: "couldn’t find the agent’s input box") { promptRow = "Do you want to proceed?" }
+        refused("Rex not answering: said, nothing typed", contains: "didn’t answer") { status = nil }
+        refused("no rex on this Mac: nothing typed", contains: "isn’t on this Mac") { Rex.path = nil }
+        Rex.path = "/stand-in/rex"
+
+        // The original gone: the line names its copy, the file the agent can still read.
+        let copy = record()?.copy
+        try? fm.removeItem(at: file)
+        agents.refresh()
+        _ = send()
+        expect(copy != nil && sentLine?.contains(AgentFiles.shellQuoted(copy ?? "-")) == true && sentLine?.contains("on plan.md") == true,
+               "with its original gone, the line points the agent at the copy, under the file's own name",
+               "copy \(String(describing: copy)), line \(String(describing: sentLine))")
+    }
+
+    /// A document that saves its text, for Send to Agent's save.
+    final class SavingDocument: NSDocument {
+        var text = ""
+        override func data(ofType typeName: String) throws -> Data { Data(text.utf8) }
+        override func read(from data: Data, ofType typeName: String) throws { text = String(decoding: data, as: UTF8.self) }
     }
 }
 #endif

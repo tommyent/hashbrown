@@ -205,7 +205,10 @@ struct DocumentView: View {
             tabs.saveWorkspaceThenSwitch = { next in switchAfterSave = next; savingWorkspace = true }
             workspace = linked(handed?.workspace ?? (try? JSONDecoder().decode(Workspace.self, from: savedWorkspace)) ?? Workspace())
             wire()
-            if let fileURL { ReadRecord.mark(fileURL) }
+            if let fileURL {
+                ReadRecord.mark(fileURL)
+                FromAgents.shared.seen(fileURL, text: document.text)
+            }
         }
         // A pane beside the page in a window too narrow for it and the sidebar too: the sidebar goes, not the page,
         // which was left a sliver (240 points of an 820-point window).
@@ -816,7 +819,10 @@ private struct DocumentChrome: ViewModifier {
                     page.textView?.scroll(.zero)
                     if wantsEdit { DispatchQueue.main.async { page.textView?.window?.makeFirstResponder(page.textView) } }
                 }
-                if let fileURL { ReadRecord.mark(fileURL) }
+                if let fileURL {
+                    ReadRecord.mark(fileURL)
+                    FromAgents.shared.seen(fileURL, text: document.text)
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrollToPendingAnchor() }
             }
             // From the setting, not from the window's look, which now follows the theme (see `preferredColorScheme`).
@@ -846,7 +852,10 @@ private struct DocumentChrome: ViewModifier {
                 document.contents.reloaded(text)
                 page.load(text: text, filename: fileURL?.lastPathComponent, url: fileURL)
                 page.reloadedFromDisk(previous: previous)
-                if let fileURL { ReadRecord.mark(fileURL) }
+                if let fileURL {
+                    ReadRecord.mark(fileURL)
+                    FromAgents.shared.seen(fileURL, text: text)
+                }
                 // The window matches the file as it is now, so the next save isn't taken for a conflict with
                 // whoever changed it.
                 if let saved = page.windowDocument, let date = (try? fileURL?.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {

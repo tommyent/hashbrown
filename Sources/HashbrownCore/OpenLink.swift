@@ -3,8 +3,9 @@ import Foundation
 /// `hashbrown://open?path=…`, with `&heading=…` or `&line=…`: how scripts and coding agents show a file in
 /// Hashbrown at a place in it. `hashbrown open` writes it and the app reads it.
 public enum OpenLink {
-    /// With a sender, the link is an agent's (`from`, `agent`, `model`): the app puts the file in its From agents window.
-    public static func url(path: String, heading: String? = nil, line: Int? = nil, sender: AgentSender? = nil) -> URL? {
+    /// With a sender, the link is an agent's (`from`, `agent`, `model`, and `pane`, its Rex pane): the app puts the
+    /// file in its From agents window.
+    public static func url(path: String, heading: String? = nil, line: Int? = nil, sender: AgentSender? = nil, pane: String? = nil) -> URL? {
         var link = URLComponents()
         link.scheme = "hashbrown"
         link.host = "open"
@@ -13,6 +14,7 @@ public enum OpenLink {
             + (line.map { [URLQueryItem(name: "line", value: String($0))] } ?? [])
             + (sender.map { [URLQueryItem(name: "from", value: $0.name), URLQueryItem(name: "agent", value: $0.family.rawValue)] } ?? [])
             + (sender?.model.map { [URLQueryItem(name: "model", value: $0)] } ?? [])
+            + (sender != nil ? (pane.flatMap(Self.pane(_:)).map { [URLQueryItem(name: "pane", value: $0)] } ?? []) : [])
         return link.url
     }
 
@@ -24,6 +26,20 @@ public enum OpenLink {
         guard let agent = value("agent") else { return nil }
         let family = AgentFamily(rawValue: agent.lowercased()) ?? .other
         return AgentSender(name: value("from") ?? family.rawValue, family: family, model: value("model"))
+    }
+
+    /// The Rex pane an agent's link names, if it names one as Rex writes them (`block:` and its ID). Anyone can
+    /// write a link, so this is only where Send to Agent looks: it still asks Rex what runs there before typing.
+    public static func pane(of text: String) -> String? {
+        guard sender(text) != nil else { return nil }
+        return URLComponents(string: text)?.queryItems?.first { $0.name == "pane" }?.value.flatMap(pane(_:))
+    }
+
+    /// A pane's ID as Rex writes it, or nil: never something a command would read as a flag.
+    public static func pane(_ id: String) -> String? {
+        let body = id.hasPrefix("block:") ? id.dropFirst(6) : ""
+        guard (1...64).contains(body.count), body.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" }) else { return nil }
+        return id
     }
 
     /// The path (`~` expanded), and the heading or the line it names, of a `hashbrown://open` link. Nil for any

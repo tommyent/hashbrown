@@ -11427,6 +11427,7 @@ import WebKit
         ("checkPinnedFiles", checkPinnedFiles),
         ("checkTemplates", checkTemplates),
         ("checkFromAgents", checkFromAgents),
+        ("checkSendToAgent", checkSendToAgent),
         ("checkTableCells", checkTableCells),
         ("checkFactSheetTableSource", checkFactSheetTableSource),
         ("checkCopyMarkdown", checkCopyMarkdown),
@@ -11602,6 +11603,7 @@ import WebKit
             checkTemplates()
             checkTheTabsScroll()
             checkFromAgents()
+            checkSendToAgent()
             exit(failures == 0 ? 0 : 1)
         }
         if CommandLine.arguments.contains("--cold-spell") {

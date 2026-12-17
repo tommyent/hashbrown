@@ -205,7 +205,8 @@ case "open":
     let environment = ProcessInfo.processInfo.environment
     let sender = AgentSender.detect(from: from, model: model, paneLabel: paneLabel(environment["REX_BLOCK"]),
                                     processes: ancestors(), aiAgent: environment["AI_AGENT"])
-    guard let link = OpenLink.url(path: file.path, heading: heading, line: line, sender: sender) else { fail("hashbrown open: can't make a link to \(file.path)") }
+    // The pane goes with the file, for Send to Agent.
+    guard let link = OpenLink.url(path: file.path, heading: heading, line: line, sender: sender, pane: environment["REX_BLOCK"]) else { fail("hashbrown open: can't make a link to \(file.path)") }
     if printLink {
         print(link.absoluteString)
         exit(0)

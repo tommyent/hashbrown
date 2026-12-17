@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(reopenApplication(_:reply:)),
                                                      forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEReopenApplication))
         _ = NSDocument.startSavesInDefaultFolder
+        _ = NSDocument.recordsAgentSaves
     }
 
     @objc private func openLink(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
@@ -70,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let sender = OpenLink.sender(text) {
                 let anchor: Anchor? = open.line.map(Anchor.line) ?? open.heading.map(Anchor.heading)
                 MainActor.assumeIsolated {
-                    FromAgents.shared.arrived(url, from: sender, anchor: anchor)
+                    FromAgents.shared.arrived(url, from: sender, pane: OpenLink.pane(of: text), anchor: anchor)
                     StartWindow.close()
                 }
                 return
@@ -229,6 +230,7 @@ struct HashbrownCommands: Commands {
     @FocusedValue(\.saveWorkspace) private var saveWorkspace
     @ObservedObject private var app = AppState.shared
     @ObservedObject private var closedTabs = ClosedTabs.shared
+    @ObservedObject private var agents = FromAgents.shared
 
     @MainActor static func canReopenClosedTab(_ closed: ClosedTabs? = nil) -> Bool { (closed ?? .shared).canReopen }
 
@@ -275,6 +277,10 @@ struct HashbrownCommands: Commands {
                 }
             }
             .disabled(page == nil)
+            Divider()
+            // The list of files from agents, never out of reach: with every file read, the newest one opens it.
+            Button("From Agents") { agents.showWindow() }
+                .disabled(!agents.hasFiles)
         }
         CommandGroup(after: .newItem) {
             Button("New Tab") { newTab() }
