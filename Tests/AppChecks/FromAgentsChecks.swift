@@ -242,6 +242,78 @@ extension AppChecks {
         let starts = (start(untitled), start(saved))
         expect(starts.0 == FolderScan.real(defaults) && starts.1 == FolderScan.real(scratch),
                "a new page's Save panel starts in the default folder; a saved file's doesn't", "\(starts)")
+
+        // A narrow From agents window, its sidebar open, has room for a few tabs (the owner saw three): the others
+        // are in the row, which scrolls, and a tab opened (⌃Tab, the sidebar) is brought into view.
+        func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
+            guard let view else { return [] }
+            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        // The bar's width in the window at a width, the From agents sidebar open, as DocumentView lays it out.
+        let narrowFile = scratch.appendingPathComponent("narrow.md")
+        func barWidth(_ width: CGFloat?) -> (window: CGFloat, bar: CGFloat) {
+            SidebarOpen.handoff[narrowFile] = WindowTabs.Sidebar(shown: true, agents: true)
+            let measure = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1200, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            measure.isReleasedWhenClosed = false
+            let measuring = NSHostingController(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# Narrow\n")), fileURL: narrowFile))
+            measure.contentViewController = measuring
+            measure.contentView?.layoutSubtreeIfNeeded()
+            finishQueuedWork()
+            // Unnamed, the least width SwiftUI lays the window out at: the sidebar at its narrowest beside the page at its least.
+            let wide = width ?? measuring.sizeThatFits(in: NSSize(width: 1, height: 700)).width
+            measure.setContentSize(NSSize(width: wide, height: 700))
+            measure.contentView?.layoutSubtreeIfNeeded()
+            finishQueuedWork()
+            let bar = views(TabsHook.self, in: measure.contentView).first { !$0.row }?.bounds.width ?? 0
+            measure.contentViewController = nil
+            measure.close()
+            return (wide, bar)
+        }
+        let narrowest = barWidth(nil)
+        // As the agents' windows opened on the owner's Mac: 820 points wide (`probes/windows.swift`).
+        let atOpening = barWidth(820)
+        for index in 1...5 {
+            let more = scratch.appendingPathComponent("tab-\(index).md")
+            try? Data("# Tab \(index)\n".utf8).write(to: more)
+            if group(of: third).count < 5 { agents.arrived(more, from: codex) }
+        }
+        let five = group(of: third)
+        let tabbed = five.first?.tabGroup
+        let ends = [five.first, five.last].compactMap { $0 }
+        func row(_ window: NSWindow?) -> NSScrollView? { views(NSScrollView.self, in: window?.contentView).first }
+        // The row at a bar's width: what it shows, how long it is, where it is with the first tab open, then the fifth.
+        func scroll(bar: CGFloat) -> (seen: CGFloat, whole: CGFloat, start: CGFloat, fifth: CGFloat) {
+            for window in ends {
+                guard let model = WindowTabs.models.object(forKey: window) else { continue }
+                window.contentView = NSHostingView(rootView: TabStrip(theme: .paper, tabs: model).frame(width: bar, height: 52))
+            }
+            func settle() {
+                for _ in 0..<6 {
+                    five.forEach { WindowTabs.models.object(forKey: $0)?.read() }
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    ends.forEach { $0.layoutIfNeeded() }
+                }
+            }
+            tabbed?.selectedWindow = five.first
+            settle()
+            let seen = row(five.first)?.contentView.bounds.width ?? 0
+            let whole = row(five.first)?.documentView?.frame.width ?? 0
+            let start = row(five.first)?.contentView.bounds.minX ?? -1
+            tabbed?.selectedWindow = five.last
+            settle()
+            return (seen, whole, start, row(five.last)?.contentView.bounds.minX ?? -1)
+        }
+        // The fifth tab's place in the row: four tabs and their four dividers before it.
+        let fifth = 4 * (TabStrip.narrowest + 1)
+        let wide = scroll(bar: atOpening.bar)
+        expect(five.count == 5 && wide.seen < wide.whole && abs(wide.start) < 1 && wide.fifth > 0
+               && fifth >= wide.fifth - 1 && fifth + TabStrip.narrowest <= wide.fifth + wide.seen + 1,
+               "five tabs in a From agents window 820 points wide scroll in the row, and the fifth, opened, comes into view whole",
+               "bar \(atOpening.bar), row shows \(wide.seen) of \(wide.whole), scrolled \(wide.start) then \(wide.fifth), tabs \(five.count)")
+        let least = scroll(bar: narrowest.bar)
+        expect(five.count == 5 && least.seen < least.whole && abs(least.fifth - fifth) < 1,
+               "at the window's least width the row scrolls too, and the fifth tab, opened, is where the row starts",
+               "window \(narrowest.window), bar \(narrowest.bar), row shows \(least.seen) of \(least.whole), scrolled to \(least.fifth)")
         _ = models
     }
 }
