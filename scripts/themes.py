@@ -8,11 +8,11 @@ Reads, from the Plannotator checkout (https://github.com/backnotprop/plannotator
   packages/ui/utils/themeRegistry.ts   each theme's name, and whether it has a dark look, a light one or both
   packages/ui/utils/syntaxTheme.ts     which highlighter theme colours code in each
 and from @shikijs/themes (MIT), the code colours of those highlighter themes; and Sparkle's licence, from the
-copy scripts/sparkle.sh fetches.
+copy scripts/sparkle.sh fetches; and the agents' icons' licence, Resources/AgentIcons/LICENSE.
 
 Writes:
   Sources/HashbrownCore/ThemeList.swift   the themes, as calls to HBTheme.make
-  ACKNOWLEDGEMENTS.md                     the notices, each theme's credit and Sparkle's licence
+  ACKNOWLEDGEMENTS.md                     the notices, each theme's credit, Sparkle's and the agents' icons' licences
 
 Nothing here is typed by hand: to change a theme, change what this reads and run it again.
 
@@ -372,6 +372,18 @@ def main():
         '',
         '```text',
         (sparkle / 'LICENSE').read_text().strip(),
+        '```',
+        '',
+    ]
+    # The agents' marks on the tabs of files they sent: LobeHub Icons, copied into Resources/AgentIcons.
+    notes += [
+        '## Agent icons',
+        '',
+        'The marks of the coding agents on the tabs of files they open (Claude Code, OpenAI, Gemini, Grok) are from '
+        '[LobeHub Icons](https://github.com/lobehub/lobe-icons), used under its licence:',
+        '',
+        '```text',
+        (root / 'Resources/AgentIcons/LICENSE').read_text().strip(),
         '```',
         '',
     ]
