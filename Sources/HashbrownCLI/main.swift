@@ -10,7 +10,9 @@ let usage = """
 hashbrown: Markdown for the Mac, from the command line
 
   hashbrown open <file> [--heading <text>]     Show a file in Hashbrown, at a heading if one is named
-                 [--line <n>]                  or at a line (also written file.md:120 or file.md#L120)
+                 [--line <n>]                  or at a line (also written file.md:120 or file.md#L120),
+                 [--from <name>] [--model <m>] in the From agents window, under who sent it;
+                 [--link]                      --link prints the hashbrown:// link and opens nothing
   hashbrown check <path>... [--web] [--json]   Find links that lead nowhere, in files or whole folders
   hashbrown outline <file> [--json]            List a file's headings, with their levels, lines and anchors
   hashbrown comments <file> [--json]           List comments in a file, answer one, or resolve it
@@ -96,6 +98,74 @@ func writeExactUTF8(_ text: String, to url: URL) {
     }
 }
 
+/// The argv of each process above this one, nearest first: the shell, then the agent that ran it, and so on up.
+func ancestors(limit: Int = 12) -> [[String]] {
+    func parent(of pid: pid_t) -> pid_t? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_eproc.e_ppid > 1 else { return nil }
+        return info.kp_eproc.e_ppid
+    }
+    // KERN_PROCARGS2: argc, the program's path, padding, then argc strings, each ended by a zero.
+    func argv(of pid: pid_t) -> [String] {
+        var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0, size > 4 else { return [] }
+        let count = bytes.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
+        var index = 4
+        while index < size, bytes[index] != 0 { index += 1 }
+        while index < size, bytes[index] == 0 { index += 1 }
+        var found: [String] = []
+        while found.count < count, index < size {
+            let start = index
+            while index < size, bytes[index] != 0 { index += 1 }
+            found.append(String(decoding: bytes[start..<index], as: UTF8.self))
+            index += 1
+        }
+        return found
+    }
+    var found: [[String]] = []
+    var pid = getpid()
+    while found.count < limit, let next = parent(of: pid) {
+        found.append(argv(of: next))
+        pid = next
+    }
+    return found
+}
+
+/// The label of the Rex pane this runs in, from `rex block ls`, which lists every pane of the session. Asked for
+/// two seconds at most: `open` never waits on Rex.
+func paneLabel(_ block: String?) -> String? {
+    guard let block, !block.isEmpty else { return nil }
+    let rex = Process()
+    rex.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    rex.arguments = ["rex", "block", "ls", "-s", block, "--json"]
+    let out = Pipe()
+    rex.standardOutput = out
+    rex.standardError = FileHandle.nullDevice
+    rex.standardInput = FileHandle.nullDevice
+    guard (try? rex.run()) != nil else { return nil }
+    // Read on a thread of its own, so a full pipe can't hold Rex up while this waits.
+    let done = DispatchSemaphore(value: 0)
+    let box = DataBox()
+    Thread {
+        box.data = out.fileHandleForReading.readDataToEndOfFile()
+        done.signal()
+    }.start()
+    guard done.wait(timeout: .now() + 2) == .success else {
+        rex.terminate()
+        return nil
+    }
+    guard let listing = try? JSONSerialization.jsonObject(with: box.data) as? [String: Any],
+          let blocks = listing["blocks"] as? [[String: Any]] else { return nil }
+    return blocks.first { $0["block_id"] as? String == block }?["label"] as? String
+}
+
+final class DataBox: @unchecked Sendable { var data = Data() }
+
 guard let command = arguments.first else {
     print(usage)
     exit(0)
@@ -116,6 +186,9 @@ case "--version", "version":
 
 case "open":
     let heading = flag("--heading", value: true)
+    let from = flag("--from", value: true)
+    let model = flag("--model", value: true)
+    let printLink = flag("--link") != nil
     var line: Int?
     if let given = flag("--line", value: true) {
         guard let number = Int(given), number > 0 else { fail("hashbrown open: --line takes a line number, counting from 1") }
@@ -129,7 +202,14 @@ case "open":
     }
     let file = fileURL(path)
     guard FileManager.default.fileExists(atPath: file.path) else { fail("hashbrown open: no file at \(file.path)") }
-    guard let link = OpenLink.url(path: file.path, heading: heading, line: line) else { fail("hashbrown open: can't make a link to \(file.path)") }
+    let environment = ProcessInfo.processInfo.environment
+    let sender = AgentSender.detect(from: from, model: model, paneLabel: paneLabel(environment["REX_BLOCK"]),
+                                    processes: ancestors(), aiAgent: environment["AI_AGENT"])
+    guard let link = OpenLink.url(path: file.path, heading: heading, line: line, sender: sender) else { fail("hashbrown open: can't make a link to \(file.path)") }
+    if printLink {
+        print(link.absoluteString)
+        exit(0)
+    }
     // Inside the app, this tool is at Hashbrown.app/Contents/Helpers/hashbrown: open with that copy of the app.
     let own = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let open = Process()
