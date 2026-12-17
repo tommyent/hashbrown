@@ -50,10 +50,11 @@ final class FromAgents: ObservableObject {
         byPath = paths
     }
 
-    /// The record of the file a tab shows, if an agent sent it: by the file's path or its copy's.
+    /// The record of the file a tab shows, if an agent sent it: by the file's path or its copy's. Asked for every
+    /// tab after every event (`WindowTabs.read`), so it never asks the disk: the index has the real paths too.
     func record(for url: URL?) -> AgentRecord? {
-        guard let url else { return nil }
-        return byPath[url.path] ?? byPath[url.resolvingSymlinksInPath().path]
+        guard let url, !byPath.isEmpty else { return nil }
+        return byPath[url.path] ?? byPath[url.standardizedFileURL.path]
     }
 
     func isUnread(_ record: AgentRecord) -> Bool { !AgentFiles.isRead(record, stamp: stamps[record.path]) }
