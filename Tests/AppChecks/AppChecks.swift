@@ -5393,6 +5393,9 @@ import WebKit
         expect(AppDelegate.startPageWanted(documents: 0, windowShowing: false) && !AppDelegate.startPageWanted(documents: 1, windowShowing: false)
                && !AppDelegate.startPageWanted(documents: 0, windowShowing: true),
                "launching or reopening with nothing open shows the start page; with a document or a window open, it doesn't")
+        expect(!AppDelegate.startPageWanted(documents: 0, windowShowing: false, atLaunch: true, unreadAtLaunch: true)
+               && AppDelegate.startPageWanted(documents: 0, windowShowing: false, atLaunch: false, unreadAtLaunch: true),
+               "files from agents opened at launch take the start page's place then, but not the Dock's start page later")
         let window = StartWindow.make()
         expect(window.tabbingMode == .disallowed && !window.isVisible, "the start page is a window of its own, not a tab among the documents")
         let file = root.appendingPathComponent("notes.md")

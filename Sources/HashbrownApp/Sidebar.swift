@@ -891,6 +891,13 @@ enum SidebarOpen {
     /// A window of its own for a file, with this sidebar: how the From agents window is made. `made` has the
     /// window, or nil when the file didn't open.
     static func openWindow(_ url: URL, sidebar: WindowTabs.Sidebar, made: @escaping (NSWindow?) -> Void = { _ in }) {
+        // As `open`: a link to a file is opened as its file, and a file open already comes forward where it is,
+        // its window not taken out of its tabs nor made this one (AppKit hands back the open document).
+        let url = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true ? url.resolvingSymlinksInPath() : url
+        if let open = NSDocumentController.shared.document(for: url) {
+            open.showWindows()
+            return made(nil)
+        }
         handoff[url] = sidebar
         // Not a tab of the window in front, as `openWorkspace`'s isn't.
         let tabbing = NSWindow.allowsAutomaticWindowTabbing

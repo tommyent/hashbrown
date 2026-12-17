@@ -90,7 +90,9 @@ public struct AgentSender: Codable, Equatable, Hashable, Sendable {
         let family = modelFamily(model) ?? AgentFamily.named(in: given) ?? agent?.family ?? AgentFamily.named(in: aiAgent)
             ?? AgentFamily.named(in: pane) ?? .other
         let name = given ?? pane ?? agent?.name?.nonEmpty ?? (family == .other ? "Command line" : family.rawValue)
-        return AgentSender(name: name, family: family, model: modelWord(model ?? agent?.model))
+        // The agent's own model only for its own family: `--from codex-test` from inside Claude isn't Opus.
+        let own = family == agent?.family ? agent?.model : nil
+        return AgentSender(name: name, family: family, model: modelWord(model ?? own))
     }
 }
 
@@ -182,9 +184,11 @@ public enum AgentFiles {
     }
 
     /// Folder Review's rule: read while the file has the date it had when it was marked. To the millisecond: a
-    /// copy given its file's date reads it back up to half a microsecond off (APFS, 2026-12-17).
+    /// copy given its file's date reads it back up to half a microsecond off (APFS, 2026-12-17). A file gone with
+    /// no copy (`stamp` nil) keeps its mark: a worktree deleted after its merge doesn't bring its dots back.
     public static func isRead(_ record: AgentRecord, stamp: Double?) -> Bool {
-        guard let read = record.read, let stamp else { return false }
+        guard let read = record.read else { return false }
+        guard let stamp else { return true }
         return abs(read - stamp) < 0.001
     }
 

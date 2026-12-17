@@ -59,7 +59,9 @@ final class AgentFilesTests: XCTestCase {
         // Given as the brief's preview opens it, from inside a Claude agent: the flags say who it is.
         XCTAssertEqual(detect(from: "codex-test", model: "sol", pane: "hb-agents", processes: chain),
                        AgentSender(name: "codex-test", family: .codex, model: "Sol"))
-        XCTAssertEqual(detect(from: "codex-test", processes: chain).family, .codex, "a family named in --from counts")
+        XCTAssertEqual(detect(from: "codex-test", processes: chain), AgentSender(name: "codex-test", family: .codex),
+                       "a family named in --from counts, and the Claude agent that ran it lends it no model")
+        XCTAssertEqual(detect(from: "desk", processes: chain).model, "Opus", "a name with no family is the agent's own, with its model")
         XCTAssertEqual(detect(from: "desk", processes: chain).family, .claude)
         // The nearest agent counts.
         let nested = [shell, ["codex", "-m", "gpt-6.2-sol"], lead]
@@ -169,7 +171,8 @@ final class AgentFilesTests: XCTestCase {
         record.read = 100
         XCTAssertTrue(AgentFiles.isRead(record, stamp: 100))
         XCTAssertFalse(AgentFiles.isRead(record, stamp: 101), "changed since it was marked")
-        XCTAssertFalse(AgentFiles.isRead(record, stamp: nil), "gone, with no copy")
+        XCTAssertTrue(AgentFiles.isRead(record, stamp: nil), "gone, with no copy: it keeps its mark")
+        XCTAssertFalse(AgentFiles.isRead(AgentRecord(path: "/tmp/r.md", sender: record.sender, opened: 10), stamp: nil), "and gone unread stays unread")
         XCTAssertTrue(AgentFiles.isRead(record, stamp: 100.0000005), "its copy, given the file's date, reads it back a little off")
         XCTAssertFalse(AgentFiles.isRead(record, stamp: 100.002), "a file written again two milliseconds later is new")
     }

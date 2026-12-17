@@ -184,6 +184,9 @@ final class FromAgents: ObservableObject {
 
     func markUnread(_ record: AgentRecord) { set(record, read: nil) }
 
+    /// Mark Read on a file gone with no copy, which has no date and no page: it keeps the mark while it's gone.
+    func markGoneRead(_ record: AgentRecord) { set(record, read: record.opened) }
+
     /// Rename Tab on an agent's file: the name Hashbrown shows; the file, the agent's, keeps its own.
     func rename(_ record: AgentRecord, to typed: String) {
         guard let index = records.firstIndex(where: { $0.path == record.path }) else { return }
@@ -283,6 +286,7 @@ struct AgentFilesList: View {
     let page: PageController
     let current: URL?
     @Environment(\.rowTint) private var tint
+    @State private var here = ListWindow()
 
     var body: some View {
         let groups = AgentFiles.groups(agents.records)
@@ -312,6 +316,7 @@ struct AgentFilesList: View {
                 .listStyle(.sidebar)
             }
         }
+        .background(ListWindowMark(here: here))
     }
 
     private func row(_ record: AgentRecord) -> some View {
@@ -337,7 +342,9 @@ struct AgentFilesList: View {
         .accessibilityAction { open(record) }
         .contextMenu {
             if unread {
-                Button("Mark Read") { _ = shown.flatMap { agents.markRead($0, text: nil) } }.disabled(shown == nil)
+                Button("Mark Read") {
+                    if let shown { _ = agents.markRead(shown, text: nil) } else { agents.markGoneRead(record) }
+                }
             } else {
                 Button("Mark Unread") { agents.markUnread(record) }
             }
@@ -352,11 +359,25 @@ struct AgentFilesList: View {
     }
 
     /// As a folder's file is picked: in a tab after this one, or in this one when it's a blank Untitled page.
+    /// In this list's own window: an HTML page shown as a page has no text view to ask.
     private func open(_ record: AgentRecord) {
         guard let url = agents.shown(record) else { return NSSound.beep() }
         if let current, agents.record(for: current)?.path == record.path { return }
-        SidebarOpen.open(url, from: page.textView?.window, newTab: current != nil || page.hasText)
+        SidebarOpen.open(url, from: here.view?.window ?? page.textView?.window, newTab: current != nil || page.hasText)
     }
+}
+
+/// A view of the list's, for the window the list is in.
+private final class ListWindow { weak var view: NSView? }
+
+private struct ListWindowMark: NSViewRepresentable {
+    let here: ListWindow
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        here.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 /// Over a page of the From agents window: who sent it, and Mark Read, which closes its tab.

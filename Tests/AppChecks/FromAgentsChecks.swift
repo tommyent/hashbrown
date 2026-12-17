@@ -73,6 +73,25 @@ extension AppChecks {
 
         // A file someone opened in Finder, before: its own window, with a page's icon on its tab.
         let finder = make(plain, sidebar: nil)
+        // An agent opens that file with no From agents window yet: it comes forward in its own window, which
+        // isn't made the From agents window, and no sidebar is left waiting for the file's next window.
+        let desk = AgentSender(name: "desk", family: .other)
+        agents.arrived(plain, from: desk)
+        let plainWindows = NSDocumentController.shared.documents.filter { $0.fileURL == plain }.count
+        let stale = SidebarOpen.handoff[plain]
+        expect(plainWindows == 1 && handed[plain] == nil && stale == nil && WindowTabs.agentsWindow == nil,
+               "a file already open, sent with no From agents window, comes forward in its own window and leaves no From agents sidebar for it",
+               "documents \(plainWindows), handed \(String(describing: handed[plain])), left \(String(describing: stale)), agents window \(WindowTabs.agentsWindow != nil)")
+        SidebarOpen.handoff[plain] = nil
+        agents.reset()
+        // A link to a file is opened as the file, as a sidebar pick is: AppKit can't read a document by its link.
+        let linked = scratch.appendingPathComponent("linked.md")
+        let link = scratch.appendingPathComponent("latest.md")
+        try? Data("# Linked\n".utf8).write(to: linked)
+        try? fm.createSymbolicLink(at: link, withDestinationURL: linked)
+        SidebarOpen.openWindow(link, sidebar: WindowTabs.Sidebar(shown: true))
+        expect(handed[linked.resolvingSymlinksInPath()] != nil && handed[link] == nil, "a window made for a link to a file opens the file",
+               "file \(handed[linked.resolvingSymlinksInPath()] != nil), link \(handed[link] != nil)")
         agents.arrived(first, from: lead)
         agents.arrived(third, from: codex)
         agents.arrived(second, from: lead)

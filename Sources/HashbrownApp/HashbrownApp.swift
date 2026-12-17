@@ -127,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (seen on macOS 26.5.1: launching opened two Untitled tabs), so the two events themselves are taken here.
     @objc private func openApplication(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         // A turn later: windows restored from the last session are open by then.
-        DispatchQueue.main.async { MainActor.assumeIsolated { Self.showStart() } }
+        DispatchQueue.main.async { MainActor.assumeIsolated { Self.showStart(atLaunch: true) } }
     }
 
     @objc private func reopenApplication(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
@@ -146,17 +146,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.windows.contains { $0.isVisible && $0.canBecomeMain }
     }
 
-    @MainActor private static func showStart() {
-        if startPageWanted(documents: NSDocumentController.shared.documents.count, windowShowing: anyWindowShowing),
-           !unreadAtLaunch { StartWindow.show() }
+    @MainActor private static func showStart(atLaunch: Bool = false) {
+        if startPageWanted(documents: NSDocumentController.shared.documents.count, windowShowing: anyWindowShowing,
+                           atLaunch: atLaunch, unreadAtLaunch: unreadAtLaunch) { StartWindow.show() }
     }
 
     /// Files from agents not read yet were opened at launch, in the From agents window, in the start page's place.
     @MainActor private static var unreadAtLaunch = false
 
-    /// The start page is for when nothing else is open: no document, and no window of any kind on screen.
-    static func startPageWanted(documents: Int, windowShowing: Bool) -> Bool {
-        documents == 0 && !windowShowing
+    /// The start page is for when nothing else is open: no document, and no window of any kind on screen. At
+    /// launch, files from agents not read yet take its place; the Dock's, later, with every window closed, still shows.
+    static func startPageWanted(documents: Int, windowShowing: Bool, atLaunch: Bool = false, unreadAtLaunch: Bool = false) -> Bool {
+        documents == 0 && !windowShowing && !(atLaunch && unreadAtLaunch)
     }
 
     /// The folders (not a package: a bundle that's one file to Finder) and the rest.
