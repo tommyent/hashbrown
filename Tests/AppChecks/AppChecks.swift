@@ -2898,6 +2898,11 @@ import WebKit
         tabs = []
         click(field, field.screenRect(for: NSRange(location: 2, length: 1)))
         expect(tabs.map(\.path) == [review.path], "a table or callout field opens Markdown in a new tab")
+        revealed = []
+        handed = []
+        for link in ["run.command", "build.sh:3", "configure", "../Main.swift"] { page.controller.open(link) }
+        expect(revealed.map(\.lastPathComponent) == ["run.command", "build.sh", "configure"] && handed.map(\.path) == [swift.path],
+               "a written link to a script reveals it in Finder, and other files still go to their apps", "\(revealed) \(handed)")
     }
 
     /// B7.2: a link to a line opens that Markdown file there (`other.md:5`, `other.md#L2`), or scrolls this page

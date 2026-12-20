@@ -872,7 +872,7 @@ final class PageController: ObservableObject {
                     openFile(url, .line(lined.line), NSApp.currentEvent?.modifierFlags.contains(.command) == true)
                 } else {
                     // Another kind of file opens in its own app, which can't be told the line: the file, without `:120`.
-                    handOff(url)
+                    shouldReveal(url) ? revealFile(url) : handOff(url)
                 }
                 return true
             }
@@ -894,7 +894,7 @@ final class PageController: ObservableObject {
             sayMissing(url)
             return true
         }
-        handOff(url)
+        url.isFileURL && shouldReveal(url) ? revealFile(url) : handOff(url)
         return true
     }
 
