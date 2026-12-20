@@ -2787,6 +2787,9 @@ import WebKit
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         for file in [review, pdf, swift] { try? Data().write(to: file) }
+        // A copied document can have execute permission without being an executable.
+        for file in [review, pdf] { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path) }
+        expect([review, pdf].allSatisfy { fm.isExecutableFile(atPath: $0.path) }, "the Markdown and PDF fixtures have execute permission")
         let scripts = ["build.sh", "run.command", "profile.terminal", "configure"]
         for name in scripts { try? Data().write(to: folder.appendingPathComponent(name)) }
         try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appendingPathComponent("configure").path)

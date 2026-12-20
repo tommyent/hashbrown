@@ -831,11 +831,14 @@ final class PageController: ObservableObject {
             return type.conforms(to: .script) || type.conforms(to: .executable)
                 || type.identifier == "com.apple.terminal.settings"
         }
-        if FileManager.default.isExecutableFile(atPath: url.path) { return true }
         if runnable(UTType(filenameExtension: url.pathExtension)) { return true }
         let target = url.resolvingSymlinksInPath()
-        let type = try? target.resourceValues(forKeys: [.contentTypeKey]).contentType
-        return runnable(type ?? UTType(filenameExtension: target.pathExtension))
+        let type = (try? target.resourceValues(forKeys: [.contentTypeKey]).contentType)
+            ?? UTType(filenameExtension: target.pathExtension)
+        if let type, !type.isDynamic { return runnable(type) }
+        // Only fall back to permissions for unknown types. Documents can carry the execute bit.
+        return !FilePrep.detect(filename: target.lastPathComponent).isMarkdown
+            && FileManager.default.isExecutableFile(atPath: target.path)
     }
 
     @discardableResult
