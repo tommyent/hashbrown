@@ -418,7 +418,7 @@ final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDel
 /// Where a Markdown link goes. Web and mail links open in their apps; relative paths resolve beside the file.
 /// `#anchors` stay with the page, which scrolls to the heading.
 enum Links {
-    /// A literal path in the text, distinct from a Markdown link even when it ends in .md.
+    /// A literal path keeps spaces and # characters inside a code span.
     struct FilePath {
         let path: String
 
@@ -587,7 +587,7 @@ final class LinkField: NSTextField {
         return (manager, container, storage)
     }
 
-    private func link(at point: NSPoint, command: Bool) -> Any? {
+    func link(at point: NSPoint, command: Bool) -> Any? {
         let (manager, container, storage) = layoutShown()
         guard storage.length > 0 else { return nil }
         let glyph = manager.glyphIndex(for: point, in: container)

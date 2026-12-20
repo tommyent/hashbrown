@@ -154,6 +154,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Command can change while the pointer is still and another view has keyboard focus.
+        NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            if let window = NSApp.keyWindow, let content = window.contentView {
+                let point = window.mouseLocationOutsideOfEventStream
+                var hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+                while let view = hit, !(view is HBTextView) { hit = view.superview }
+                if let text = hit as? HBTextView {
+                    text.updatePointer(at: text.convert(point, from: nil), command: event.modifierFlags.contains(.command))
+                }
+            }
+            return event
+        }
         Updates.start()
         Task {
             if HashbrownApp.carriedOver { await OldIdentity.handOn() }

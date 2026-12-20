@@ -827,7 +827,11 @@ final class PageController: ObservableObject {
     func open(_ link: Any) -> Bool {
         if let path = link as? Links.FilePath {
             guard let url = path.file(relativeTo: baseURL) else { return false }
-            handOff(url)
+            if FilePrep.detect(filename: url.lastPathComponent).isMarkdown, let openFile {
+                openFile(url, nil, true)
+            } else {
+                handOff(url)
+            }
             return true
         }
         if let text = (link as? String) ?? (link as? URL)?.relativeString.removingPercentEncoding, let wiki = WikiLink(text) {
@@ -2165,7 +2169,11 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             menu.insertItem(.separator(), at: 1)
         }
         if page.canCommentSelection {
-            menu.addItem(ActionMenuItem("Comment…") { [weak page] in page?.openCommentComposer() })
+            let comment = ActionMenuItem("Comment…", symbol: "bubble.left") { [weak page] in page?.openCommentComposer() }
+            comment.keyEquivalent = "m"
+            comment.keyEquivalentModifierMask = [.command, .shift]
+            menu.insertItem(comment, at: 0)
+            menu.insertItem(.separator(), at: 1)
         }
         if selectedRange().length > 0 {
             menu.addItem(ActionMenuItem("Copy as Markdown") { [weak page] in
@@ -2386,7 +2394,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let existing = commentTrackingArea { removeTrackingArea(existing) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         commentTrackingArea = area
     }
@@ -2400,20 +2408,59 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             return
         }
         super.mouseMoved(with: event)
-        guard !commentSpans.isEmpty else {
-            setHoveredComment(nil)
+        updatePointer(at: point, command: event.modifierFlags.contains(.command))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        updatePointer(at: convert(event.locationInWindow, from: nil), command: event.modifierFlags.contains(.command))
+    }
+
+    // Holding Command still over one path shouldn't check the disk on every pixel of movement.
+    private var hoverFile: (path: String, base: URL?, exists: Bool)?
+
+    func updatePointer(at point: NSPoint, command: Bool) {
+        setHoveredComment(commentSpans.isEmpty ? nil : commentIconHit(at: point))
+        let hit = hitTest(convert(point, to: superview))
+        let link: Any?
+        let normal: NSCursor
+        if let field = hit as? LinkField, !field.isEditable {
+            link = field.link(at: field.convert(point, from: self), command: command)
+            normal = .arrow
+        } else if hit === self {
+            if hoveredCommentID != nil {
+                NSCursor.pointingHand.set()
+                return
+            }
+            normal = isEditable ? .iBeam : .arrow
+            if let storage = textStorage, let index = characterHit(at: point) {
+                link = storage.attribute(.link, at: index, effectiveRange: nil)
+                    ?? (command && page?.kind == .markdown ? Links.FilePath(storage, at: index) : nil)
+            } else {
+                link = nil
+            }
+        } else {
+            hoverFile = nil
             return
         }
-        setHoveredComment(commentIconHit(at: point))
+        if let file = link as? Links.FilePath {
+            if hoverFile?.path != file.path || hoverFile?.base != page?.baseURL {
+                hoverFile = (file.path, page?.baseURL, file.file(relativeTo: page?.baseURL) != nil)
+            }
+            (hoverFile?.exists == true ? NSCursor.pointingHand : normal).set()
+        } else {
+            hoverFile = nil
+            (link == nil ? normal : NSCursor.pointingHand).set()
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        hoverFile = nil
         setHoveredComment(nil)
     }
 
     override func resetCursorRects() {
-        super.resetCursorRects()
+        if isEditable { super.resetCursorRects() }
         for layout in commentIconLayouts() {
             addCursorRect(layout.rect, cursor: .pointingHand)
         }

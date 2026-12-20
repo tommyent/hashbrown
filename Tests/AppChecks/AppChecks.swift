@@ -2796,9 +2796,22 @@ import WebKit
         """
         page.controller.load(text: source, filename: "brief.md", url: folder.appendingPathComponent("brief.md"))
         page.controller.setEditing(false)
-        var handed: [URL] = []
+        var handed: [URL] = [], tabs: [URL] = []
         page.controller.handOff = { handed.append($0) }
-        page.controller.openFile = { _, _, _ in expect(false, "a literal path goes to the default app") }
+        page.controller.openFile = { url, anchor, newTab in
+            if newTab && anchor == nil { tabs.append(url) }
+        }
+        func pointer(_ words: String, command: Bool) -> NSCursor {
+            let index = (page.view.string as NSString).range(of: words).location
+            let rect = window.convertFromScreen(page.view.screenRect(forCharacter: index))
+            let point = page.view.convert(NSPoint(x: rect.midX, y: rect.midY), from: nil)
+            page.view.updatePointer(at: point, command: command)
+            return NSCursor.current
+        }
+        expect(pointer("Read", command: false) == .arrow && pointer("./Review", command: false) == .arrow
+               && pointer("./Review", command: true) == .pointingHand && pointer("./Review", command: false) == .arrow
+               && pointer("missing.md", command: true) == .arrow && pointer("Review.md missing", command: false) == .pointingHand,
+               "reading uses the arrow, links use a hand, and Command shows a hand only over existing paths")
         func click(_ view: NSView, _ screenRect: NSRect) {
             let rect = window.convertFromScreen(screenRect)
             let point = NSPoint(x: rect.midX, y: rect.midY)
@@ -2815,9 +2828,11 @@ import WebKit
         click("June #1.pdf")
         click("~/reports")
         page.controller.setEditing(true)
+        expect(pointer("Read", command: false) == .iBeam && pointer("June", command: true) == .pointingHand,
+               "Edit keeps its I-beam and shows the hand for Command over a file")
         click("and Review.md.", offset: 12)
-        expect(handed.map(\.path) == [review.path, review.path, pdf.path, review.path, review.path] && page.saved.isEmpty,
-               "Command-click opens wrapped absolute paths, relative paths and names in read and edit without changing the page", "\(handed)")
+        expect(tabs.map(\.path) == Array(repeating: review.path, count: 4) && handed.map(\.path) == [pdf.path] && page.saved.isEmpty,
+               "Command-click opens Markdown in a new tab and other files in their default app", "\(tabs) \(handed)")
         let storage = page.view.textStorage!
         func path(_ words: String) -> Links.FilePath? {
             Links.FilePath(storage, at: (storage.string as NSString).range(of: words).location)
@@ -2830,9 +2845,9 @@ import WebKit
         field.showLinks(NSAttributedString(string: "Review.md"))
         field.openLink = { [weak controller = page.controller] in controller?.open($0) ?? false }
         page.view.addSubview(field)
-        handed = []
+        tabs = []
         click(field, field.screenRect(for: NSRange(location: 2, length: 1)))
-        expect(handed.map(\.path) == [review.path], "a table or callout field opens a relative path in the default app")
+        expect(tabs.map(\.path) == [review.path], "a table or callout field opens Markdown in a new tab")
     }
 
     /// B7.2: a link to a line opens that Markdown file there (`other.md:5`, `other.md#L2`), or scrolls this page
@@ -10185,6 +10200,12 @@ import WebKit
         let ns = page.view.string as NSString
         page.view.setSelectedRange(ns.range(of: "about four minutes"))
         expect(page.controller.canCommentSelection, "Comment… is enabled for selected words in reading mode")
+        let rect = window.convertFromScreen(page.view.screenRect(forCharacter: page.view.selectedRange().location))
+        let event = NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: rect.midX, y: rect.midY), modifierFlags: [],
+                                       timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        let first = page.view.menu(for: event)?.items.first
+        expect(first?.title == "Comment…" && first?.keyEquivalent.lowercased() == "m" && first?.keyEquivalentModifierMask == [.command, .shift],
+               "Comment… comes first in the selection menu with ⇧⌘M")
         let paletteRows = Palette(page: page.controller, workspace: .constant(Workspace()), start: .commands).rows
         expect(paletteRows.contains(where: { $0.id == "comment" && $0.key == "⇧⌘M" }),
                "the command palette offers Comment… (⇧⌘M) when words are selected")
