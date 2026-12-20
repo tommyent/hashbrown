@@ -126,6 +126,8 @@ For a Markdown picture on its own line, drag its bottom-right corner to resize i
 
 Use `⌘K` to link a web address, a heading on the page, or another Markdown file in the window's folders. Type `@` at the start of a word to link a heading on this page, a Markdown file in the window's folders, or a Markdown file beside this one. Links to Markdown files open in Hashbrown at the named section; `⌘`-click opens a new tab. In a table, Tab moves to the next cell and adds a row after the last cell. The table menu and context menu add or delete rows and columns and align columns. Click a callout's text or a formula to edit it; a callout's context menu changes its kind. Click a diagram, or choose **Format → Edit Diagram**, to edit its Mermaid source; `⌘↩` redraws it. Click an HTML block, or choose **Format → Edit HTML**, to edit its source; `⌘↩` applies it.
 
+Command-click a file path on the page to open it in the Mac’s default app for that file. Hashbrown looks for relative paths like `notes/review.md` or `../report.pdf` starting in the Markdown file’s folder. Absolute paths and paths starting with `~/` work too. Put backticks around a path that contains spaces, like `` `June review.md` ``.
+
 VoiceOver reads task boxes as checkboxes and table and callout links as links, and can activate them. **Format → Toggle Task** (`⌥⌘↩`) also works from the keyboard.
 
 ## Comment on words in Markdown

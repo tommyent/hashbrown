@@ -418,6 +418,42 @@ final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDel
 /// Where a Markdown link goes. Web and mail links open in their apps; relative paths resolve beside the file.
 /// `#anchors` stay with the page, which scrolls to the heading.
 enum Links {
+    /// A literal path in the text, distinct from a Markdown link even when it ends in .md.
+    struct FilePath {
+        let path: String
+
+        init?(_ storage: NSAttributedString, at index: Int) {
+            guard storage.attribute(.link, at: index, effectiveRange: nil) == nil,
+                  storage.attribute(HBKey.link, at: index, effectiveRange: nil) == nil else { return nil }
+            let text = storage.string as NSString
+            let line = text.lineRange(for: NSRange(location: index, length: 0))
+            var range = NSRange()
+            if storage.attribute(HBKey.code, at: index, longestEffectiveRange: &range, in: line) != nil {
+                path = text.substring(with: range)
+            } else {
+                let before = text.rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards,
+                                                   range: NSRange(location: line.location, length: index - line.location))
+                let after = text.rangeOfCharacter(from: .whitespacesAndNewlines, range: NSRange(location: index, length: NSMaxRange(line) - index))
+                let start = before.location == NSNotFound ? line.location : NSMaxRange(before)
+                let end = after.location == NSNotFound ? NSMaxRange(line) : after.location
+                let word = text.substring(with: NSRange(location: start, length: end - start))
+                var bare = word.drop(while: { "([{\"'“‘".contains($0) })
+                while let last = bare.last, ")]}\"'”’.,;:!?".contains(last) { bare.removeLast() }
+                guard NSLocationInRange(index - start, NSRange(bare.startIndex..<bare.endIndex, in: word)) else { return nil }
+                path = String(bare)
+            }
+        }
+
+        func file(relativeTo base: URL?) -> URL? {
+            let name = (path as NSString).expandingTildeInPath
+            guard !name.isEmpty, !name.contains("\0"), !name.contains("://"), name.hasPrefix("/") || base != nil else { return nil }
+            let url = URL(fileURLWithPath: name, relativeTo: base).absoluteURL
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), !directory.boolValue else { return nil }
+            return url
+        }
+    }
+
     static func resolve(_ link: Any, base: URL?) -> URL? {
         if let url = link as? URL { return url.scheme == nil ? resolve(url.relativeString, base: base) : url }
         guard var raw = (link as? String)?.trimmingCharacters(in: .whitespaces), !raw.isEmpty, !raw.hasPrefix("#") else { return nil }
@@ -551,16 +587,19 @@ final class LinkField: NSTextField {
         return (manager, container, storage)
     }
 
-    private func link(at point: NSPoint) -> Any? {
+    private func link(at point: NSPoint, command: Bool) -> Any? {
         let (manager, container, storage) = layoutShown()
         guard storage.length > 0 else { return nil }
         let glyph = manager.glyphIndex(for: point, in: container)
         guard manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(point) else { return nil }
-        return storage.attribute(HBKey.link, at: manager.characterIndexForGlyph(at: glyph), effectiveRange: nil)
+        let index = manager.characterIndexForGlyph(at: glyph)
+        if let link = storage.attribute(HBKey.link, at: index, effectiveRange: nil) { return link }
+        return command ? Links.FilePath(storage, at: index) : nil
     }
 
     override func mouseDown(with event: NSEvent) {
-        if !isEditable, let link = link(at: convert(event.locationInWindow, from: nil)), openLink(link) { return }
+        if !isEditable, let link = link(at: convert(event.locationInWindow, from: nil), command: event.modifierFlags.contains(.command)),
+           openLink(link) { return }
         super.mouseDown(with: event)
     }
 

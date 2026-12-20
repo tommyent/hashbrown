@@ -2777,6 +2777,64 @@ import WebKit
         expect(page.saved.isEmpty, "copying never changes the document")
     }
 
+    static func checkCommandClickPaths() {
+        let fm = FileManager.default
+        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent("reports-\(UUID())", isDirectory: true)
+        let folder = root.appendingPathComponent("notes", isDirectory: true)
+        let review = folder.appendingPathComponent("Review.md")
+        let pdf = root.appendingPathComponent("June #1.pdf")
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        for file in [review, pdf] { try? Data().write(to: file) }
+        let page = Page("")
+        let window = NSWindow(contentRect: page.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = page.view
+        let source = """
+        - Read `\(review.path)`.
+        - Also (./Review.md), `../June #1.pdf` and Review.md.
+        - [Review.md](else.md) missing.md notes/ ~/\(root.lastPathComponent)/notes/Review.md
+        """
+        page.controller.load(text: source, filename: "brief.md", url: folder.appendingPathComponent("brief.md"))
+        page.controller.setEditing(false)
+        var handed: [URL] = []
+        page.controller.handOff = { handed.append($0) }
+        page.controller.openFile = { _, _, _ in expect(false, "a literal path goes to the default app") }
+        func click(_ view: NSView, _ screenRect: NSRect) {
+            let rect = window.convertFromScreen(screenRect)
+            let point = NSPoint(x: rect.midX, y: rect.midY)
+            let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: .command, timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            view.mouseDown(with: down)
+        }
+        func click(_ words: String, offset: Int = 0) {
+            let index = (page.view.string as NSString).range(of: words).location + offset
+            click(page.view, page.view.screenRect(forCharacter: index))
+        }
+        click("notes/Review.md", offset: 10)
+        click("./Review.md", offset: 3)
+        click("June #1.pdf")
+        click("~/reports")
+        page.controller.setEditing(true)
+        click("and Review.md.", offset: 12)
+        expect(handed.map(\.path) == [review.path, review.path, pdf.path, review.path, review.path] && page.saved.isEmpty,
+               "Command-click opens wrapped absolute paths, relative paths and names in read and edit without changing the page", "\(handed)")
+        let storage = page.view.textStorage!
+        func path(_ words: String) -> Links.FilePath? {
+            Links.FilePath(storage, at: (storage.string as NSString).range(of: words).location)
+        }
+        expect(path("Review.md missing") == nil && path("),") == nil, "explicit links and adjacent punctuation keep their own clicks")
+        expect(path("missing.md")?.file(relativeTo: folder) == nil && path("notes/ ~")?.file(relativeTo: root) == nil
+               && path("./Review.md")?.file(relativeTo: nil) == nil, "missing files, folders and relative paths without a base stay text")
+        let field = LinkField(labelWithString: "")
+        field.frame = NSRect(x: 0, y: 0, width: 200, height: 30)
+        field.showLinks(NSAttributedString(string: "Review.md"))
+        field.openLink = { [weak controller = page.controller] in controller?.open($0) ?? false }
+        page.view.addSubview(field)
+        handed = []
+        click(field, field.screenRect(for: NSRange(location: 2, length: 1)))
+        expect(handed.map(\.path) == [review.path], "a table or callout field opens a relative path in the default app")
+    }
+
     /// B7.2: a link to a line opens that Markdown file there (`other.md:5`, `other.md#L2`), or scrolls this page
     /// to it (`#L47`); a web address with a port is still a web address.
     static func checkLinksToALine() {
@@ -11459,6 +11517,7 @@ import WebKit
         ("checkSidebarOffersFolderAndKinds", checkSidebarOffersFolderAndKinds),
         ("checkSearchInFiles", checkSearchInFiles),
         ("checkLinksToALine", checkLinksToALine),
+        ("checkCommandClickPaths", checkCommandClickPaths),
         ("checkNarrowPage", checkNarrowPage),
         ("checkGitRunsNoRepositoryProgram", checkGitRunsNoRepositoryProgram),
         ("checkHistoryListsMerges", checkHistoryListsMerges),

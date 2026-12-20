@@ -825,6 +825,11 @@ final class PageController: ObservableObject {
 
     @discardableResult
     func open(_ link: Any) -> Bool {
+        if let path = link as? Links.FilePath {
+            guard let url = path.file(relativeTo: baseURL) else { return false }
+            handOff(url)
+            return true
+        }
         if let text = (link as? String) ?? (link as? URL)?.relativeString.removingPercentEncoding, let wiki = WikiLink(text) {
             openWiki(wiki)
             return true
@@ -2456,12 +2461,17 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             return
         }
         if toggleTask(atIndex: characterIndexForInsertion(at: clickPoint)) { return }
+        if event.modifierFlags.contains(.command), let page, page.kind == .markdown,
+           let storage = textStorage, let index = characterHit(at: clickPoint),
+           let path = Links.FilePath(storage, at: index), page.open(path) { return }
         let washedID = (shouldOpenCommentOnWashClick && event.clickCount == 1 && !commentSpans.isEmpty)
             ? commentSpanHit(at: clickPoint)
             : nil
         let wasOpenCommentID = page?.activeCommentID
             ?? (washedID.flatMap { page?.wasTransientlyClosed($0, by: event.eventNumber) == true ? $0 : nil })
-        let clickedLink = washedID != nil && hasLink(at: clickPoint)
+        let clickedLink = washedID != nil && characterHit(at: clickPoint).map {
+            textStorage?.attribute(.link, at: $0, effectiveRange: nil) != nil
+        } == true
         super.mouseDown(with: event)
         // TextKit picks the side of a wide attachment by x, even when the click was in the gap below it.
         if page?.editing == true, event.clickCount == 1, selectedRange().length == 0 {
@@ -2499,15 +2509,14 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         super.mouseUp(with: event)
     }
 
-    private func hasLink(at point: NSPoint) -> Bool {
-        guard let storage = textStorage, storage.length > 0, let layoutManager, let textContainer else { return false }
+    private func characterHit(at point: NSPoint) -> Int? {
+        guard let storage = textStorage, storage.length > 0, let layoutManager, let textContainer else { return nil }
         let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        var fraction: CGFloat = 0
-        let glyphIdx = layoutManager.glyphIndex(for: containerPoint, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
-        guard glyphIdx < layoutManager.numberOfGlyphs else { return false }
+        let glyphIdx = layoutManager.glyphIndex(for: containerPoint, in: textContainer)
+        guard glyphIdx < layoutManager.numberOfGlyphs,
+              layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIdx, length: 1), in: textContainer).contains(containerPoint) else { return nil }
         let charIdx = layoutManager.characterIndexForGlyph(at: glyphIdx)
-        guard charIdx < storage.length else { return false }
-        return storage.attribute(.link, at: charIdx, effectiveRange: nil) != nil
+        return charIdx < storage.length ? charIdx : nil
     }
 
     // MARK: Typing, pasting and dropping
