@@ -280,7 +280,18 @@ final class SpellService {
     /// Test hook so AppChecks can exercise cold-service retries without touching system AppleSpell.
     var probeOverride: ((_ attempt: Int, _ completion: @escaping @Sendable ([NSTextCheckingResult]) -> Void) -> Void)?
     var retryDelaysOverride: [TimeInterval]?
+    private var resetGeneration = 0
     #endif
+
+    /// Bumped by each test reset, so a reply to a page's spell request sent before it is dropped: under a full
+    /// run's load such a reply came back inside the simulated cold start and marked the service ready. 0 in the app.
+    var generation: Int {
+        #if APP_CHECKS
+        return resetGeneration
+        #else
+        return 0
+        #endif
+    }
 
     private static let retryDelays: [TimeInterval] = [
         0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 5.0,
@@ -458,6 +469,7 @@ final class SpellService {
         confirmWatchdog = nil
         retryDelaysOverride = delays
         probeOverride = override
+        resetGeneration += 1
     }
 
     func markWarmForTesting() {
@@ -840,6 +852,7 @@ extension HBTextView {
         spellCheckRequestID += 1
         let requestID = spellCheckRequestID
         let started = CFAbsoluteTimeGetCurrent()
+        let generation = SpellService.shared.generation
 
         let tag = spellCheckerDocumentTag
         _ = NSSpellChecker.shared.requestChecking(
@@ -852,7 +865,8 @@ extension HBTextView {
             let elapsed = CFAbsoluteTimeGetCurrent() - started
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, self.spellCheckRequestID == requestID else { return }
+                    guard let self, self.spellCheckRequestID == requestID,
+                          SpellService.shared.generation == generation else { return }
                     guard self.isContinuousSpellCheckingEnabled,
                           let storage = self.textStorage,
                           NSMaxRange(clamped) <= storage.length,
@@ -1628,6 +1642,7 @@ extension TableFieldEditor {
         spellCheckRequestID += 1
         let requestID = spellCheckRequestID
         let started = CFAbsoluteTimeGetCurrent()
+        let generation = SpellService.shared.generation
 
         let tag = spellCheckerDocumentTag
         _ = NSSpellChecker.shared.requestChecking(
@@ -1640,7 +1655,8 @@ extension TableFieldEditor {
             let elapsed = CFAbsoluteTimeGetCurrent() - started
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, self.spellCheckRequestID == requestID else { return }
+                    guard let self, self.spellCheckRequestID == requestID,
+                          SpellService.shared.generation == generation else { return }
                     guard self.isContinuousSpellCheckingEnabled, self.string == current else { return }
 
                     if elapsed >= SpellService.slowReplyThreshold {
