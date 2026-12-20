@@ -145,7 +145,7 @@ struct SettingsView: View {
         Form {
             Section {
                 LabeledContent("hashbrown") { Text(toolStatus).foregroundStyle(.secondary) }
-                Button(CommandLineTool.installed ? "Install Again" : "Install in /usr/local/bin") { toolMessage = CommandLineTool.install() }
+                Button(CommandLineTool.installed ? "Install Again" : "Install in /usr/local/bin") { Task { toolMessage = await CommandLineTool.install() } }
                 if !toolMessage.isEmpty {
                     Text(toolMessage).font(.caption).textSelection(.enabled)
                 }

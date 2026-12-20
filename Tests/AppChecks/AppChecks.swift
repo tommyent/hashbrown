@@ -11519,6 +11519,7 @@ import WebKit
         ("checkEditorReview", checkEditorReview),
         ("checkTypography", checkTypography),
         ("checkSettings", checkSettings),
+        ("checkCommandLineInstall", checkCommandLineInstall),
         ("checkHelpPage", checkHelpPage),
         ("checkKnowsItOpensMarkdown", checkKnowsItOpensMarkdown),
         ("checkWorkspaceFieldNamed", checkWorkspaceFieldNamed),

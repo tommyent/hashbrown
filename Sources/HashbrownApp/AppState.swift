@@ -294,21 +294,58 @@ enum CommandLineTool {
         (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == bundled.path
     }
 
-    /// Links the command into /usr/local/bin, and says what happened. That folder usually belongs to the
-    /// administrator, so when Hashbrown can't write there it hands over the command that can.
-    static func install() -> String {
+    /// How a script run with osascript ended.
+    enum Outcome: Equatable, Sendable { case done, cancelled, failed }
+
+    /// Makes the link's folder if it's missing, then the link. `argv` is the folder, the command and the link: the
+    /// paths come in as arguments and `quoted form of` quotes them, so no name can change what the shell runs.
+    static func script(privileged: Bool) -> [String] {
+        ["on run argv",
+         "do shell script \"mkdir -p \" & quoted form of item 1 of argv & \" && ln -sf \" & quoted form of item 2 of argv"
+            + " & \" \" & quoted form of item 3 of argv" + (privileged ? " with administrator privileges" : ""),
+         "end run"]
+    }
+
+    /// Runs an AppleScript with osascript and waits for it to end. With administrator privileges macOS asks for an
+    /// administrator's password in a dialog of its own, and Cancel there ends the script with error -128.
+    static func osascript(_ lines: [String], _ arguments: [String]) -> Outcome {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = lines.flatMap { ["-e", $0] } + arguments
+        let errors = Pipe()
+        process.standardError = errors
+        process.standardOutput = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return .failed }
+        let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return process.terminationStatus == 0 ? .done : said.contains("(-128)") ? .cancelled : .failed
+    }
+
+    /// What runs the script as an administrator. The checks put a stand-in here, so they never raise the dialog.
+    nonisolated(unsafe) static var asAdministrator: @Sendable ([String]) -> Outcome = { osascript(script(privileged: true), $0) }
+
+    /// Links the command into /usr/local/bin, and says what happened. That folder belongs to the administrator, and
+    /// a new Mac doesn't have it, so when Hashbrown can't write there it asks macOS for an administrator's password
+    /// (as VS Code and Zed do), off the main thread while the dialog is up.
+    static func install(_ tool: URL = bundled, at link: URL = link) async -> String {
         let files = FileManager.default
-        guard files.isExecutableFile(atPath: bundled.path) else { return "This build of Hashbrown doesn’t include the command-line tool." }
+        guard files.isExecutableFile(atPath: tool.path) else { return "This build of Hashbrown doesn’t include the command-line tool." }
+        let done = "Installed. Try `hashbrown --help` in a new Terminal window."
+        let folder = link.deletingLastPathComponent()
         do {
-            try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
             if (try? files.destinationOfSymbolicLink(atPath: link.path)) != nil { try files.removeItem(at: link) }
-            try files.createSymbolicLink(at: link, withDestinationURL: bundled)
-            return "Installed. Try `hashbrown --help` in a new Terminal window."
-        } catch {
-            let command = "sudo ln -sf '\(bundled.path)' '\(link.path)'"
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(command, forType: .string)
-            return "Hashbrown can’t write to /usr/local/bin. This command does it, and it’s on the clipboard to paste into Terminal:\n\(command)"
+            try files.createSymbolicLink(at: link, withDestinationURL: tool)
+            return done
+        } catch {}
+        let run = asAdministrator, arguments = [folder.path, tool.path, link.path]
+        switch await Task.detached(operation: { run(arguments) }).value {
+        case .done: return done
+        case .cancelled: return "Not installed."
+        case .failed:
+            func quoted(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+            return "macOS didn’t install it. To install it yourself, run this in Terminal:\n"
+                + "sudo mkdir -p \(quoted(folder.path)) && sudo ln -sf \(quoted(tool.path)) \(quoted(link.path))"
         }
     }
 }
