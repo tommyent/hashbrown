@@ -2783,9 +2783,20 @@ import WebKit
         let folder = root.appendingPathComponent("notes", isDirectory: true)
         let review = folder.appendingPathComponent("Review.md")
         let pdf = root.appendingPathComponent("June #1.pdf")
+        let swift = root.appendingPathComponent("Main.swift")
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
-        for file in [review, pdf] { try? Data().write(to: file) }
+        for file in [review, pdf, swift] { try? Data().write(to: file) }
+        let scripts = ["build.sh", "run.command", "profile.terminal", "configure"]
+        for name in scripts { try? Data().write(to: folder.appendingPathComponent(name)) }
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appendingPathComponent("configure").path)
+        try? fm.createSymbolicLink(at: folder.appendingPathComponent("alias.txt"), withDestinationURL: folder.appendingPathComponent("build.sh"))
+        try? fm.createSymbolicLink(at: folder.appendingPathComponent("alias.command"), withDestinationURL: swift)
+        let revealOnly = scripts + ["alias.txt", "alias.command"]
+        let projectNote = root.appendingPathComponent("docs/Summary.md")
+        try? fm.createDirectory(at: projectNote.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data().write(to: projectNote)
+        try? Data().write(to: root.appendingPathComponent("Review.md"))
         let page = Page("")
         let window = NSWindow(contentRect: page.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = page.view
@@ -2793,11 +2804,16 @@ import WebKit
         - Read `\(review.path)`.
         - Also (./Review.md), `../June #1.pdf` and Review.md.
         - [Review.md](else.md) missing.md notes/ ~/\(root.lastPathComponent)/notes/Review.md
+        - See <!--c:abcdef-->Review<!--/c:abcdef-->.md or Review.md<br>next
+        - Review.md:120 and Review.md#L7 and `../Main.swift:20`
+        - \(revealOnly.joined(separator: " ")) docs/Summary.md:3 ./docs/Summary.md
         """
         page.controller.load(text: source, filename: "brief.md", url: folder.appendingPathComponent("brief.md"))
         page.controller.setEditing(false)
         var handed: [URL] = [], tabs: [URL] = []
         page.controller.handOff = { handed.append($0) }
+        var revealed: [URL] = []
+        page.controller.revealFile = { revealed.append($0) }
         page.controller.openFile = { url, anchor, newTab in
             if newTab && anchor == nil { tabs.append(url) }
         }
@@ -2833,10 +2849,41 @@ import WebKit
         click("and Review.md.", offset: 12)
         expect(tabs.map(\.path) == Array(repeating: review.path, count: 4) && handed.map(\.path) == [pdf.path] && page.saved.isEmpty,
                "Command-click opens Markdown in a new tab and other files in their default app", "\(tabs) \(handed)")
+        page.controller.setEditing(false)
+        tabs = []
+        var anchors: [Anchor?] = []
+        page.controller.openFile = { url, anchor, newTab in
+            if newTab { tabs.append(url); anchors.append(anchor) }
+        }
+        for words in ["Review<!--", "Review.md<br>", "Review.md:120", "Review.md#L7", "Main.swift:20"] {
+            let active = pointer(words, command: true) == .pointingHand
+            expect(active, "Command hover recognizes \(words)")
+            if active { click(words) }
+        }
+        expect(tabs.map(\.path) == Array(repeating: review.path, count: 4) && anchors == [nil, nil, .line(120), .line(7)],
+               "Command-click reads the visible path and opens the requested line in a new tab")
+        expect(handed.map(\.path) == [pdf.path, swift.path], "other apps receive the file without the line suffix")
+        for script in revealOnly { click(script) }
+        expect(revealed.map(\.lastPathComponent) == revealOnly && handed.count == 2,
+               "Command-click reveals scripts, terminal profiles, executables and symlinks to scripts without opening them")
+        expect(pointer("docs/Summary.md:3", command: true) == .arrow, "a missing project path stays text without a Git root")
+        page.controller.repoRoot = root
+        let projectHit = pointer("docs/Summary.md:3", command: true) == .pointingHand
+        expect(projectHit, "Command hover finds a relative path after the Git root becomes available")
+        if projectHit { click("docs/Summary.md:3") }
+        expect(tabs.last?.path == projectNote.path && anchors.last == .some(.line(3)),
+               "a project path in a nested note opens at its line from the Git root")
+        click("and Review.md.", offset: 6)
+        expect(tabs.last?.path == review.path && pointer("./docs/Summary.md", command: true) == .arrow,
+               "the note's own file wins and explicit ./ paths stay relative to the note")
         let storage = page.view.textStorage!
         func path(_ words: String) -> Links.FilePath? {
-            Links.FilePath(storage, at: (storage.string as NSString).range(of: words).location)
+            Links.FilePath(storage, at: (storage.string as NSString).range(of: words).location, in: page.view)
         }
+        let literal = folder.appendingPathComponent("Review.md#L7")
+        try? Data().write(to: literal)
+        let exact = path("Review.md#L7")?.file(relativeTo: folder)
+        expect(exact?.url.path == literal.path && exact?.anchor == nil, "a literal filename wins over a line suffix")
         expect(path("Review.md missing") == nil && path("),") == nil, "explicit links and adjacent punctuation keep their own clicks")
         expect(path("missing.md")?.file(relativeTo: folder) == nil && path("notes/ ~")?.file(relativeTo: root) == nil
                && path("./Review.md")?.file(relativeTo: nil) == nil, "missing files, folders and relative paths without a base stay text")
