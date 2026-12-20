@@ -299,9 +299,10 @@ enum CommandLineTool {
 
     /// Makes the link's folder if it's missing, then the link. `argv` is the folder, the command and the link: the
     /// paths come in as arguments and `quoted form of` quotes them, so no name can change what the shell runs.
+    /// `-h` replaces a link to a folder instead of making the link inside that folder.
     static func script(privileged: Bool) -> [String] {
         ["on run argv",
-         "do shell script \"mkdir -p \" & quoted form of item 1 of argv & \" && ln -sf \" & quoted form of item 2 of argv"
+         "do shell script \"mkdir -p \" & quoted form of item 1 of argv & \" && ln -sfh \" & quoted form of item 2 of argv"
             + " & \" \" & quoted form of item 3 of argv" + (privileged ? " with administrator privileges" : ""),
          "end run"]
     }
@@ -331,6 +332,11 @@ enum CommandLineTool {
         let files = FileManager.default
         guard files.isExecutableFile(atPath: tool.path) else { return "This build of Hashbrown doesn’t include the command-line tool." }
         let done = "Installed. Try `hashbrown --help` in a new Terminal window."
+        if (try? files.destinationOfSymbolicLink(atPath: link.path)) == tool.path { return done }
+        // Only a link is replaced: a file or folder there may be another program's, which `ln -f` would delete.
+        if let kind = (try? files.attributesOfItem(atPath: link.path))?[.type] as? FileAttributeType, kind != .typeSymbolicLink {
+            return "\(link.path) is already there and isn’t a link, so it was left alone. Move it away to install."
+        }
         let folder = link.deletingLastPathComponent()
         do {
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -345,7 +351,7 @@ enum CommandLineTool {
         case .failed:
             func quoted(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
             return "macOS didn’t install it. To install it yourself, run this in Terminal:\n"
-                + "sudo mkdir -p \(quoted(folder.path)) && sudo ln -sf \(quoted(tool.path)) \(quoted(link.path))"
+                + "sudo mkdir -p \(quoted(folder.path)) && sudo ln -sfh \(quoted(tool.path)) \(quoted(link.path))"
         }
     }
 }
