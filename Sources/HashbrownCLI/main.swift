@@ -111,7 +111,7 @@ case "--version", "version":
     // The app's version (Support/Info.plist), and the commit scripts/build.sh recorded in the app this is inside.
     let contents = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
     let info = contents.flatMap { NSDictionary(contentsOf: $0.appendingPathComponent("Info.plist")) }
-    let version = info?["CFBundleShortVersionString"] as? String ?? "1.1.0"
+    let version = info?["CFBundleShortVersionString"] as? String ?? "1.2.0"
     print("hashbrown \(version)" + ((info?["HashbrownGitCommit"] as? String).map { " (\($0))" } ?? ""))
 
 case "open":

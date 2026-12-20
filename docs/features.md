@@ -126,7 +126,7 @@ For a Markdown picture on its own line, drag its bottom-right corner to resize i
 
 Use `⌘K` to link a web address, a heading on the page, or another Markdown file in the window's folders. Type `@` at the start of a word to link a heading on this page, a Markdown file in the window's folders, or a Markdown file beside this one. Links to Markdown files open in Hashbrown at the named section; `⌘`-click opens a new tab. In a table, Tab moves to the next cell and adds a row after the last cell. The table menu and context menu add or delete rows and columns and align columns. Click a callout's text or a formula to edit it; a callout's context menu changes its kind. Click a diagram, or choose **Format → Edit Diagram**, to edit its Mermaid source; `⌘↩` redraws it. Click an HTML block, or choose **Format → Edit HTML**, to edit its source; `⌘↩` applies it.
 
-Hold ⌘ over a file path on the page. A pointing hand means the file exists. Command-click to open a Markdown file in a new tab or switch to its tab if it’s already open. Hashbrown reveals scripts, executables and Terminal profiles in Finder. Other files open in their default apps.
+Hold ⌘ over a file path on the page. A pointing hand means the file exists. Command-click to open a Markdown file in a new tab or switch to its tab if it’s already open. Hashbrown reveals scripts, executables and Terminal profiles in Finder, whether you click a path or a link to one. Other files open in their default apps.
 
 Hashbrown looks for `notes/review.md` relative to the open note first, then from the root of its Git repository. Use `./` or `../` to look only from the note’s folder. Absolute paths and paths starting with `~/` work too. Put backticks around a path that contains spaces, like `` `June review.md` ``.
 
