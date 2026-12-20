@@ -46,8 +46,10 @@ extension AppChecks {
         var said = install(tool, at: open)
         expect(said == installed && target(open) == tool.path && asked.arguments.isEmpty,
                "cli: a folder Hashbrown can write gets the link without the dialog", "\(said) \(target(open) ?? "no link") \(asked.arguments)")
+        try? fm.removeItem(at: open)
+        try? fm.createSymbolicLink(at: open, withDestinationURL: root)
         said = install(tool, at: open)
-        expect(said == installed && target(open) == tool.path, "cli: installing again replaces the link", said)
+        expect(said == installed && target(open) == tool.path, "cli: installing again replaces a link to something else", said)
 
         let shut = locked.appendingPathComponent("bin/hashbrown")
         said = install(tool, at: shut)
