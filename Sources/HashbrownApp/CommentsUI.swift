@@ -1071,12 +1071,10 @@ final class CommentComposerViewController: NSViewController, NSTextViewDelegate 
 
     override func loadView() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 170))
-        root.wantsLayer = true
-        root.layer?.backgroundColor = theme.paper.cgColor
 
         let quoteLabel = NSTextField(wrappingLabelWithString: "“\(quotedWords)”")
         quoteLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        quoteLabel.textColor = theme.muted
+        quoteLabel.textColor = .secondaryLabelColor
         quoteLabel.maximumNumberOfLines = 2
         quoteLabel.lineBreakMode = .byTruncatingTail
         quoteLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1115,7 +1113,7 @@ final class CommentComposerViewController: NSViewController, NSTextViewDelegate 
 
         let hint = NSTextField(labelWithString: "↩ post · ⇧↩ new line")
         hint.font = NSFont.systemFont(ofSize: 11)
-        hint.textColor = theme.muted
+        hint.textColor = .secondaryLabelColor
         hint.translatesAutoresizingMaskIntoConstraints = false
 
         let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelPressed))
@@ -1222,13 +1220,11 @@ final class CommentThreadViewController: NSViewController, NSTextViewDelegate {
     override func loadView() {
         let width: CGFloat = 340
         let root = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 260))
-        root.wantsLayer = true
-        root.layer?.backgroundColor = theme.paper.cgColor
 
         let quoted = comment.words ?? ""
         let quoteLabel = NSTextField(wrappingLabelWithString: quoted.isEmpty ? "Comment" : "“\(quoted)”")
         quoteLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        quoteLabel.textColor = theme.muted
+        quoteLabel.textColor = .secondaryLabelColor
         quoteLabel.maximumNumberOfLines = 2
         quoteLabel.lineBreakMode = .byTruncatingTail
         quoteLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1236,7 +1232,7 @@ final class CommentThreadViewController: NSViewController, NSTextViewDelegate {
         let topRule = NSBox()
         topRule.boxType = .custom
         topRule.borderWidth = 0
-        topRule.fillColor = theme.tableLine
+        topRule.fillColor = .separatorColor
         topRule.translatesAutoresizingMaskIntoConstraints = false
 
         entriesScroll.hasVerticalScroller = true
@@ -1368,7 +1364,7 @@ final class CommentThreadViewController: NSViewController, NSTextViewDelegate {
                 let divider = NSBox()
                 divider.boxType = .custom
                 divider.borderWidth = 0
-                divider.fillColor = theme.tableLine.withAlphaComponent(0.6)
+                divider.fillColor = .separatorColor
                 divider.translatesAutoresizingMaskIntoConstraints = false
                 entriesStack.addArrangedSubview(divider)
                 NSLayoutConstraint.activate([
@@ -1385,18 +1381,18 @@ final class CommentThreadViewController: NSViewController, NSTextViewDelegate {
             let meta = NSMutableAttributedString()
             meta.append(NSAttributedString(string: PageController.displayAuthor(entry.author), attributes: [
                 .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: theme.ink
+                .foregroundColor: NSColor.labelColor
             ]))
             meta.append(NSAttributedString(string: " · \(entry.date)", attributes: [
                 .font: NSFont.systemFont(ofSize: 11),
-                .foregroundColor: theme.muted
+                .foregroundColor: NSColor.secondaryLabelColor
             ]))
             let metaLabel = NSTextField(labelWithAttributedString: meta)
             metaLabel.lineBreakMode = .byTruncatingTail
 
             let bodyLabel = NSTextField(wrappingLabelWithString: entry.text)
             bodyLabel.font = NSFont.systemFont(ofSize: 13)
-            bodyLabel.textColor = theme.ink
+            bodyLabel.textColor = .labelColor
             bodyLabel.isSelectable = true
             bodyLabel.preferredMaxLayoutWidth = contentWidth
 
