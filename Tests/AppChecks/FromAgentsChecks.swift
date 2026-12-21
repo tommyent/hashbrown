@@ -441,10 +441,12 @@ extension AppChecks {
         }
         let chats = AgentChats.shared
         let selected = PaneAgent(id: pane, name: "hb-send-test", family: .claude, state: "idle", folder: "", pid: 4242)
-        func send(_ note: String = "", document: NSDocument? = nil, about: URL? = nil) -> (line: String?, sent: Rex.Sent) {
+        var other = selected
+        other.id = "block:other"
+        func send(_ note: String = "", document: NSDocument? = nil, about: URL? = nil, to recipient: PaneAgent? = nil) -> (line: String?, sent: Rex.Sent) {
             calls = []
             var result: (line: String?, sent: Rex.Sent)?
-            Task { @MainActor in result = await chats.send(note, about: about ?? file, document: document, to: selected) }
+            Task { @MainActor in result = await chats.send(note, about: about ?? file, document: document, to: recipient ?? selected) }
             let end = Date().addingTimeInterval(10)
             while result == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
             return result ?? (nil, .refused("timed out"))
@@ -474,6 +476,10 @@ extension AppChecks {
         let nothing = send()
         expect(nothing.line == nil && nothing.sent != .sent && calls.isEmpty, "with no comments, no edits and no words of one's own, nothing is sent",
                "\(nothing), calls \(calls)")
+        let forwarded = send(to: other)
+        expect(forwarded.sent == .sent && sentLine == "Please read plan.md: \(quoted)." + answer
+               && chats.messages(file).last?.text == "Read this page.",
+               "a file from one agent can be sent without typing to a different pane", "\(forwarded), calls \(calls)")
 
         // The owner comments in Hashbrown, which saves: one comment, no edit.
         var text = MarkdownComments.add(in: agentText, range: agentText.range(of: "Friday")!, text: "Why Friday?", author: NSUserName()).text
@@ -598,6 +604,11 @@ extension AppChecks {
                "Send with nothing written, about a file no agent sent: the agent is asked to read it", "\(please), sent \(String(describing: sentLine)), kept \(chats.messages(unsaid).map(\.text))")
         let twice = send(about: unsaid)
         expect(twice.line == nil && twice.sent != .sent && calls.isEmpty, "and isn't asked again while it's the same", "\(twice), calls \(calls)")
+        let firstForOther = send(about: unsaid, to: other)
+        expect(firstForOther.sent == .sent && calls.last?.prefix(6) == ["send", "--submit", "-s", other.id, "-b", other.id]
+               && sentLine == "Please read unsaid.md: \(AgentFiles.shellQuoted(unsaid.path))." + unsaidAnswer,
+               "a different pane is asked to read the same file", "\(firstForOther), calls \(calls)")
+        expect(send(about: unsaid).sent != .sent && calls.isEmpty, "the first pane still knows this version of the file")
         try? Data("# Unsaid\n\nMore.\n".utf8).write(to: unsaid)
         _ = send(about: unsaid)
         expect(sentLine == "Please read unsaid.md: \(AgentFiles.shellQuoted(unsaid.path)). The file changed since my last message, so re-read it." + unsaidAnswer,

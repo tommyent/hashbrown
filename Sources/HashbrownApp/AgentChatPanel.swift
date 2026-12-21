@@ -76,21 +76,6 @@ final class AgentChats: ObservableObject {
     /// `hashbrown` as an agent's shell finds it: by its name when the command on the shell's path is this app's.
     static var command: String { CommandLineTool.installed ? "hashbrown" : AgentFiles.shellQuoted(CommandLineTool.bundled.path) }
 
-    /// The line for a file as its text stands. Comments and edits are named once: not again while the text is as it
-    /// was at the last message.
-    func line(_ file: URL, text: String, note: String) -> String? {
-        let record = FromAgents.shared.record(for: file)
-        let last = messages(file).last { $0.mark != nil }?.mark
-        let news = last != AgentChat.mark(text)
-        return AgentChat.line(name: URL(fileURLWithPath: record?.path ?? file.path).lastPathComponent,
-                              path: record.flatMap(FromAgents.shared.shown)?.path ?? file.path, chat: path(file),
-                              comments: news ? AgentFiles.openComments(text) : 0,
-                              edited: news && record.map { AgentFiles.edited($0, text: text) } == true,
-                              changed: news && last != nil,
-                              // An agent's own file it knows; of any other, only that its text is new is known.
-                              unread: news && record == nil, note: note, command: Self.command)
-    }
-
     /// Saves the page, makes the line from the file as saved, and types it into the pane. Only a message that went is
     /// kept. Returns the line, to copy when it didn't.
     func send(_ note: String, about file: URL, document: NSDocument?, to recipient: PaneAgent) async -> (line: String?, sent: Rex.Sent) {
@@ -100,19 +85,28 @@ final class AgentChats: ObservableObject {
             }
             if let error { return (nil, .refused("The file couldn’t be saved: \(error.localizedDescription)")) }
         }
-        let shown = FromAgents.shared.record(for: file).flatMap(FromAgents.shared.shown) ?? file
+        let record = FromAgents.shared.record(for: file)
+        let shown = record.flatMap(FromAgents.shared.shown) ?? file
         guard let data = try? Data(contentsOf: shown) else { return (nil, .refused("This file isn’t on disk any more.")) }
         let text = FilePrep.decode(data)
-        guard let line = line(file, text: text, note: note) else {
+        let mark = AgentChat.mark(text)
+        let last = messages(file).last { $0.pane == recipient.id && $0.mark != nil }?.mark
+        let news = last != mark
+        let comments = news ? AgentFiles.openComments(text) : 0
+        let edited = news && record.map { AgentFiles.edited($0, text: text) } == true
+        let name = URL(fileURLWithPath: record?.path ?? file.path).lastPathComponent
+        guard let line = AgentChat.line(name: name, path: shown.path, chat: path(file), comments: comments, edited: edited,
+                                        changed: news && last != nil, unread: news && record?.pane != recipient.id,
+                                        note: note, command: Self.command) else {
             return (nil, .refused("There’s nothing new to send: no comments, no edits, and no words of your own."))
         }
         let sent = await Rex.submit(line, to: recipient)
         guard sent == .sent else { return (line, sent) }
         let path = path(file)
         let words = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let asked = AgentFiles.openComments(text) == 0 && FromAgents.shared.record(for: file) == nil ? "Read this page." : "Read my comments and edits."
+        let asked = comments == 0 && !edited ? "Read this page." : "Read my comments and edits."
         do {
-            try AgentChat.append(ChatMessage(text: words.isEmpty ? asked : words, pane: recipient.id, mark: AgentChat.mark(text)), to: path)
+            try AgentChat.append(ChatMessage(text: words.isEmpty ? asked : words, pane: recipient.id, mark: mark), to: path)
         } catch {
             return (nil, .refused("It was sent, but Hashbrown couldn’t keep the chat, so no answer can come here: \(error.localizedDescription)"))
         }
