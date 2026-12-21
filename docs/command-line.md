@@ -1,6 +1,6 @@
 # Command line
 
-The command is bundled at `Hashbrown.app/Contents/Helpers/hashbrown`. **Settings → Command Line** can link it into `/usr/local/bin`.
+The command is bundled at `Hashbrown.app/Contents/Helpers/hashbrown`. **Settings → Command Line** can link it into `/usr/local/bin`. macOS asks for an administrator’s password when that folder needs one.
 
 ```sh
 hashbrown open notes.md --heading "Set up"   # Open a file at a heading
