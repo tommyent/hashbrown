@@ -12,6 +12,12 @@ File-specific fonts and image widths are separate display settings. Clearing his
 
 Folder review keeps the paths and modification dates of files you mark reviewed in Hashbrown’s settings on this Mac. Removing a review mark removes that file’s entry for the folder. The review record contains no page text.
 
+## Chats and files from agents
+
+Hashbrown keeps a chat with an agent as readable text in `~/Library/Application Support/com.tommyent.hashbrown/Chats`, with a file for each document. The document itself holds none of it. Delete that folder to erase the chats. A message you send is typed into the agent’s pane in Rex on this Mac. What happens to it, and to the file it names, then depends on the agent and its service.
+
+Files that agents open from temporary folders are copied into your default folder. **Remove from List** leaves the copy there until you delete it.
+
 ## Web images
 
 Images with web addresses load from their servers by default. Those servers can learn that you opened a document containing their images. Turn off **Load images from the web** in Settings to leave them as links instead.

@@ -144,6 +144,24 @@ Hashbrown stores comments inside the Markdown file itself as hidden HTML comment
 
 **Copy**, **Copy as Markdown**, **Copy Section as Markdown**, PDF export, printing, and Quick Look leave comments out. **File → Export as Markdown Without Comments…** saves a copy of the file without markers or the comments block. Coding agents and scripts can list, answer, and resolve comments from the command line with `hashbrown comments`.
 
+## Files from agents
+
+When a coding agent runs `hashbrown open report.md`, the file opens as a tab in one **From agents** window. The sidebar groups files by the agent that sent them, with a dot beside each one you haven’t read. **Mark Read** (`⌃⌘Return`) closes the tab and keeps the file in the list. If the file changes later, its dot comes back. **Window → From Agents** opens the window again.
+
+A file in a temporary folder is copied to **From agents** in your default folder, so you can still read it after the original is gone. The default folder is `Documents/Hashbrown`. Change it in **Settings → General**.
+
+## Chat with an agent
+
+If you use the Rex terminal, you can write to an agent about the page you’re reading. Choose **View → Chat with Agent**, or click the speech bubbles at the right of the top bar, and pick an agent running in Rex on this Mac. Those working in the file’s folder are listed first.
+
+Type a message and press Return. `⇧Return` starts a new line. Hashbrown saves the page, then types your message and the file’s path into the agent’s pane. It mentions new comments too, so you can comment on the page and press **Send** with the message empty.
+
+The agent’s answers appear beside the page. While the chat is closed, its button shows how many are new. Your message tells the agent how to answer, with `hashbrown chat`. Some agents ask for your permission in their pane before they run it.
+
+Hashbrown types nothing while the agent is waiting for your answer in its pane, or while unsent text is waiting there. It tells you why, and you can copy the message instead.
+
+The chat is kept on this Mac, outside the document. For an HTML file, choose **Source** first.
+
 ## Review files and links
 
 In a Git folder, green bars in the margin mark new blocks, amber bars mark changed blocks, and a red notch marks removed blocks. The toolbar counts changes. **View → Version History** lists committed versions. **View → Compare with Selected Version** (`⌃⌘D`) shows line changes beside the page. The sidebar also marks changed and new files.

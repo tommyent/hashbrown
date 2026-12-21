@@ -303,7 +303,7 @@ final class AgentFilesTests: XCTestCase {
 
     /// Whether an agent runs in the pane now, from Rex's `program_status` and `process` (their replies on 2026-12-17).
     func testAnAgentRunsInThePane() {
-        func agent(_ status: String, _ process: String) -> (family: AgentFamily, blocked: Bool)? {
+        func agent(_ status: String, _ process: String) -> (family: AgentFamily, blocked: Bool, state: String)? {
             AgentPane.agent(status: Data(status.utf8), process: Data(process.utf8))
         }
         let claude = #"{"records":[{"state":"idle","app":"claude-code","effective_app":"claude-code","owner":{"pid":83293,"name":"claude"}}]}"#

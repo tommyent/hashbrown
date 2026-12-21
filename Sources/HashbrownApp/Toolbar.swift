@@ -188,7 +188,7 @@ final class PillButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    var width: CGFloat { title.isEmpty ? 38 : ceil(attributedTitle.size().width) + 44 }
+    var width: CGFloat { title.isEmpty ? 37 : ceil(attributedTitle.size().width) + 44 }
 
     /// The bar's own black or white, whatever look the toolbar gives the view.
     static let ink = NSColor(name: nil) { appearance in

@@ -5439,6 +5439,10 @@ import WebKit
     /// The toolbar's pill: Edit, Markdown Beside the Page and Changes, each by its own name, whatever is on
     /// filled with the theme's primary, and each press going to the page, as the toolbar holds it.
     static func checkViewPill() {
+        // Without Rex, so the pill is the same on every Mac; the chat's button is in checkSendToAgent.
+        let rex = Rex.path
+        Rex.path = nil
+        defer { Rex.path = rex }
         let page = Page("# Notes\n\nWords.\n")
         page.controller.setEditing(false)
         let hosting = NSHostingView(rootView: ViewPillItem(page: page.controller))
@@ -5573,6 +5577,10 @@ import WebKit
         expect(SettingsTab.shown.last == .supporter, "and Settings shows the Supporter tab", "\(SettingsTab.shown)")
         AppState.supporterReady = false
 
+        // With the chat's button, on a Mac without Rex too: the bar at its fullest.
+        let rex = Rex.path
+        Rex.path = "/stand-in/rex"
+        defer { Rex.path = rex }
         let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: "# A page\n\nWords.\n")), fileURL: nil))
         let window = NSWindow(contentRect: NSRect(x: -10000, y: 0, width: 820, height: 600),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
