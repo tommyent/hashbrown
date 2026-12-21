@@ -888,12 +888,17 @@ enum SidebarOpen {
         }
     }
 
+    /// AppKit needs the target of a symbolic link when checking or opening a document.
+    static func documentURL(_ url: URL) -> URL {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true ? url.resolvingSymlinksInPath() : url
+    }
+
     /// A window of its own for a file, with this sidebar: how the From agents window is made. `made` has the
     /// window, or nil when the file didn't open.
     static func openWindow(_ url: URL, sidebar: WindowTabs.Sidebar, made: @escaping (NSWindow?) -> Void = { _ in }) {
         // As `open`: a link to a file is opened as its file, and a file open already comes forward where it is,
         // its window not taken out of its tabs nor made this one (AppKit hands back the open document).
-        let url = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true ? url.resolvingSymlinksInPath() : url
+        let url = documentURL(url)
         if let open = NSDocumentController.shared.document(for: url) {
             open.showWindows()
             return made(nil)
@@ -951,8 +956,7 @@ enum SidebarOpen {
     /// `sidebar` is the new tab's, where the window's may not be known yet (the From agents window just made).
     @discardableResult
     static func open(_ url: URL, from window: NSWindow?, newTab: Bool, replaceNamed: Bool = false, sidebar: WindowTabs.Sidebar? = nil) -> Bool {
-        // A link to a file is opened as its file: AppKit hands a document the link itself, which can't be read.
-        let url = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true ? url.resolvingSymlinksInPath() : url
+        let url = documentURL(url)
         let controller = NSDocumentController.shared
         if let open = controller.document(for: url) {
             open.showWindows()

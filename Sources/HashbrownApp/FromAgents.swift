@@ -159,7 +159,7 @@ final class FromAgents: ObservableObject {
         }
         let files = records.compactMap { record in shown(record).map { (url: $0, unread: isUnreadNow(record)) } }
         guard let newest = files.first else { return false }
-        let closed = files.filter { NSDocumentController.shared.document(for: $0.url) == nil }
+        let closed = files.filter { NSDocumentController.shared.document(for: SidebarOpen.documentURL($0.url)) == nil }
         let unread = closed.filter(\.unread).reversed()
         for file in unread.isEmpty ? [closed.first ?? newest] : Array(unread) { open(file.url) }
         return true

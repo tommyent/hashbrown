@@ -372,6 +372,18 @@ extension AppChecks {
                "shown \(listed), newest \(String(describing: newest?.lastPathComponent)), in the list's window \(String(describing: another?.lastPathComponent))")
         ordinary?.performClose(nil)
         closeAgents()
+        let target = linked.resolvingSymlinksInPath()
+        let linkedOrdinary = make(target, sidebar: nil)
+        agents.arrived(link, from: lead)
+        _ = agents.markRead(link, text: nil)
+        let linkedWasOpenElsewhere = WindowTabs.agentsWindow == nil
+            && NSDocumentController.shared.document(for: linkedOrdinary)?.fileURL == target
+        let listedBesideLink = agents.showWindow()
+        expect(linkedWasOpenElsewhere && listedBesideLink && WindowTabs.agentsWindow != nil,
+               "Window › From Agents, the newest file linked to an ordinary tab, opens the list with another file",
+               "linked tab was open elsewhere \(linkedWasOpenElsewhere), list opened \(WindowTabs.agentsWindow != nil)")
+        linkedOrdinary.performClose(nil)
+        closeAgents()
         agents.reset()
         expect(!agents.hasFiles && WindowTabs.agentsWindow == nil && !agents.showWindow(),
                "with no file from agents and the window closed, the item has nothing to open (it's disabled)")
