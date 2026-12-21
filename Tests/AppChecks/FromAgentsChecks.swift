@@ -582,6 +582,31 @@ extension AppChecks {
         Rex.path = nil
         expect(offeredInPill == true && ViewPill.Shown(page).chat == nil, "without rex on this Mac the pill has no chat button")
         Rex.path = "/stand-in/rex"
+        // Shift-Return in the message box, typed into the panel in a window that's never shown.
+        let hosting = NSHostingView(rootView: AgentChatPanel(page: page, fileURL: renamed).frame(width: 300, height: 400))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = hosting
+        func turn() { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        func box(_ view: NSView) -> NSTextField? { (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(box).first }
+        func key(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                               context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) else { return }
+            NSApp.postEvent(event, atStart: false)
+            while let next = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                if next.type == .keyDown { window.sendEvent(next) } else { NSApp.sendEvent(next) }
+            }
+            turn()
+        }
+        let found = Date().addingTimeInterval(5)
+        while box(hosting) == nil, Date() < found { turn() }
+        if let box = box(hosting) { window.makeFirstResponder(box) }
+        turn()
+        let sentBefore = chats.messages(renamed).count
+        key("a", 0)
+        key("\r", 36, .shift)
+        key("b", 11)
+        expect(chats.drafts[renamed.path] == "a\nb" && chats.messages(renamed).count == sentBefore, "Shift-Return in the message box is a new line, and sends nothing",
+               "draft \(String(describing: chats.drafts[renamed.path])), messages \(sentBefore) then \(chats.messages(renamed).count)")
         expect(AgentChatPanel.styled("[a](file:///Applications/Calculator.app) [b](https://example.com)").runs.compactMap(\.link).map(\.absoluteString) == ["https://example.com"],
                "an answer's link goes to the web, never to a file or another app")
     }

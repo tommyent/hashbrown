@@ -138,13 +138,11 @@ func ancestors(limit: Int = 12) -> [[String]] {
     return found
 }
 
-/// The label of the Rex pane this runs in, from `rex block ls`, which lists every pane of the session. Asked for
-/// two seconds at most: `open` never waits on Rex.
-func paneLabel(_ block: String?) -> String? {
-    guard let block, !block.isEmpty else { return nil }
+/// What `rex` answers. Asked for two seconds at most: `open` never waits on Rex.
+func askRex(_ arguments: [String]) -> Data? {
     let rex = Process()
     rex.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    rex.arguments = ["rex", "block", "ls", "-s", block, "--json"]
+    rex.arguments = ["rex"] + arguments
     let out = Pipe()
     rex.standardOutput = out
     rex.standardError = FileHandle.nullDevice
@@ -161,9 +159,24 @@ func paneLabel(_ block: String?) -> String? {
         rex.terminate()
         return nil
     }
-    guard let listing = try? JSONSerialization.jsonObject(with: box.data) as? [String: Any],
+    return box.data
+}
+
+/// The label of the Rex pane this runs in, from `rex block ls`, which lists every pane of the session.
+func paneLabel(_ block: String?) -> String? {
+    guard let block, !block.isEmpty, let data = askRex(["block", "ls", "-s", block, "--json"]),
+          let listing = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let blocks = listing["blocks"] as? [[String: Any]] else { return nil }
     return blocks.first { $0["block_id"] as? String == block }?["label"] as? String
+}
+
+/// What Hashbrown's chat calls the agent in this pane, so its answers have the name it was picked by.
+func agentName(_ block: String?) -> String? {
+    let label = paneLabel(block)
+    guard let block, !block.isEmpty else { return label }
+    let ask = { askRex(["block", "call", "-s", block, "-b", block, $0]) }
+    guard let status = ask("program_status"), let process = ask("process"), let title = ask("title") else { return label }
+    return AgentPane.listed(pane: block, label: label ?? "", status: status, process: process, title: title)?.name ?? label
 }
 
 final class DataBox: @unchecked Sendable { var data = Data() }
@@ -376,7 +389,7 @@ case "chat":
             exit(1)
         }
         let environment = ProcessInfo.processInfo.environment
-        let sender = AgentSender.detect(from: by, model: nil, paneLabel: paneLabel(environment["REX_BLOCK"]), processes: ancestors(), aiAgent: environment["AI_AGENT"])
+        let sender = AgentSender.detect(from: by, model: nil, paneLabel: agentName(environment["REX_BLOCK"]), processes: ancestors(), aiAgent: environment["AI_AGENT"])
         do { try AgentChat.append(ChatMessage(sender: sender, text: text), to: path) }
         catch { fail("hashbrown chat: couldn't keep the answer: \(error.localizedDescription)") }
         DistributedNotificationCenter.default().postNotificationName(AgentChat.answered, object: path, userInfo: nil, deliverImmediately: true)

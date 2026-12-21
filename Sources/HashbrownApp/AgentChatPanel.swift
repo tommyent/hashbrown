@@ -152,6 +152,7 @@ struct AgentChatPanel: View {
     private var messages: [ChatMessage] { chats.messages(fileURL) }
     private var agent: PaneAgent? { agents?.first { $0.id == pane } }
     private var ink: Color { Color(nsColor: page.theme.ink) }
+    private var primary: Color { Color(nsColor: page.theme.primary) }
     private var waiting: Bool { messages.last.map { $0.sender == nil } ?? false }
 
     var body: some View {
@@ -202,8 +203,10 @@ struct AgentChatPanel: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 30)
-                .background(Capsule().fill(ink.opacity(0.06)))
-                .overlay(Capsule().strokeBorder(ink.opacity(0.18)))
+                // The sidebar's selected row's colours. Circular: off-screen pictures draw a tick at each end of a
+                // continuous capsule's outline.
+                .background(Capsule(style: .circular).fill(primary.opacity(0.2)))
+                .overlay(Capsule(style: .circular).strokeBorder(primary.opacity(0.4)))
                 .contentShape(Capsule())
             }
             .menuStyle(.button)
@@ -271,7 +274,7 @@ struct AgentChatPanel: View {
             words
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(nsColor: page.theme.primary.withAlphaComponent(0.18))))
+                .background(RoundedRectangle(cornerRadius: 18, style: .circular).fill(primary.opacity(0.18)))
                 .help(time)
                 .padding(.leading, 32)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -307,12 +310,18 @@ struct AgentChatPanel: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 // A pill at one line, and as round when it grows.
-                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ink.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .background(RoundedRectangle(cornerRadius: 18, style: .circular).fill(ink.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .circular)
                     .strokeBorder(writing ? Color(nsColor: page.theme.accent) : ink.opacity(0.18)))
                 .contentShape(Rectangle())
                 .onTapGesture { writing = true }
                 .onSubmit { send() }
+                // Shift-Return is a new line: by itself the field takes it for Return.
+                .onKeyPress(keys: [.return], phases: .down) { press in
+                    guard press.modifiers.contains(.shift), let editor = NSApp.currentEvent?.window?.firstResponder as? NSTextView else { return .ignored }
+                    editor.insertNewlineIgnoringFieldEditor(nil)
+                    return .handled
+                }
             HStack {
                 if sending { ProgressView().controlSize(.small) }
                 Spacer()
@@ -331,7 +340,8 @@ struct AgentChatPanel: View {
         draft = chats.drafts[fileURL.path] ?? ""
         pane = chats.pane(fileURL)
         refusal = nil
-        writing = true
+        // Taking the keyboard selects what's in the box, and the next key would replace a draft.
+        writing = draft.isEmpty
         await list()
     }
 
