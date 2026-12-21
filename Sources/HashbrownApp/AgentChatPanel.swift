@@ -86,7 +86,9 @@ final class AgentChats: ObservableObject {
                               path: record.flatMap(FromAgents.shared.shown)?.path ?? file.path, chat: path(file),
                               comments: news ? AgentFiles.openComments(text) : 0,
                               edited: news && record.map { AgentFiles.edited($0, text: text) } == true,
-                              changed: news && last != nil, note: note, command: Self.command)
+                              changed: news && last != nil,
+                              // An agent's own file it knows; of any other, only that its text is new is known.
+                              unread: news && record == nil, note: note, command: Self.command)
     }
 
     /// Saves the page, makes the line from the file as saved, and types it into the pane. Only a message that went is
@@ -108,8 +110,9 @@ final class AgentChats: ObservableObject {
         guard sent == .sent else { return (line, sent) }
         let path = path(file)
         let words = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let asked = AgentFiles.openComments(text) == 0 && FromAgents.shared.record(for: file) == nil ? "Read this page." : "Read my comments and edits."
         do {
-            try AgentChat.append(ChatMessage(text: words.isEmpty ? "Read my comments and edits." : words, pane: recipient.id, mark: AgentChat.mark(text)), to: path)
+            try AgentChat.append(ChatMessage(text: words.isEmpty ? asked : words, pane: recipient.id, mark: AgentChat.mark(text)), to: path)
         } catch {
             return (nil, .refused("It was sent, but Hashbrown couldn’t keep the chat, so no answer can come here: \(error.localizedDescription)"))
         }
@@ -242,7 +245,7 @@ struct AgentChatPanel: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 if messages.isEmpty {
-                    Text("Write to an agent about this page, or press Send to have it read your comments and edits. Its answers come here.")
+                    Text("Write to an agent about this page, or press Send to have it read the page, with your comments and edits. Its answers come here.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(messages) { row($0) }

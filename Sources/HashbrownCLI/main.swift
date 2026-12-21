@@ -377,7 +377,7 @@ case "chat":
     if by != nil && reply == nil { fail("hashbrown chat: --by is used with --reply") }
     if let unknown = arguments.first(where: { $0.hasPrefix("-") }) { fail("hashbrown chat: unknown option “\(unknown)”") }
     guard arguments.count == 1 else { fail(arguments.isEmpty ? "hashbrown chat: which file?" : "hashbrown chat: expected one file") }
-    let path = AgentChat.path(fileURL(arguments[0]))
+    let path = AgentChat.current(AgentChat.path(fileURL(arguments[0])))
     let messages = AgentChat.messages(path)
     if let reply {
         let text = (reply == "-" ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : reply)

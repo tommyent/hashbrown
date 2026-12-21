@@ -356,7 +356,22 @@ extension AppChecks {
         let again = agents.showWindow()
         expect(again && NSDocumentController.shared.documents.count == documentsBefore && WindowTabs.agentsWindow == reopened,
                "with the window open, the item brings it forward and opens nothing more")
-        for window in reopened?.tabGroup?.windows ?? [reopened].compactMap({ $0 }) { window.performClose(nil) }
+        func closeAgents() {
+            for window in windows where WindowTabs.isAgents(window) { window.performClose(nil) }
+            for document in NSDocumentController.shared.documents where agents.record(for: document.fileURL) != nil {
+                NSDocumentController.shared.removeDocument(document)
+            }
+        }
+        closeAgents()
+        // The newest file is open in a window of its own: that one has no list, so the item opens another file.
+        let ordinary = newest.map { make($0, sidebar: nil) }
+        let listed = agents.showWindow()
+        let another = WindowTabs.agentsWindow.flatMap { NSDocumentController.shared.document(for: $0)?.fileURL }
+        expect(listed && ordinary != nil && another != nil && another != newest && !WindowTabs.isAgents(ordinary),
+               "Window › From Agents, its newest file open in an ordinary window, opens the list with another file",
+               "shown \(listed), newest \(String(describing: newest?.lastPathComponent)), in the list's window \(String(describing: another?.lastPathComponent))")
+        ordinary?.performClose(nil)
+        closeAgents()
         agents.reset()
         expect(!agents.hasFiles && WindowTabs.agentsWindow == nil && !agents.showWindow(),
                "with no file from agents and the window closed, the item has nothing to open (it's disabled)")
@@ -573,10 +588,39 @@ extension AppChecks {
         _ = send("Now?", about: own)
         expect(sentLine == "About own notes.md in Hashbrown (\(ownQuoted)): Now? The file changed since my last message, so re-read it." + ownAnswer,
                "a file changed since the last message: the agent is told to read it again", "\(String(describing: sentLine))")
+        // An empty message about a file no agent sent asks for it to be read: once, and again when it has changed.
+        let unsaid = scratch.appendingPathComponent("unsaid.md")
+        try? Data("# Unsaid\n".utf8).write(to: unsaid)
+        let unsaidAnswer = " (I'm reading in Hashbrown, not here. Answer with: \(command) chat \(AgentFiles.shellQuoted(unsaid.path)) --reply '<your answer>')"
+        let please = send(about: unsaid)
+        expect(please.sent == .sent && sentLine == "Please read unsaid.md: \(AgentFiles.shellQuoted(unsaid.path))." + unsaidAnswer
+               && chats.messages(unsaid).map(\.text) == ["Read this page."],
+               "Send with nothing written, about a file no agent sent: the agent is asked to read it", "\(please), sent \(String(describing: sentLine)), kept \(chats.messages(unsaid).map(\.text))")
+        let twice = send(about: unsaid)
+        expect(twice.line == nil && twice.sent != .sent && calls.isEmpty, "and isn't asked again while it's the same", "\(twice), calls \(calls)")
+        try? Data("# Unsaid\n\nMore.\n".utf8).write(to: unsaid)
+        _ = send(about: unsaid)
+        expect(sentLine == "Please read unsaid.md: \(AgentFiles.shellQuoted(unsaid.path)). The file changed since my last message, so re-read it." + unsaidAnswer,
+               "but is once it has changed", "\(String(describing: sentLine))")
         let renamed = scratch.appendingPathComponent("renamed.md")
         try? fm.moveItem(at: own, to: renamed)
         chats.moved(from: own, to: renamed)
         expect(chats.messages(renamed).count == 3 && AgentChat.messages(AgentChat.path(own)).isEmpty, "a renamed file keeps its chat", "\(chats.messages(renamed).count)")
+        // The agent answers at the name it was given, also after a second new name and one back to the first.
+        let second = scratch.appendingPathComponent("renamed twice.md")
+        func rename(_ from: URL, _ to: URL) {
+            try? fm.moveItem(at: from, to: to)
+            chats.moved(from: from, to: to)
+        }
+        let afterOne = AgentChat.current(AgentChat.path(own)) == AgentChat.path(renamed)
+        rename(renamed, second)
+        let afterTwo = [own, renamed].allSatisfy { AgentChat.current(AgentChat.path($0)) == AgentChat.path(second) }
+        rename(second, own)
+        let back = [own, renamed, second].allSatisfy { AgentChat.current(AgentChat.path($0)) == AgentChat.path(own) }
+        rename(own, renamed)
+        let never = AgentChat.path(scratch.appendingPathComponent("never.md"))
+        expect(afterOne && afterTwo && back && AgentChat.current(AgentChat.path(second)) == AgentChat.path(renamed) && AgentChat.current(never) == never,
+               "an answer to a renamed file's old name finds its chat", "one \(afterOne), two \(afterTwo), back \(back)")
 
         // The panel and the pill's button.
         let page = PageController()

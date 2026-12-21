@@ -4,12 +4,14 @@ import XCTest
 /// The chat's rules. What it writes is held in the app checks, which have a home folder of their own.
 final class AgentChatTests: XCTestCase {
     func testTheLineSaysHowToAnswer() {
-        func line(comments: Int = 0, edited: Bool = false, changed: Bool = false, note: String = "", path: String = "/n/plan.md", chat: String = "/n/plan.md") -> String? {
-            AgentChat.line(name: "plan.md", path: path, chat: chat, comments: comments, edited: edited, changed: changed, note: note, command: "/A/hashbrown")
+        func line(comments: Int = 0, edited: Bool = false, changed: Bool = false, unread: Bool = false, note: String = "", path: String = "/n/plan.md", chat: String = "/n/plan.md") -> String? {
+            AgentChat.line(name: "plan.md", path: path, chat: chat, comments: comments, edited: edited, changed: changed, unread: unread, note: note, command: "/A/hashbrown")
         }
         let answer = " (I'm reading in Hashbrown, not here. Answer with: /A/hashbrown chat /n/plan.md --reply '<your answer>')"
         XCTAssertNil(line())
         XCTAssertNil(line(changed: true), "a change alone may be the agent's own: nothing to say")
+        XCTAssertEqual(line(unread: true), "Please read plan.md: /n/plan.md." + answer)
+        XCTAssertEqual(line(unread: true, note: "Why?"), "About plan.md in Hashbrown (/n/plan.md): Why?" + answer)
         XCTAssertEqual(line(note: "Why\nFriday?"), "About plan.md in Hashbrown (/n/plan.md): Why Friday?" + answer)
         XCTAssertEqual(line(changed: true, note: "Now?"), "About plan.md in Hashbrown (/n/plan.md): Now? The file changed since my last message, so re-read it." + answer)
         XCTAssertEqual(line(comments: 1, changed: true),

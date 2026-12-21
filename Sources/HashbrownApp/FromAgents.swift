@@ -148,7 +148,8 @@ final class FromAgents: ObservableObject {
     var hasFiles: Bool { records.contains { stamps[$0.path] != nil } }
 
     /// Window › From Agents: the window brought forward when it's open; else made with the files not read yet as
-    /// its tabs, or, every file read, with the newest one still there, so the list is never out of reach.
+    /// its tabs, or, every file read, with the newest one still there, so the list is never out of reach. A file open
+    /// in another window stays there and makes none; with every one open, the newest comes forward.
     @discardableResult
     func showWindow() -> Bool {
         if let window = WindowTabs.agentsWindow {
@@ -156,9 +157,11 @@ final class FromAgents: ObservableObject {
             NSApp.activate()
             return true
         }
-        if openUnread() > 0 { return true }
-        guard let newest = records.lazy.compactMap(shown).first else { return false }
-        open(newest)
+        let files = records.compactMap { record in shown(record).map { (url: $0, unread: isUnreadNow(record)) } }
+        guard let newest = files.first else { return false }
+        let closed = files.filter { NSDocumentController.shared.document(for: $0.url) == nil }
+        let unread = closed.filter(\.unread).reversed()
+        for file in unread.isEmpty ? [closed.first ?? newest] : Array(unread) { open(file.url) }
         return true
     }
 

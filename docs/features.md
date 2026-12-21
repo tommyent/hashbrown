@@ -154,7 +154,7 @@ A file in a temporary folder is copied to **From agents** in your default folder
 
 If you use the Rex terminal, you can write to an agent about the page you’re reading. Choose **View → Chat with Agent**, or click the speech bubbles at the right of the top bar, and pick an agent running in Rex on this Mac. Those working in the file’s folder are listed first.
 
-Type a message and press Return. `⇧Return` starts a new line. Hashbrown saves the page, then types your message and the file’s path into the agent’s pane. It mentions new comments too, so you can comment on the page and press **Send** with the message empty.
+Type a message and press Return. `⇧Return` starts a new line. Hashbrown saves the page, then types your message and the file’s path into the agent’s pane. It mentions new comments too, so you can comment on the page and press **Send** with the message empty. If there are no comments, **Send** asks the agent to read the page. Nothing is sent when nothing is new to the agent.
 
 The agent’s answers appear beside the page. While the chat is closed, its button shows how many are new. Your message tells the agent how to answer, with `hashbrown chat`. Some agents ask for your permission in their pane before they run it.
 

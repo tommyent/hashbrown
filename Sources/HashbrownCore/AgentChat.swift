@@ -68,10 +68,26 @@ public enum AgentChat {
         }
     }
 
-    /// The chat goes with a file that got another name, unless that one has a chat of its own.
+    /// The chat goes with a file that got another name, unless that one has a chat of its own. The new name is left
+    /// at the old one: the agent still answers there (`current`).
     public static func move(from old: String, to new: String) {
-        guard old != new else { return }
-        try? FileManager.default.moveItem(at: store(old), to: store(new))
+        guard old != new, (try? FileManager.default.moveItem(at: store(old), to: store(new))) != nil else { return }
+        try? Data(new.utf8).write(to: moved(old))
+    }
+
+    private static func moved(_ path: String) -> URL { store(path).deletingPathExtension().appendingPathExtension("moved") }
+
+    /// Where the chat asked for under `path` is now: under the file's new name when it was renamed.
+    /// shortcut: once another file has the old name and a chat of its own, a late answer goes to that one; an id in
+    /// the answer's command would tell them apart.
+    public static func current(_ path: String) -> String {
+        var at = path
+        var seen: Set<String> = []
+        while !FileManager.default.fileExists(atPath: store(at).path) {
+            guard seen.insert(at).inserted, let next = try? String(contentsOf: moved(at), encoding: .utf8) else { return path }
+            at = next
+        }
+        return at
     }
 
     /// A file's text, comments and all, as a short hash: whether anything is new since the last message.
@@ -79,11 +95,13 @@ public enum AgentChat {
 
     /// The one line typed into the agent's pane: what's new on the file and the person's words
     /// (`AgentFiles.sendLine`), then how to answer. `path` is the file the agent can read, `chat` the one the chat is
-    /// kept under, `changed` that the text isn't what it was at the last message. `command` is `hashbrown` as the
+    /// kept under, `changed` that the text isn't what it was at the last message, `unread` that the agent hasn't been
+    /// told of the text as it is: with nothing else to say, it's asked to read it. `command` is `hashbrown` as the
     /// agent's shell finds it. Nil when there's nothing to say.
     public static func line(name: String, path: String, chat: String, comments: Int, edited: Bool, changed: Bool,
-                            note: String, command: String) -> String? {
-        guard let said = AgentFiles.sendLine(name: name, path: path, comments: comments, edited: edited, note: note, command: command) else { return nil }
+                            unread: Bool = false, note: String, command: String) -> String? {
+        guard let said = AgentFiles.sendLine(name: name, path: path, comments: comments, edited: edited, note: note, command: command)
+                ?? (unread ? AgentFiles.oneLine("Please read \(name): \(AgentFiles.shellQuoted(path)).") : nil) else { return nil }
         // Said by the other two already. Who changed it isn't known here: it may have been the agent.
         let reread = changed && comments == 0 && !edited ? " The file changed since my last message, so re-read it." : ""
         return said + reread + " (I'm reading in Hashbrown, not here. Answer with: \(command) chat \(AgentFiles.shellQuoted(chat)) --reply '<your answer>')"
