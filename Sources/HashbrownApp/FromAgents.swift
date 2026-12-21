@@ -420,14 +420,13 @@ private struct ListWindowMark: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
-/// Over a page of the From agents window: who sent it, Send to Agent (when it came from a Rex pane and Rex is
+/// Over a page of the From agents window: who sent it, Chat with Agent (when it came from a Rex pane and Rex is
 /// here), and Mark Read, which closes its tab.
 struct AgentStrip: View {
     @ObservedObject private var agents = FromAgents.shared
     @ObservedObject var page: PageController
     let current: URL?
     @State private var message: String?
-    @State private var sending = false
 
     var body: some View {
         if let current, let record = agents.record(for: current) {
@@ -441,13 +440,10 @@ struct AgentStrip: View {
                 }
                 Spacer(minLength: 0)
                 if FromAgents.canSend(record) {
-                    Button { sending = true } label: {
-                        Label("Send to Agent…", systemImage: "paperplane")
+                    Button { page.toggleChat() } label: {
+                        Label("Chat with Agent", systemImage: "bubble.left.and.bubble.right")
                     }
-                    .help("Tell \(record.sender.name), in its Rex pane, about your comments and edits")
-                    .popover(isPresented: $sending, arrowEdge: .bottom) {
-                        SendToAgent(record: record, page: page)
-                    }
+                    .help("Tell \(record.sender.name), in its Rex pane, about your comments and edits, and read its answers here")
                 }
                 if unread {
                     Button {
@@ -475,7 +471,7 @@ struct AgentStrip: View {
     }
 }
 
-/// The `rex` command, for Send to Agent. An app has no shell's PATH, so it's looked for where Rex puts it, never
+/// The `rex` command, for the chat with an agent. An app has no shell's PATH, so it's looked for where Rex puts it, never
 /// where a link says: a `hashbrown://` link can come from any page. Each run has a time limit, never starts a Rex
 /// server, and gets only HOME, which is all `rex` needs to find the running server's socket.
 enum Rex {
@@ -486,7 +482,7 @@ enum Rex {
         "/opt/homebrew/bin/rex",
         "/usr/local/bin/rex",
     ]
-    /// The `rex` found at launch, if any: without one there's no Send to Agent. The checks put a stand-in here.
+    /// The `rex` found at launch, if any: without one there's no chat. The checks put a stand-in here.
     nonisolated(unsafe) static var path: String? = places.first { FileManager.default.isExecutableFile(atPath: $0) }
     /// Runs `rex`; nil when it couldn't run or didn't finish within its time. The checks put a stand-in here.
     nonisolated(unsafe) static var run: ([String]) async -> (status: Int32, out: Data)? = { await execute($0) }
@@ -526,83 +522,83 @@ enum Rex {
         await run(["block", "call", "-s", pane, "-b", pane, method] + (arguments.map { [$0] } ?? []))
     }
 
-    /// The pane's label as Rex has it now: where Send to Agent types, shown before it does.
-    static func label(_ pane: String) async -> String? {
-        guard let reply = await run(["block", "ls", "-s", pane, "--json"]), reply.status == 0,
-              let listing = (try? JSONSerialization.jsonObject(with: reply.out)) as? [String: Any],
-              let blocks = listing["blocks"] as? [[String: Any]] else { return nil }
-        return blocks.first { $0["block_id"] as? String == pane }?["label"] as? String
+    /// The agents running in this Mac's panes, in Rex's order. Nil when Rex didn't answer.
+    static func agents() async -> [PaneAgent]? {
+        guard let listing = await run(["ls", "--json"]), listing.status == 0 else { return nil }
+        var panes: [(pane: String, label: String)] = []
+        for session in AgentPane.sessions(listing.out) {
+            if let blocks = await run(["block", "ls", "-s", session, "--json"]), blocks.status == 0 { panes += AgentPane.terminals(blocks.out) }
+        }
+        return await withTaskGroup(of: (Int, PaneAgent?).self) { group in
+            for (index, pane) in panes.enumerated() {
+                group.addTask {
+                    guard let status = await call(pane.pane, "program_status"), status.status == 0,
+                          let process = await call(pane.pane, "process"), process.status == 0,
+                          AgentPane.agent(status: status.out, process: process.out) != nil else { return (index, nil) }
+                    let title = await call(pane.pane, "title")
+                    return (index, AgentPane.listed(pane: pane.pane, label: pane.label, status: status.out, process: process.out, title: title?.out ?? Data()))
+                }
+            }
+            var found: [(Int, PaneAgent)] = []
+            for await (index, agent) in group { if let agent { found.append((index, agent)) } }
+            return found.sorted { $0.0 < $1.0 }.map(\.1)
+        }
     }
-}
 
-private final class RexOutput: @unchecked Sendable { var data = Data() }
+    /// What an agent is doing now; nil when none runs in the pane, or Rex didn't say.
+    static func state(_ pane: String) async -> String? {
+        guard let status = await call(pane, "program_status"), status.status == 0,
+              let process = await call(pane, "process"), process.status == 0 else { return nil }
+        return AgentPane.agent(status: status.out, process: process.out)?.state
+    }
 
-extension FromAgents {
-    /// What Send to Agent did: sent, or why it didn't type.
+    /// What became of a line: sent, or why it wasn't typed.
     enum Sent: Equatable {
         case sent
         case refused(String)
     }
 
-    /// Whether a file's strip offers Send to Agent: `rex` is on this Mac and the file came from a Rex pane.
-    static func canSend(_ record: AgentRecord) -> Bool { Rex.path != nil && record.pane != nil }
-
-    /// The line for a file as its text stands: the agent's name for it, the file it can read (the copy once the
-    /// original is gone), its open comments, whether it was edited, and the person's own words.
-    func line(for record: AgentRecord, text: String, note: String) -> String? {
-        let current = records.first { $0.path == record.path } ?? record
-        let path = shown(current)?.path ?? current.path
-        return AgentFiles.sendLine(name: URL(fileURLWithPath: current.path).lastPathComponent, path: path,
-                                   comments: AgentFiles.openComments(text), edited: AgentFiles.edited(current, text: text), note: note)
-    }
-
-    /// Send to Agent: saves the page, makes the line from the file as saved, asks Rex whether the pane is still
-    /// there with an agent in it, not waiting on a question and with nothing typed in its input, and only then
-    /// submits the line there (`rex send --submit`: one paste and Enter). Returns the line, to copy when it wasn't sent.
-    func send(_ record: AgentRecord, document: NSDocument?, note: String) async -> (line: String?, sent: Sent) {
-        if let document, document.isDocumentEdited, let url = document.fileURL, let type = document.fileType {
-            let error: Error? = await withCheckedContinuation { done in
-                document.save(to: url, ofType: type, for: .saveOperation) { done.resume(returning: $0) }
-            }
-            if let error { return (nil, .refused("The file couldn’t be saved: \(error.localizedDescription)")) }
-        }
-        guard let shown = shown(record), let data = try? Data(contentsOf: shown) else {
-            return (nil, .refused("This file isn’t on disk any more."))
-        }
-        guard let line = line(for: record, text: FilePrep.decode(data), note: note) else {
-            return (nil, .refused("There’s nothing to send: no comments, no edits, and no words of your own."))
-        }
-        guard let pane = record.pane, Rex.path != nil else { return (line, .refused("Rex isn’t on this Mac.")) }
-        guard let status = await Rex.call(pane, "program_status") else { return (line, .refused("Rex didn’t answer.")) }
+    /// Types a line into an agent's pane and submits it (`rex send --submit`: one paste and Enter), only once Rex has
+    /// said that the pane is there, an agent runs in it, it isn't waiting on a question and its input is empty.
+    static func submit(_ line: String, to pane: String) async -> Sent {
+        guard path != nil else { return .refused("Rex isn’t on this Mac.") }
+        guard let status = await call(pane, "program_status") else { return .refused("Rex didn’t answer.") }
         // Rex's own exit for a block it can't find.
-        if status.status == 3 { return (line, .refused("The agent’s pane is gone.")) }
-        guard status.status == 0, let process = await Rex.call(pane, "process"), process.status == 0 else {
-            return (line, .refused("Rex couldn’t reach the agent’s pane."))
+        if status.status == 3 { return .refused("The agent’s pane is gone.") }
+        guard status.status == 0, let process = await call(pane, "process"), process.status == 0 else {
+            return .refused("Rex couldn’t reach the agent’s pane.")
         }
         guard let agent = AgentPane.agent(status: status.out, process: process.out) else {
-            return (line, .refused("No agent runs in that pane now."))
+            return .refused("No agent runs in that pane now.")
         }
-        if agent.blocked { return (line, .refused("The agent is waiting on an answer in its pane. Answer it there first.")) }
-        guard let upTo = await Rex.call(pane, "format", #"{"area":{"from":{"tag":"active","x":0,"y":0},"to":"cursor"}}"#),
-              let screen = await Rex.call(pane, "format", #"{"area":{"from":{"tag":"active","x":0,"y":0}},"format":"vt"}"#),
-              let cursor = Self.content(upTo), let rows = Self.content(screen) else {
-            return (line, .refused("Rex couldn’t read the agent’s screen."))
+        if agent.blocked { return .refused("The agent is waiting on an answer in its pane. Answer it there first.") }
+        guard let upTo = await call(pane, "format", #"{"area":{"from":{"tag":"active","x":0,"y":0},"to":"cursor"}}"#),
+              let screen = await call(pane, "format", #"{"area":{"from":{"tag":"active","x":0,"y":0}},"format":"vt"}"#),
+              let cursor = content(upTo), let rows = content(screen) else {
+            return .refused("Rex couldn’t read the agent’s screen.")
         }
         switch AgentPane.inputIsEmpty(upToCursor: cursor, screen: rows) {
-        case nil: return (line, .refused("Hashbrown couldn’t find the agent’s input box, so it typed nothing."))
-        case false?: return (line, .refused("There’s text waiting in the agent’s input. Send or clear it there, then try again."))
+        case nil: return .refused("Hashbrown couldn’t find the agent’s input box, so it typed nothing.")
+        case false?: return .refused("There’s text waiting in the agent’s input. Send or clear it there, then try again.")
         case true?: break
         }
-        guard let sent = await Rex.run(["send", "--submit", "-s", pane, "-b", pane, "--", line]), sent.status == 0 else {
-            return (line, .refused("Rex couldn’t send the line."))
+        guard let sent = await run(["send", "--submit", "-s", pane, "-b", pane, "--", line]), sent.status == 0 else {
+            return .refused("Rex couldn’t send the line.")
         }
-        return (line, .sent)
+        return .sent
     }
 
     private static func content(_ reply: (status: Int32, out: Data)) -> String? {
         guard reply.status == 0 else { return nil }
         return ((try? JSONSerialization.jsonObject(with: reply.out)) as? [String: Any])?["content"] as? String
     }
+}
+
+private final class RexOutput: @unchecked Sendable { var data = Data() }
+
+extension FromAgents {
+    /// Whether a file's strip offers the chat: `rex` is on this Mac and the file came from a Rex pane.
+    static func canSend(_ record: AgentRecord) -> Bool { Rex.path != nil && record.pane != nil }
 }
 
 extension NSDocument {
@@ -626,71 +622,6 @@ extension NSDocument {
                 }
             }
             completionHandler(error)
-        }
-    }
-}
-
-/// Send to Agent's popover: where the line goes, a line of the person's own, the line as it will be sent, and
-/// what happened. Nothing is typed in the pane unless an agent runs there with an empty input.
-struct SendToAgent: View {
-    let record: AgentRecord
-    @ObservedObject var page: PageController
-    @Environment(\.dismiss) private var dismiss
-    @State private var note = ""
-    @State private var label: String?
-    @State private var busy = false
-    @State private var result: (line: String?, sent: FromAgents.Sent)?
-
-    var body: some View {
-        let line = FromAgents.shared.line(for: record, text: page.rawText, note: note)
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Send to Agent").font(.headline)
-            Text("To \(label ?? record.sender.name), in its Rex pane").foregroundStyle(.secondary)
-            TextField("A line of your own (optional)", text: $note)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { if line != nil, !busy, result?.sent != .sent { send() } }
-            Text(line ?? "Nothing to send yet: no comments, no edits, no words of your own.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            if let result {
-                switch result.sent {
-                case .sent:
-                    Label("Sent.", systemImage: "checkmark.circle").foregroundStyle(.green)
-                case .refused(let why):
-                    Label(why, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
-                    if let refused = result.line {
-                        Button("Copy Line") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(refused, forType: .string)
-                        }
-                    }
-                }
-            }
-            HStack {
-                if busy { ProgressView().controlSize(.small) }
-                Spacer()
-                if result?.sent == .sent {
-                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-                } else {
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button("Send") { send() }.keyboardShortcut(.defaultAction).disabled(line == nil || busy)
-                }
-            }
-        }
-        .padding(16)
-        .frame(width: 420)
-        .task { if let pane = record.pane { label = await Rex.label(pane) } }
-    }
-
-    private func send() {
-        busy = true
-        result = nil
-        let document = page.windowDocument
-        Task {
-            result = await FromAgents.shared.send(record, document: document, note: note)
-            busy = false
         }
     }
 }

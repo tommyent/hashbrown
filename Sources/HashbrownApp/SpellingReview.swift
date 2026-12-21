@@ -10,6 +10,7 @@ extension PageController {
         if showSource { toggleSource() }
         if showDiff { toggleDiff() }
         setEditing(true)
+        showChat = false
         showSpellingReview = true
     }
 }

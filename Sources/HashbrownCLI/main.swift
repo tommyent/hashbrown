@@ -18,6 +18,8 @@ hashbrown: Markdown for the Mac, from the command line
   hashbrown comments <file> [--json]           List comments in a file, answer one, or resolve it
                      [--reply <ID> <text> [--by <name>]]
                      [--resolve <ID>]
+  hashbrown chat <file> [--json]               Read the chat about a file, or answer the person in Hashbrown;
+                 [--reply <text> [--by <name>]] --reply - reads the answer from standard input
   hashbrown pdf <file> [-o <out.pdf>]          Export a file as a PDF
   hashbrown html <file> [-o <out.html>]        Export Markdown to a new HTML file
   hashbrown workspaces [--json]                List the workspaces saved in Hashbrown: names, folders, hidden folders
@@ -205,7 +207,7 @@ case "open":
     let environment = ProcessInfo.processInfo.environment
     let sender = AgentSender.detect(from: from, model: model, paneLabel: paneLabel(environment["REX_BLOCK"]),
                                     processes: ancestors(), aiAgent: environment["AI_AGENT"])
-    // The pane goes with the file, for Send to Agent.
+    // The pane goes with the file, for the chat about it.
     guard let link = OpenLink.url(path: file.path, heading: heading, line: line, sender: sender, pane: environment["REX_BLOCK"]) else { fail("hashbrown open: can't make a link to \(file.path)") }
     if printLink {
         print(link.absoluteString)
@@ -353,6 +355,39 @@ case "comments":
                     print("  \(entry.author) · \(entry.date) · \(body)")
                 }
             }
+        }
+    }
+
+case "chat":
+    let reply = flag("--reply", value: true)
+    let by = flag("--by", value: true)
+    if by != nil && reply == nil { fail("hashbrown chat: --by is used with --reply") }
+    if let unknown = arguments.first(where: { $0.hasPrefix("-") }) { fail("hashbrown chat: unknown option “\(unknown)”") }
+    guard arguments.count == 1 else { fail(arguments.isEmpty ? "hashbrown chat: which file?" : "hashbrown chat: expected one file") }
+    let path = AgentChat.path(fileURL(arguments[0]))
+    let messages = AgentChat.messages(path)
+    if let reply {
+        let text = (reply == "-" ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : reply)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { fail("hashbrown chat: the answer is empty") }
+        // An answer to a file nobody asked about would never be read: a mistyped path is said, not kept.
+        guard !messages.isEmpty else {
+            FileHandle.standardError.write(Data("hashbrown chat: no chat about \(path)\n".utf8))
+            exit(1)
+        }
+        let environment = ProcessInfo.processInfo.environment
+        let sender = AgentSender.detect(from: by, model: nil, paneLabel: paneLabel(environment["REX_BLOCK"]), processes: ancestors(), aiAgent: environment["AI_AGENT"])
+        do { try AgentChat.append(ChatMessage(sender: sender, text: text), to: path) }
+        catch { fail("hashbrown chat: couldn't keep the answer: \(error.localizedDescription)") }
+        DistributedNotificationCenter.default().postNotificationName(AgentChat.answered, object: path, userInfo: nil, deliverImmediately: true)
+        if json { printJSON(["action": "reply", "author": sender.name, "file": path]) } else { print("Answered in Hashbrown, in the chat about \(path)") }
+    } else if json {
+        printJSON(messages.map { ["author": $0.sender?.name ?? "person", "date": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: $0.date)), "text": $0.text] })
+    } else if messages.isEmpty {
+        print("No chat about \(path).")
+    } else {
+        for message in messages {
+            print("\(message.sender?.name ?? "person") · \(ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: message.date))) · \(message.text.replacingOccurrences(of: "\n", with: "\n    "))")
         }
     }
 

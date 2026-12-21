@@ -370,6 +370,10 @@ final class Palette: ObservableObject {
         if page.canCommentSelection {
             rows.append(Row(id: "comment", symbol: "bubble.left", title: "Comment…", key: "⇧⌘M", run: closing { page.openCommentComposer() }))
         }
+        if Rex.path != nil, page.canChat {
+            rows.append(Row(id: "chat", symbol: "bubble.left.and.bubble.right", title: "Chat with Agent", keywords: "rex send message claude codex",
+                            run: closing { page.toggleChat() }))
+        }
         if page.canCompare {
             let git = page.localReview == nil
             rows.append(Row(id: "changes", symbol: "clock.arrow.circlepath", title: git ? "Version History" : "Local History",

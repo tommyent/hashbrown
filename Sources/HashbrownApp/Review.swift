@@ -314,6 +314,7 @@ extension PageController {
         guard kind == .markdown, canCompare else { return }
         showHistory.toggle()
         if showHistory {
+            showChat = false
             setEditing(false)
             showDiff = false
             showSource = false

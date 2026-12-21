@@ -65,14 +65,20 @@ final class ViewPill: NSView {
         var changeCount = 0
         var tracked = false
         var localReview: String?
+        /// The chat with an agent, whether it shows: nil without Rex on this Mac, and the pill has no button for it.
+        var chat: Bool?
+        var chatAllowed = true
+        /// Answers not seen yet.
+        var chatUnread = 0
         /// The colour of an icon that's on.
         var ink: NSColor = .controlAccentColor
     }
 
-    let edit = PillButton(), source = PillButton(), changes = PillButton()
+    let edit = PillButton(), source = PillButton(), changes = PillButton(), chat = PillButton()
     var onEdit: () -> Void = {}
     var onSource: () -> Void = {}
     var onChanges: () -> Void = {}
+    var onChat: () -> Void = {}
     private(set) var shown = Shown()
     private let explaining = NSPopover()
     /// The height of the system's toolbar capsules, as the spot's (`SupporterPill`).
@@ -80,7 +86,7 @@ final class ViewPill: NSView {
 
     init() {
         super.init(frame: .zero)
-        for (button, action) in [(edit, #selector(editPressed)), (source, #selector(sourcePressed)), (changes, #selector(changesPressed))] {
+        for (button, action) in [(edit, #selector(editPressed)), (source, #selector(sourcePressed)), (changes, #selector(changesPressed)), (chat, #selector(chatPressed))] {
             button.target = self
             button.action = action
             addSubview(button)
@@ -114,11 +120,16 @@ final class ViewPill: NSView {
         changes.show(symbol: "plusminus", title: next.changeCount == 0 ? nil : "\(next.changeCount)",
                      name: next.changeCount == 0 ? "Changes" : "\(next.changeCount) Changed", lit: next.changes, next)
         changes.toolTip = next.localReview != nil ? "Show local history" : (next.tracked ? "Show version history" : "No version to compare with")
+        chat.isHidden = next.chat == nil
+        chat.isEnabled = next.chatAllowed
+        chat.show(symbol: "bubble.left.and.bubble.right", title: next.chatUnread == 0 ? nil : "\(next.chatUnread)",
+                  name: next.chatUnread == 0 ? "Chat with Agent" : "Chat with Agent, \(next.chatUnread) New", lit: next.chat == true || next.chatUnread > 0, next)
+        chat.toolTip = next.chatAllowed ? "Chat about this file with an agent in Rex" : "Choose Source to chat about an HTML file"
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
 
-    private var buttons: [PillButton] { [edit, source, changes] }
+    private var buttons: [PillButton] { [edit, source, changes] + (shown.chat == nil ? [] : [chat]) }
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: buttons.reduce(4) { $0 + $1.width }, height: Self.height)
@@ -156,6 +167,11 @@ final class ViewPill: NSView {
     @objc private func changesPressed() {
         changes.state = changes.lit ? .on : .off
         onChanges()
+    }
+
+    @objc private func chatPressed() {
+        chat.state = chat.lit ? .on : .off
+        onChat()
     }
 }
 
@@ -197,6 +213,9 @@ final class PillButton: NSButton {
 /// The pill in the toolbar, kept to the page's state.
 struct ViewPillItem: NSViewRepresentable {
     @ObservedObject var page: PageController
+    @ObservedObject private var chats = AgentChats.shared
+
+    init(page: PageController) { self.page = page }
 
     func makeNSView(context: Context) -> ViewPill { ViewPill() }
 
@@ -205,6 +224,7 @@ struct ViewPillItem: NSViewRepresentable {
         pill.onEdit = { page.setEditing(!page.editing) }
         pill.onSource = { page.toggleSource() }
         pill.onChanges = { page.toggleChangesView() }
+        pill.onChat = { page.toggleChat() }
         let next = ViewPill.Shown(page)
         if next != pill.shown { pill.show(next) }
     }
@@ -214,6 +234,7 @@ extension ViewPill.Shown {
     @MainActor init(_ page: PageController) {
         self.init(editing: page.editing, readOnly: page.readOnlyReason, source: page.showSource, sourceAllowed: page.kind == .markdown,
                   changes: page.showingChanges, changeCount: page.changeCount, tracked: page.tracked,
-                  localReview: page.localReview, ink: BarWash.lit(page.theme))
+                  localReview: page.localReview, chat: Rex.path == nil ? nil : page.showChat, chatAllowed: page.canChat,
+                  chatUnread: AgentChats.shared.unread(page.fileURL), ink: BarWash.lit(page.theme))
     }
 }

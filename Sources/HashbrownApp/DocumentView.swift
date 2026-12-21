@@ -208,11 +208,12 @@ struct DocumentView: View {
             if let fileURL {
                 ReadRecord.mark(fileURL)
                 FromAgents.shared.seen(fileURL, text: document.text)
+                AgentChats.shared.load(fileURL)
             }
         }
         // A pane beside the page in a window too narrow for it and the sidebar too: the sidebar goes, not the page,
         // which was left a sliver (240 points of an 820-point window).
-        .onChange(of: page.showSource || page.showDiff || page.showHistory || page.showSpellingReview) { _, beside in
+        .onChange(of: page.showSource || page.showDiff || page.showHistory || page.showSpellingReview || page.showChat) { _, beside in
             if beside, showsSidebar, width < DocumentView.roomForTwoPanes { showsSidebar = false }
         }
         .onChange(of: workspace) { old, new in
@@ -279,6 +280,9 @@ struct DocumentView: View {
             NotificationCenter.default.post(name: Anchors.arrived, object: nil)
         }
     }
+
+    /// One panel at the page's right at a time: the chat, the spelling review or the history.
+    private var hasSidePanel: Bool { page.showChat || page.showSpellingReview || (page.showHistory && page.kind == .markdown) }
 
     private var documentStack: some View {
         VStack(spacing: 0) {
@@ -366,18 +370,20 @@ struct DocumentView: View {
                                 PaneDivider(width: pane, theme: page.theme) { besideShare = $0 / max(1, room) }
                                     .frame(width: PaneDivider.thickness)
                             }
-                            pageView.frame(minWidth: page.showSpellingReview || (page.showHistory && page.kind == .markdown) ? 0 : nil)
+                            pageView.frame(minWidth: hasSidePanel ? 0 : nil)
                             // With a divider of the app's own too. The system's split view reached up over the
                             // top bar, which ends where the system's toolbar would, and took the pointer from the
                             // tabs: no hover, no drag (seen on macOS 26.7).
-                            if page.showSpellingReview || (page.showHistory && page.kind == .markdown) {
+                            if hasSidePanel {
                                 // The divider counts its pane from the left, and this pane is at the right: less than nothing.
                                 let width = min(historyWidth, max(240, row.size.width - 220))
                                 PaneDivider(width: -width, theme: page.theme, ground: page.theme.paper) { historyWidth = min(max(-$0, 260), 380) }
                                     .frame(width: PaneDivider.thickness)
                                     .overlay { Rectangle().fill(Color(nsColor: page.theme.rule)).frame(width: 1).allowsHitTesting(false) }
                                 Group {
-                                    if page.showSpellingReview {
+                                    if page.showChat {
+                                        AgentChatPanel(page: page, fileURL: fileURL)
+                                    } else if page.showSpellingReview {
                                         SpellingReviewPanel(page: page)
                                     } else if let history = page.localHistory {
                                         LocalHistoryPanel(page: page, history: history)
@@ -412,7 +418,7 @@ struct DocumentView: View {
     /// How wide the pane beside the page is in `room` (the row without the divider): its share, never under 240
     /// points, and leaving the page 240 (with the history beside it, the 620 the two need).
     private func besideWidth(in room: CGFloat) -> CGFloat {
-        max(240, min(besideShare * room, room - (page.showHistory ? 620 : 240))).rounded()
+        max(240, min(besideShare * room, room - (page.showHistory || page.showChat ? 620 : 240))).rounded()
     }
 
     private var pageView: some View {
@@ -822,6 +828,7 @@ private struct DocumentChrome: ViewModifier {
                 if let fileURL {
                     ReadRecord.mark(fileURL)
                     FromAgents.shared.seen(fileURL, text: document.text)
+                    AgentChats.shared.load(fileURL)
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrollToPendingAnchor() }
             }

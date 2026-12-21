@@ -110,7 +110,7 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public var read: Double?
     /// The name Hashbrown shows for it, given with Rename Tab; the agent's file keeps its own.
     public var name: String?
-    /// The Rex pane it was sent from (`REX_BLOCK`), which Send to Agent types into.
+    /// The Rex pane it was sent from (`REX_BLOCK`), which the chat about it types into.
     public var pane: String?
     /// The text as someone other than Hashbrown last wrote it, without its comments (`AgentFiles.fingerprint`).
     public var written: String?
@@ -225,13 +225,17 @@ public enum AgentFiles {
         return order.map { (files[$0]![0].sender, files[$0]!) }
     }
 
-    // MARK: Send to Agent
+    // MARK: Sending to an agent
 
     /// The text without its comments, as a short hash: what "edited" compares. A comment's markers, its lines and
     /// the `<span></span>` put before a marker that starts a line are left out, so adding comments is no edit.
     public static func fingerprint(_ text: String) -> String {
         let clean = MarkdownComments.strippingComments(from: text).replacingOccurrences(of: "<span></span>", with: "")
-        return SHA256.hash(data: Data(clean.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return digest(clean)
+    }
+
+    static func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
     /// The record once Hashbrown has read its file from disk: unless the file has the date Hashbrown's own last
@@ -253,13 +257,14 @@ public enum AgentFiles {
         MarkdownComments.comments(in: text).filter { $0.hasMarkers && $0.hasEntries }.count
     }
 
-    /// The one line Send to Agent submits in the agent's pane: what was left on the file and how to read it, then
+    /// The line submitted in the agent's pane, before how to answer it (`AgentChat.line`): what was left on the file and how to read it, then
     /// the person's own words. `name` is the agent's name for the file; `path` the file it can read. Nil when
     /// there's nothing to say. Never more than one line: a line break would submit what came before it.
-    public static func sendLine(name: String, path: String, comments: Int, edited: Bool, note: String?) -> String? {
+    /// `command` is `hashbrown` as the agent's shell finds it.
+    public static func sendLine(name: String, path: String, comments: Int, edited: Bool, note: String?, command: String = "hashbrown") -> String? {
         let note = note.map(oneLine).flatMap { $0.isEmpty ? nil : $0 }
         let name = oneLine(name)
-        let read = "`hashbrown comments \(shellQuoted(path)) --json`"
+        let read = "`\(command) comments \(shellQuoted(path)) --json`"
         let said: String?
         switch (comments, edited) {
         case (0, false): said = note == nil ? nil : "About \(name) in Hashbrown (\(shellQuoted(path))):"

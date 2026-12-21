@@ -149,6 +149,8 @@ final class PageController: ObservableObject {
     @Published var diff: [DiffLine] = []
     @Published var showHistory = false
     @Published var showSpellingReview = false
+    /// The chat about this file with an agent in a Rex pane (AgentChatPanel.swift).
+    @Published var showChat = false
     @Published var historyCommits: [GitCommit] = []
     @Published var historyLoading = false
     /// The version picked in the history, whose text may still be on its way.

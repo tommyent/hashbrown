@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a Rex pane says about the agent in it, read from Rex's replies, for Send to Agent: whether an agent runs
+/// What a Rex pane says about the agent in it, read from Rex's replies, for the chat: whether an agent runs
 /// there now, whether it waits on a question, and whether its input box is empty. Rex has no method for the input
 /// box, so it's read off the screen; when the screen doesn't say, the answer is nil and nothing is typed.
 public enum AgentPane {
@@ -8,18 +8,46 @@ public enum AgentPane {
     /// (OSC 7501) whose owner is the pane's foreground process, or else a foreground program named as an agent.
     /// A record alone isn't enough: `done` and `error` records outlive the program, and `idle` ones may.
     /// `blocked`: it waits on the person (a permission, a question), where typed words would answer it.
-    public static func agent(status: Data, process: Data) -> (family: AgentFamily, blocked: Bool)? {
+    public static func agent(status: Data, process: Data) -> (family: AgentFamily, blocked: Bool, state: String)? {
         let records = (json(status)?["records"] as? [[String: Any]]) ?? []
         guard let foreground = json(process)?["foreground"] as? [String: Any] else { return nil }
         let pid = (foreground["pid"] as? NSNumber)?.intValue
         for record in records {
             guard let family = AgentFamily.named(in: record["app"] as? String),
                   let owner = (record["owner"] as? [String: Any])?["pid"] as? NSNumber, owner.intValue == pid else { continue }
-            return (family, record["state"] as? String == "blocked")
+            let state = record["state"] as? String ?? "idle"
+            return (family, state == "blocked", state)
         }
         // Grok's program is `agent-host-…`, run as `grok`.
         let names = ["argv0", "name", "invoked_path"].compactMap { foreground[$0] as? String }
-        return names.lazy.compactMap { AgentFamily.program($0.hasPrefix("-") ? String($0.dropFirst()) : $0) }.first.map { ($0, false) }
+        return names.lazy.compactMap { AgentFamily.program($0.hasPrefix("-") ? String($0.dropFirst()) : $0) }.first.map { ($0, false, "idle") }
+    }
+
+    /// The sessions of `rex ls --json`.
+    public static func sessions(_ listing: Data) -> [String] {
+        (json(listing)?["sessions"] as? [[String: Any]] ?? []).compactMap { $0["session_id"] as? String }
+    }
+
+    /// The terminal panes of `rex block ls --json`, with their labels.
+    public static func terminals(_ listing: Data) -> [(pane: String, label: String)] {
+        (json(listing)?["blocks"] as? [[String: Any]] ?? []).compactMap { block in
+            guard let pane = block["block_id"] as? String, (block["flavor"] as? String)?.hasPrefix("com.superlogical.terminal") == true else { return nil }
+            return (pane, block["label"] as? String ?? "")
+        }
+    }
+
+    /// The agent in a pane, for the list of them; nil when none runs there. Titles start with a spinner's frame in
+    /// some agents, and say only the program's name in others.
+    public static func listed(pane: String, label: String, status: Data, process: Data, title: Data) -> PaneAgent? {
+        guard let agent = agent(status: status, process: process) else { return nil }
+        let foreground = json(process)?["foreground"] as? [String: Any]
+        let folder = foreground?["cwd"] as? String ?? ""
+        let titled = String((json(title)?["title"] as? String ?? "").drop { blank($0) || "✳✻✽✶✢·*".contains($0) })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let programs = [foreground?["name"] as? String, foreground?["argv0"] as? String].compactMap { $0?.lowercased() }
+        let title = AgentFamily.program(titled) != nil || programs.contains(titled.lowercased()) || titled == "Claude Code" ? "" : titled
+        let name = [title, label.lowercased() == "shell" ? "" : label, (folder as NSString).lastPathComponent].first { !$0.isEmpty }
+        return PaneAgent(id: pane, name: name ?? agent.family.rawValue.capitalized, family: agent.family, state: agent.state, folder: folder)
     }
 
     /// Whether the agent's input box is empty, from the live screen up to the cursor (`format`, text) and the live

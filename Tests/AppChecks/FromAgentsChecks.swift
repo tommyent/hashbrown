@@ -414,20 +414,24 @@ extension AppChecks {
                 let vt = arguments.last?.contains("\"vt\"") == true
                 return (0, json(["content": vt ? ["header", promptRow, rule].joined(separator: "\r\n") : "header\n❯ "]))
             }
-            if arguments.first == "block", arguments.contains("ls") { return (0, json(["blocks": [["block_id": pane, "label": "hb-send-test"]]])) }
+            if arguments.first == "block", arguments.contains("ls") { return (0, json(["blocks": [["block_id": pane, "label": "hb-send-test", "flavor": "com.superlogical.terminal.shell"]]])) }
+            if arguments.first == "ls" { return (0, json(["sessions": [["session_id": "session:1"]]])) }
+            if arguments.contains("title") { return (0, json(["title": "claude"])) }
             if arguments.first == "send" { return (0, Data()) }
             return nil
         }
-        func send(_ note: String = "", document: NSDocument? = nil) -> (line: String?, sent: FromAgents.Sent) {
+        let chats = AgentChats.shared
+        func send(_ note: String = "", document: NSDocument? = nil, about: URL? = nil) -> (line: String?, sent: Rex.Sent) {
             calls = []
-            var result: (line: String?, sent: FromAgents.Sent)?
-            Task { @MainActor in result = await agents.send(record()!, document: document, note: note) }
+            var result: (line: String?, sent: Rex.Sent)?
+            Task { @MainActor in result = await chats.send(note, about: about ?? file, document: document, to: pane) }
             let end = Date().addingTimeInterval(10)
             while result == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
             return result ?? (nil, .refused("timed out"))
         }
         var sentLine: String? { calls.last.flatMap { $0.first == "send" ? $0.last : nil } }
-        let quoted = AgentFiles.shellQuoted(file.path)
+        let quoted = AgentFiles.shellQuoted(file.path), command = AgentChats.command
+        let answer = " (I'm reading in Hashbrown, not here. Answer with: \(command) chat \(quoted) --reply '<your answer>')"
 
         // The button: only with rex here and a pane on record.
         let offered = record().map(FromAgents.canSend) == true
@@ -437,10 +441,14 @@ extension AppChecks {
         var paneless = record()!
         paneless.pane = nil
         expect(offered && !withoutRex && !FromAgents.canSend(paneless),
-               "Send to Agent is offered for a file from a Rex pane, and not at all without rex on this Mac or without a pane")
-        let label = { var found: String?; Task { found = await Rex.label(pane) }; let end = Date().addingTimeInterval(5)
-            while found == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }; return found }()
-        expect(label == "hb-send-test", "the popover names the pane as Rex has it now", "\(String(describing: label))")
+               "the strip offers the chat for a file from a Rex pane, and not at all without rex on this Mac or without a pane")
+        var listed: [PaneAgent]?
+        Task { @MainActor in listed = await Rex.agents() ?? [] }
+        let listEnd = Date().addingTimeInterval(5)
+        while listed == nil, Date() < listEnd { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        expect(listed?.map(\.id) == [pane] && listed?.first?.name == "hb-send-test" && listed?.first?.family == .claude && listed?.first?.state == "idle",
+               "the chat lists the agents in Rex's panes, under their pane's name", "\(String(describing: listed))")
+        expect(chats.pane(file) == pane, "the chat about an agent's file starts with the pane it came from", "\(String(describing: chats.pane(file)))")
 
         // Nothing on the file and nothing to say: nothing is sent, and Rex isn't asked.
         let nothing = send()
@@ -452,7 +460,7 @@ extension AppChecks {
         try? Data(text.utf8).write(to: file)
         agents.savedHere(file)
         let one = send()
-        expect(one.sent == .sent && sentLine == "I left 1 comment on plan.md in Hashbrown. Read it with `hashbrown comments \(quoted) --json`, reply with --reply, and re-read the file."
+        expect(one.sent == .sent && sentLine == "I left 1 comment on plan.md in Hashbrown. Read it with `\(command) comments \(quoted) --json`, reply with --reply, and re-read the file." + answer
                && calls.last?.prefix(6) == ["send", "--submit", "-s", pane, "-b", pane],
                "a comment, no edit: the line counts it, says nothing of edits, and is submitted in the sender's pane",
                "\(one), sent \(String(describing: sentLine)), calls \(calls)")
@@ -462,8 +470,8 @@ extension AppChecks {
         try? Data(text.utf8).write(to: file)
         agents.savedHere(file)
         let two = send("Start with the second.")
-        expect(two.sent == .sent && sentLine == "I left 2 comments on plan.md and edited it in Hashbrown. Read them with `hashbrown comments \(quoted) --json`, reply on each with --reply, and re-read the file. Start with the second.",
-               "two comments and an edit: the owner's words, then the owner's own line", "\(String(describing: sentLine))")
+        expect(two.sent == .sent && sentLine == "I left 2 comments on plan.md and edited it in Hashbrown. Read them with `\(command) comments \(quoted) --json`, reply on each with --reply, and re-read the file. Start with the second." + answer,
+               "two comments and an edit: what's new, the person's words, then how to answer", "\(String(describing: sentLine))")
         // The agent replies and rewrites the file; Hashbrown reads it again: no longer edited.
         text = MarkdownComments.reply(in: text, id: MarkdownComments.comments(in: text)[0].id, text: "Fridays ship.", author: "claude")!
         Thread.sleep(forTimeInterval: 0.01)
@@ -489,16 +497,20 @@ extension AppChecks {
                "Send saves the edited page first, makes the line from the file as saved, and the save is known as Hashbrown's own",
                "edited before \(editedBefore), \(viaSave), on disk \(onDisk.contains("# The plan")), saved \(String(describing: record()?.saved)), line \(String(describing: sentLine))")
 
+        let again = send()
+        expect(again.sent != .sent && calls.isEmpty, "sent once: with nothing new on the file and no words, nothing goes a second time", "\(again), calls \(calls)")
+        let before = chats.messages(file).count
+
         // Each refusal: said, nothing sent, the line kept to copy.
         func refused(_ label: String, contains words: String, setUp: () -> Void) {
             status = (0, claudeStatus)
             process = claudeProcess
             promptRow = "❯\u{A0}"
             setUp()
-            let result = send()
+            let result = send("Look again.")
             let why: String
             if case .refused(let text) = result.sent { why = text } else { why = "sent" }
-            expect(why.contains(words) && !calls.contains { $0.first == "send" } && result.line?.hasPrefix("I left 2 comments") == true,
+            expect(why.contains(words) && !calls.contains { $0.first == "send" } && result.line?.contains("Look again.") == true && chats.messages(file).count == before,
                    label, "\(why), calls \(calls.map { $0.joined(separator: " ") })")
         }
         refused("the pane gone: said, the line offered to copy, nothing typed", contains: "pane is gone") { status = (3, "") }
@@ -522,13 +534,59 @@ extension AppChecks {
         let copy = record()?.copy
         try? fm.removeItem(at: file)
         agents.refresh()
-        _ = send()
-        expect(copy != nil && sentLine?.contains(AgentFiles.shellQuoted(copy ?? "-")) == true && sentLine?.contains("on plan.md") == true,
-               "with its original gone, the line points the agent at the copy, under the file's own name",
+        _ = send("Look again.")
+        expect(copy != nil && sentLine == "About plan.md in Hashbrown (\(AgentFiles.shellQuoted(copy ?? "-"))): Look again." + answer,
+               "with its original gone, the line points the agent at the copy, and its answer still comes to the same chat",
                "copy \(String(describing: copy)), line \(String(describing: sentLine))")
+
+        // An agent's answer, written by another process: it comes in at once, new until it's seen.
+        func answered(_ url: URL, _ text: String) {
+            let path = AgentChat.path(url)
+            try? AgentChat.append(ChatMessage(sender: AgentSender(name: "claude", family: .claude), text: text), to: path)
+            DistributedNotificationCenter.default().postNotificationName(AgentChat.answered, object: path, userInfo: nil, deliverImmediately: true)
+            let end = Date().addingTimeInterval(5)
+            while chats.messages(url).last?.text != text, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        // A file no agent sent.
+        let own = scratch.appendingPathComponent("own notes.md")
+        try? Data("# Notes\n\nOne.\n".utf8).write(to: own)
+        _ = send("What is missing?", about: own)
+        let ownQuoted = AgentFiles.shellQuoted(own.path)
+        let ownAnswer = " (I'm reading in Hashbrown, not here. Answer with: \(command) chat \(ownQuoted) --reply '<your answer>')"
+        expect(sentLine == "About own notes.md in Hashbrown (\(ownQuoted)): What is missing?" + ownAnswer && chats.pane(own) == pane,
+               "a file no agent sent goes to the pane picked, which its chat keeps", "\(String(describing: sentLine))")
+        answered(own, "A two.")
+        let new = chats.unread(own)
+        chats.markRead(own)
+        expect(chats.messages(own).map(\.text) == ["What is missing?", "A two."] && new == 1 && chats.unread(own) == 0,
+               "an agent's answer comes into the open app, and is new until it's seen", "\(chats.messages(own).map(\.text)), new \(new), then \(chats.unread(own))")
+        try? Data("# Notes\n\nOne.\n\nTwo.\n".utf8).write(to: own)
+        _ = send("Now?", about: own)
+        expect(sentLine == "About own notes.md in Hashbrown (\(ownQuoted)): Now? The file changed since my last message, so re-read it." + ownAnswer,
+               "a file changed since the last message: the agent is told to read it again", "\(String(describing: sentLine))")
+        let renamed = scratch.appendingPathComponent("renamed.md")
+        try? fm.moveItem(at: own, to: renamed)
+        chats.moved(from: own, to: renamed)
+        expect(chats.messages(renamed).count == 3 && AgentChat.messages(AgentChat.path(own)).isEmpty, "a renamed file keeps its chat", "\(chats.messages(renamed).count)")
+
+        // The panel and the pill's button.
+        let page = PageController()
+        page.load(text: "# Notes\n", filename: "renamed.md", url: renamed)
+        page.toggleChat()
+        let opened = page.showChat
+        page.toggleSpellingReview()
+        expect(opened && !page.showChat && page.showSpellingReview, "the spelling review takes the chat's place", "opened \(opened), chat \(page.showChat)")
+        page.toggleChat()
+        expect(page.showChat && !page.showSpellingReview, "and the chat the spelling review's")
+        let offeredInPill = ViewPill.Shown(page).chat
+        Rex.path = nil
+        expect(offeredInPill == true && ViewPill.Shown(page).chat == nil, "without rex on this Mac the pill has no chat button")
+        Rex.path = "/stand-in/rex"
+        expect(AgentChatPanel.styled("[a](file:///Applications/Calculator.app) [b](https://example.com)").runs.compactMap(\.link).map(\.absoluteString) == ["https://example.com"],
+               "an answer's link goes to the web, never to a file or another app")
     }
 
-    /// A document that saves its text, for Send to Agent's save.
+    /// A document that saves its text, for the save before a message.
     final class SavingDocument: NSDocument {
         var text = ""
         override func data(ofType typeName: String) throws -> Data { Data(text.utf8) }

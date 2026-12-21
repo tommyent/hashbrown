@@ -119,6 +119,7 @@ extension PageController {
         if carryingOptions, let fileURL, !FileManager.default.fileExists(atPath: fileURL.path) {
             do { try PageMemory(fileURL).move(to: memory) }
             catch { NSApp.presentError(error) }
+            AgentChats.shared.moved(from: fileURL, to: url)
             pageOptions = memory.options()
         } else if carryingOptions, old != PageOptions() {
             do { try memory.save(old) }

@@ -481,6 +481,10 @@ struct HashbrownCommands: Commands {
             Button("Compare with Selected Version") { page?.toggleDiff() }
                 .keyboardShortcut("d", modifiers: [.command, .control])
                 .disabled(page?.canCompare != true)
+            if Rex.path != nil {
+                Button("Chat with Agent") { page?.toggleChat() }
+                    .disabled(page?.canChat != true)
+            }
             if let page, page.localReview != nil {
                 Button("Mark Changes as Reviewed") { page.markReviewed() }
                     .disabled(!page.canMarkReviewed)
