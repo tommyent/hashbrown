@@ -404,6 +404,7 @@ extension AppChecks {
         var process = claudeProcess
         var promptRow = "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"refactor <filepath>\"\u{1B}[0m"
         var calls: [[String]] = []
+        var holdDelivery = false
         func json(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
         Rex.path = "/stand-in/rex"
         Rex.run = { @MainActor arguments in
@@ -417,7 +418,10 @@ extension AppChecks {
             if arguments.first == "block", arguments.contains("ls") { return (0, json(["blocks": [["block_id": pane, "label": "hb-send-test", "flavor": "com.superlogical.terminal.shell"]]])) }
             if arguments.first == "ls" { return (0, json(["sessions": [["session_id": "session:1"]]])) }
             if arguments.contains("title") { return (0, json(["title": "claude"])) }
-            if arguments.first == "send" { return (0, Data()) }
+            if arguments.first == "send" {
+                while holdDelivery { try? await Task.sleep(for: .milliseconds(10)) }
+                return (0, Data())
+            }
             return nil
         }
         let chats = AgentChats.shared
@@ -612,6 +616,19 @@ extension AppChecks {
         key("b", 11)
         expect(chats.drafts[renamed.path] == "a\nb" && chats.messages(renamed).count == sentBefore, "Shift-Return in the message box is a new line, and sends nothing",
                "draft \(String(describing: chats.drafts[renamed.path])), messages \(sentBefore) then \(chats.messages(renamed).count)")
+        calls = []
+        holdDelivery = true
+        key("\r", 36)
+        let deliveryStarted = calls.contains { $0.first == "send" }
+        key("c", 8)
+        let whileSending = chats.drafts[renamed.path]
+        holdDelivery = false
+        let delivered = Date().addingTimeInterval(5)
+        while chats.messages(renamed).count == sentBefore, Date() < delivered { turn() }
+        turn()
+        expect(deliveryStarted && whileSending?.hasSuffix("c") == true && chats.messages(renamed).last?.text == "a\nb"
+               && chats.drafts[renamed.path] == whileSending, "finishing a send preserves newer typing in the message box",
+               "started \(deliveryStarted), draft while sending \(String(describing: whileSending)), after \(String(describing: chats.drafts[renamed.path]))")
         expect(AgentChatPanel.styled("[a](file:///Applications/Calculator.app) [b](https://example.com)").runs.compactMap(\.link).map(\.absoluteString) == ["https://example.com"],
                "an answer's link goes to the web, never to a file or another app")
     }

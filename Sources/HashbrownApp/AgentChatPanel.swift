@@ -367,13 +367,16 @@ struct AgentChatPanel: View {
 
     private func send() {
         guard let fileURL, let agent, !sending else { return }
+        let note = draft
+        let document = page.windowDocument
         sending = true
         refusal = nil
         Task {
-            let result = await chats.send(draft, about: fileURL, document: page.windowDocument, to: agent)
+            let result = await chats.send(note, about: fileURL, document: document, to: agent)
             sending = false
             switch result.sent {
-            case .sent: draft = ""
+            case .sent:
+                if draft == note { draft = "" }
             case .refused(let why): refusal = (why, result.line)
             }
         }
