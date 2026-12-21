@@ -2777,6 +2777,134 @@ import WebKit
         expect(page.saved.isEmpty, "copying never changes the document")
     }
 
+    static func checkCommandClickPaths() {
+        let fm = FileManager.default
+        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent("reports-\(UUID())", isDirectory: true)
+        let folder = root.appendingPathComponent("notes", isDirectory: true)
+        let review = folder.appendingPathComponent("Review.md")
+        let pdf = root.appendingPathComponent("June #1.pdf")
+        let swift = root.appendingPathComponent("Main.swift")
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        for file in [review, pdf, swift] { try? Data().write(to: file) }
+        // A copied document can have execute permission without being an executable.
+        for file in [review, pdf] { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path) }
+        expect([review, pdf].allSatisfy { fm.isExecutableFile(atPath: $0.path) }, "the Markdown and PDF fixtures have execute permission")
+        let scripts = ["build.sh", "run.command", "profile.terminal", "configure"]
+        for name in scripts { try? Data().write(to: folder.appendingPathComponent(name)) }
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appendingPathComponent("configure").path)
+        try? fm.createSymbolicLink(at: folder.appendingPathComponent("alias.txt"), withDestinationURL: folder.appendingPathComponent("build.sh"))
+        try? fm.createSymbolicLink(at: folder.appendingPathComponent("alias.command"), withDestinationURL: swift)
+        let revealOnly = scripts + ["alias.txt", "alias.command"]
+        let projectNote = root.appendingPathComponent("docs/Summary.md")
+        try? fm.createDirectory(at: projectNote.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data().write(to: projectNote)
+        try? Data().write(to: root.appendingPathComponent("Review.md"))
+        let page = Page("")
+        let window = NSWindow(contentRect: page.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = page.view
+        let source = """
+        - Read `\(review.path)`.
+        - Also (./Review.md), `../June #1.pdf` and Review.md.
+        - [Review.md](else.md) missing.md notes/ ~/\(root.lastPathComponent)/notes/Review.md
+        - See <!--c:abcdef-->Review<!--/c:abcdef-->.md or Review.md<br>next
+        - Review.md:120 and Review.md#L7 and `../Main.swift:20`
+        - \(revealOnly.joined(separator: " ")) docs/Summary.md:3 ./docs/Summary.md
+        """
+        page.controller.load(text: source, filename: "brief.md", url: folder.appendingPathComponent("brief.md"))
+        page.controller.setEditing(false)
+        var handed: [URL] = [], tabs: [URL] = []
+        page.controller.handOff = { handed.append($0) }
+        var revealed: [URL] = []
+        page.controller.revealFile = { revealed.append($0) }
+        page.controller.openFile = { url, anchor, newTab in
+            if newTab && anchor == nil { tabs.append(url) }
+        }
+        func pointer(_ words: String, command: Bool) -> NSCursor {
+            let index = (page.view.string as NSString).range(of: words).location
+            let rect = window.convertFromScreen(page.view.screenRect(forCharacter: index))
+            let point = page.view.convert(NSPoint(x: rect.midX, y: rect.midY), from: nil)
+            page.view.updatePointer(at: point, command: command)
+            return NSCursor.current
+        }
+        expect(pointer("Read", command: false) == .arrow && pointer("./Review", command: false) == .arrow
+               && pointer("./Review", command: true) == .pointingHand && pointer("./Review", command: false) == .arrow
+               && pointer("missing.md", command: true) == .arrow && pointer("Review.md missing", command: false) == .pointingHand,
+               "reading uses the arrow, links use a hand, and Command shows a hand only over existing paths")
+        func click(_ view: NSView, _ screenRect: NSRect) {
+            let rect = window.convertFromScreen(screenRect)
+            let point = NSPoint(x: rect.midX, y: rect.midY)
+            let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: .command, timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            view.mouseDown(with: down)
+        }
+        func click(_ words: String, offset: Int = 0) {
+            let index = (page.view.string as NSString).range(of: words).location + offset
+            click(page.view, page.view.screenRect(forCharacter: index))
+        }
+        click("notes/Review.md", offset: 10)
+        click("./Review.md", offset: 3)
+        click("June #1.pdf")
+        click("~/reports")
+        page.controller.setEditing(true)
+        expect(pointer("Read", command: false) == .iBeam && pointer("June", command: true) == .pointingHand,
+               "Edit keeps its I-beam and shows the hand for Command over a file")
+        click("and Review.md.", offset: 12)
+        expect(tabs.map(\.path) == Array(repeating: review.path, count: 4) && handed.map(\.path) == [pdf.path] && page.saved.isEmpty,
+               "Command-click opens Markdown in a new tab and other files in their default app", "\(tabs) \(handed)")
+        page.controller.setEditing(false)
+        tabs = []
+        var anchors: [Anchor?] = []
+        page.controller.openFile = { url, anchor, newTab in
+            if newTab { tabs.append(url); anchors.append(anchor) }
+        }
+        for words in ["Review<!--", "Review.md<br>", "Review.md:120", "Review.md#L7", "Main.swift:20"] {
+            let active = pointer(words, command: true) == .pointingHand
+            expect(active, "Command hover recognizes \(words)")
+            if active { click(words) }
+        }
+        expect(tabs.map(\.path) == Array(repeating: review.path, count: 4) && anchors == [nil, nil, .line(120), .line(7)],
+               "Command-click reads the visible path and opens the requested line in a new tab")
+        expect(handed.map(\.path) == [pdf.path, swift.path], "other apps receive the file without the line suffix")
+        for script in revealOnly { click(script) }
+        expect(revealed.map(\.lastPathComponent) == revealOnly && handed.count == 2,
+               "Command-click reveals scripts, terminal profiles, executables and symlinks to scripts without opening them")
+        expect(pointer("docs/Summary.md:3", command: true) == .arrow, "a missing project path stays text without a Git root")
+        page.controller.repoRoot = root
+        let projectHit = pointer("docs/Summary.md:3", command: true) == .pointingHand
+        expect(projectHit, "Command hover finds a relative path after the Git root becomes available")
+        if projectHit { click("docs/Summary.md:3") }
+        expect(tabs.last?.path == projectNote.path && anchors.last == .some(.line(3)),
+               "a project path in a nested note opens at its line from the Git root")
+        click("and Review.md.", offset: 6)
+        expect(tabs.last?.path == review.path && pointer("./docs/Summary.md", command: true) == .arrow,
+               "the note's own file wins and explicit ./ paths stay relative to the note")
+        let storage = page.view.textStorage!
+        func path(_ words: String) -> Links.FilePath? {
+            Links.FilePath(storage, at: (storage.string as NSString).range(of: words).location, in: page.view)
+        }
+        let literal = folder.appendingPathComponent("Review.md#L7")
+        try? Data().write(to: literal)
+        let exact = path("Review.md#L7")?.file(relativeTo: folder)
+        expect(exact?.url.path == literal.path && exact?.anchor == nil, "a literal filename wins over a line suffix")
+        expect(path("Review.md missing") == nil && path("),") == nil, "explicit links and adjacent punctuation keep their own clicks")
+        expect(path("missing.md")?.file(relativeTo: folder) == nil && path("notes/ ~")?.file(relativeTo: root) == nil
+               && path("./Review.md")?.file(relativeTo: nil) == nil, "missing files, folders and relative paths without a base stay text")
+        let field = LinkField(labelWithString: "")
+        field.frame = NSRect(x: 0, y: 0, width: 200, height: 30)
+        field.showLinks(NSAttributedString(string: "Review.md"))
+        field.openLink = { [weak controller = page.controller] in controller?.open($0) ?? false }
+        page.view.addSubview(field)
+        tabs = []
+        click(field, field.screenRect(for: NSRange(location: 2, length: 1)))
+        expect(tabs.map(\.path) == [review.path], "a table or callout field opens Markdown in a new tab")
+        revealed = []
+        handed = []
+        for link in ["run.command", "build.sh:3", "configure", "../Main.swift"] { page.controller.open(link) }
+        expect(revealed.map(\.lastPathComponent) == ["run.command", "build.sh", "configure"] && handed.map(\.path) == [swift.path],
+               "a written link to a script reveals it in Finder, and other files still go to their apps", "\(revealed) \(handed)")
+    }
+
     /// B7.2: a link to a line opens that Markdown file there (`other.md:5`, `other.md#L2`), or scrolls this page
     /// to it (`#L47`); a web address with a port is still a web address.
     static func checkLinksToALine() {
@@ -10130,6 +10258,12 @@ import WebKit
         let ns = page.view.string as NSString
         page.view.setSelectedRange(ns.range(of: "about four minutes"))
         expect(page.controller.canCommentSelection, "Comment… is enabled for selected words in reading mode")
+        let rect = window.convertFromScreen(page.view.screenRect(forCharacter: page.view.selectedRange().location))
+        let event = NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: rect.midX, y: rect.midY), modifierFlags: [],
+                                       timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        let first = page.view.menu(for: event)?.items.first
+        expect(first?.title == "Comment…" && first?.keyEquivalent.lowercased() == "m" && first?.keyEquivalentModifierMask == [.command, .shift],
+               "Comment… comes first in the selection menu with ⇧⌘M")
         let paletteRows = Palette(page: page.controller, workspace: .constant(Workspace()), start: .commands).rows
         expect(paletteRows.contains(where: { $0.id == "comment" && $0.key == "⇧⌘M" }),
                "the command palette offers Comment… (⇧⌘M) when words are selected")
@@ -11388,6 +11522,7 @@ import WebKit
         ("checkEditorReview", checkEditorReview),
         ("checkTypography", checkTypography),
         ("checkSettings", checkSettings),
+        ("checkCommandLineInstall", checkCommandLineInstall),
         ("checkHelpPage", checkHelpPage),
         ("checkKnowsItOpensMarkdown", checkKnowsItOpensMarkdown),
         ("checkWorkspaceFieldNamed", checkWorkspaceFieldNamed),
@@ -11464,6 +11599,7 @@ import WebKit
         ("checkSidebarOffersFolderAndKinds", checkSidebarOffersFolderAndKinds),
         ("checkSearchInFiles", checkSearchInFiles),
         ("checkLinksToALine", checkLinksToALine),
+        ("checkCommandClickPaths", checkCommandClickPaths),
         ("checkNarrowPage", checkNarrowPage),
         ("checkGitRunsNoRepositoryProgram", checkGitRunsNoRepositoryProgram),
         ("checkHistoryListsMerges", checkHistoryListsMerges),

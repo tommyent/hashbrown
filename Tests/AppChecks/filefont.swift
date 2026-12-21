@@ -67,7 +67,9 @@ extension AppChecks {
         expect(opened.step == .fileFont && opened.rows[opened.selected].title == "Use Global Font", "a file follows the global font until it's given one")
         opened.query = "Helvetica"
         opened.query = "Palatino"
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        // The preview waits for a pause in typing (100 ms); under a full run's load 0.2 s wasn't always enough.
+        let previewBy = Date().addingTimeInterval(3)
+        while family("Words", on: page) != "Palatino" && Date() < previewBy { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
         expect(family("Words", on: page) == "Palatino" && page.controller.pageOptions.fontFamily == nil &&
                family("Words", on: other) == "Georgia" && app.typography == style, "a paused font choice previews on one page without saving")
         opened.back()

@@ -205,6 +205,7 @@ final class PageController: ObservableObject {
     /// Gives a link's file or address to the app that opens it. (The checks put their own here: nothing they
     /// open may reach this Mac's apps.)
     var handOff: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var revealFile: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     /// A link to a file that isn't there says so: handed to the system, a click on it did nothing at all. After
     /// the click is over, since a panel raised inside one left the window deaf to clicks.
     var sayMissing: (URL) -> Void = { url in
@@ -823,8 +824,36 @@ final class PageController: ObservableObject {
         return true
     }
 
+    // A terminal may run a script handed to it as a document, even via a symlink.
+    private func shouldReveal(_ url: URL) -> Bool {
+        func runnable(_ type: UTType?) -> Bool {
+            guard let type else { return false }
+            return type.conforms(to: .script) || type.conforms(to: .executable)
+                || type.identifier == "com.apple.terminal.settings"
+        }
+        if runnable(UTType(filenameExtension: url.pathExtension)) { return true }
+        let target = url.resolvingSymlinksInPath()
+        let type = (try? target.resourceValues(forKeys: [.contentTypeKey]).contentType)
+            ?? UTType(filenameExtension: target.pathExtension)
+        if let type, !type.isDynamic { return runnable(type) }
+        // Only fall back to permissions for unknown types. Documents can carry the execute bit.
+        return !FilePrep.detect(filename: target.lastPathComponent).isMarkdown
+            && FileManager.default.isExecutableFile(atPath: target.path)
+    }
+
     @discardableResult
     func open(_ link: Any) -> Bool {
+        if let path = link as? Links.FilePath {
+            guard let (url, anchor) = path.file(relativeTo: baseURL, repoRoot: repoRoot) else { return false }
+            if shouldReveal(url) {
+                revealFile(url)
+            } else if FilePrep.detect(filename: url.lastPathComponent).isMarkdown, let openFile {
+                openFile(url, anchor, true)
+            } else {
+                handOff(url)
+            }
+            return true
+        }
         if let text = (link as? String) ?? (link as? URL)?.relativeString.removingPercentEncoding, let wiki = WikiLink(text) {
             openWiki(wiki)
             return true
@@ -843,7 +872,7 @@ final class PageController: ObservableObject {
                     openFile(url, .line(lined.line), NSApp.currentEvent?.modifierFlags.contains(.command) == true)
                 } else {
                     // Another kind of file opens in its own app, which can't be told the line: the file, without `:120`.
-                    handOff(url)
+                    shouldReveal(url) ? revealFile(url) : handOff(url)
                 }
                 return true
             }
@@ -865,7 +894,7 @@ final class PageController: ObservableObject {
             sayMissing(url)
             return true
         }
-        handOff(url)
+        url.isFileURL && shouldReveal(url) ? revealFile(url) : handOff(url)
         return true
     }
 
@@ -2160,7 +2189,11 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             menu.insertItem(.separator(), at: 1)
         }
         if page.canCommentSelection {
-            menu.addItem(ActionMenuItem("Comment…") { [weak page] in page?.openCommentComposer() })
+            let comment = ActionMenuItem("Comment…", symbol: "bubble.left") { [weak page] in page?.openCommentComposer() }
+            comment.keyEquivalent = "m"
+            comment.keyEquivalentModifierMask = [.command, .shift]
+            menu.insertItem(comment, at: 0)
+            menu.insertItem(.separator(), at: 1)
         }
         if selectedRange().length > 0 {
             menu.addItem(ActionMenuItem("Copy as Markdown") { [weak page] in
@@ -2381,7 +2414,7 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let existing = commentTrackingArea { removeTrackingArea(existing) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         commentTrackingArea = area
     }
@@ -2395,20 +2428,60 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             return
         }
         super.mouseMoved(with: event)
-        guard !commentSpans.isEmpty else {
-            setHoveredComment(nil)
+        updatePointer(at: point, command: event.modifierFlags.contains(.command))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        updatePointer(at: convert(event.locationInWindow, from: nil), command: event.modifierFlags.contains(.command))
+    }
+
+    // Holding Command still over one path shouldn't check the disk on every pixel of movement.
+    private var hoverFile: (path: String, base: URL?, root: URL?, exists: Bool)?
+
+    func updatePointer(at point: NSPoint, command: Bool) {
+        setHoveredComment(commentSpans.isEmpty ? nil : commentIconHit(at: point))
+        let hit = hitTest(convert(point, to: superview))
+        let link: Any?
+        let normal: NSCursor
+        if let field = hit as? LinkField, !field.isEditable {
+            link = field.link(at: field.convert(point, from: self), command: command)
+            normal = .arrow
+        } else if hit === self {
+            if hoveredCommentID != nil {
+                NSCursor.pointingHand.set()
+                return
+            }
+            normal = isEditable ? .iBeam : .arrow
+            if let storage = textStorage, let index = characterHit(at: point) {
+                link = storage.attribute(.link, at: index, effectiveRange: nil)
+                    ?? (command && page?.kind == .markdown ? Links.FilePath(storage, at: index, in: self) : nil)
+            } else {
+                link = nil
+            }
+        } else {
+            hoverFile = nil
             return
         }
-        setHoveredComment(commentIconHit(at: point))
+        if let file = link as? Links.FilePath {
+            if hoverFile?.path != file.path || hoverFile?.base != page?.baseURL || hoverFile?.root != page?.repoRoot {
+                let exists = file.file(relativeTo: page?.baseURL, repoRoot: page?.repoRoot) != nil
+                hoverFile = (file.path, page?.baseURL, page?.repoRoot, exists)
+            }
+            (hoverFile?.exists == true ? NSCursor.pointingHand : normal).set()
+        } else {
+            hoverFile = nil
+            (link == nil ? normal : NSCursor.pointingHand).set()
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        hoverFile = nil
         setHoveredComment(nil)
     }
 
     override func resetCursorRects() {
-        super.resetCursorRects()
+        if isEditable { super.resetCursorRects() }
         for layout in commentIconLayouts() {
             addCursorRect(layout.rect, cursor: .pointingHand)
         }
@@ -2456,12 +2529,17 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
             return
         }
         if toggleTask(atIndex: characterIndexForInsertion(at: clickPoint)) { return }
+        if event.modifierFlags.contains(.command), let page, page.kind == .markdown,
+           let storage = textStorage, let index = characterHit(at: clickPoint),
+           let path = Links.FilePath(storage, at: index, in: self), page.open(path) { return }
         let washedID = (shouldOpenCommentOnWashClick && event.clickCount == 1 && !commentSpans.isEmpty)
             ? commentSpanHit(at: clickPoint)
             : nil
         let wasOpenCommentID = page?.activeCommentID
             ?? (washedID.flatMap { page?.wasTransientlyClosed($0, by: event.eventNumber) == true ? $0 : nil })
-        let clickedLink = washedID != nil && hasLink(at: clickPoint)
+        let clickedLink = washedID != nil && characterHit(at: clickPoint).map {
+            textStorage?.attribute(.link, at: $0, effectiveRange: nil) != nil
+        } == true
         super.mouseDown(with: event)
         // TextKit picks the side of a wide attachment by x, even when the click was in the gap below it.
         if page?.editing == true, event.clickCount == 1, selectedRange().length == 0 {
@@ -2499,15 +2577,14 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         super.mouseUp(with: event)
     }
 
-    private func hasLink(at point: NSPoint) -> Bool {
-        guard let storage = textStorage, storage.length > 0, let layoutManager, let textContainer else { return false }
+    private func characterHit(at point: NSPoint) -> Int? {
+        guard let storage = textStorage, storage.length > 0, let layoutManager, let textContainer else { return nil }
         let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        var fraction: CGFloat = 0
-        let glyphIdx = layoutManager.glyphIndex(for: containerPoint, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
-        guard glyphIdx < layoutManager.numberOfGlyphs else { return false }
+        let glyphIdx = layoutManager.glyphIndex(for: containerPoint, in: textContainer)
+        guard glyphIdx < layoutManager.numberOfGlyphs,
+              layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIdx, length: 1), in: textContainer).contains(containerPoint) else { return nil }
         let charIdx = layoutManager.characterIndexForGlyph(at: glyphIdx)
-        guard charIdx < storage.length else { return false }
-        return storage.attribute(.link, at: charIdx, effectiveRange: nil) != nil
+        return charIdx < storage.length ? charIdx : nil
     }
 
     // MARK: Typing, pasting and dropping

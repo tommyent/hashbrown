@@ -122,9 +122,15 @@ Press Escape in a code block or callout to continue below it. Return does the sa
 
 Drop or paste a picture to place it on the page. Hashbrown copies it into `images/` beside the page unless it is already in the page's folder, its repository, or a sidebar folder. A dropped file becomes a link. A pasted web address becomes a link named for the page's title, or links the selected text. Pasted Markdown with structure arrives as blocks.
 
-For a Markdown picture on its own line, drag its bottom-right corner to resize it proportionally. Right-click and choose **Image Size** for preset widths or **Automatic Size**. Hashbrown remembers the display width on this Mac and leaves the original image and Markdown unchanged.
+For a Markdown picture in a paragraph of its own, with a blank line above and below it, drag its bottom-right corner to resize it proportionally. Right-click and choose **Image Size** for preset widths or **Automatic Size**. Hashbrown remembers the display width on this Mac and leaves the original image and Markdown unchanged.
 
 Use `⌘K` to link a web address, a heading on the page, or another Markdown file in the window's folders. Type `@` at the start of a word to link a heading on this page, a Markdown file in the window's folders, or a Markdown file beside this one. Links to Markdown files open in Hashbrown at the named section; `⌘`-click opens a new tab. In a table, Tab moves to the next cell and adds a row after the last cell. The table menu and context menu add or delete rows and columns and align columns. Click a callout's text or a formula to edit it; a callout's context menu changes its kind. Click a diagram, or choose **Format → Edit Diagram**, to edit its Mermaid source; `⌘↩` redraws it. Click an HTML block, or choose **Format → Edit HTML**, to edit its source; `⌘↩` applies it.
+
+Hold ⌘ over a file path on the page. A pointing hand means the file exists. Command-click to open a Markdown file in a new tab or switch to its tab if it’s already open. Hashbrown reveals scripts, executables and Terminal profiles in Finder, whether you click a path or a link to one. Other files open in their default apps.
+
+Hashbrown looks for `notes/review.md` relative to the open note first, then from the root of its Git repository. Use `./` or `../` to look only from the note’s folder. Absolute paths and paths starting with `~/` work too. Put backticks around a path that contains spaces, like `` `June review.md` ``.
+
+Command-click `notes.md:120` or `notes.md#L120` to jump to line 120. An exact filename takes priority. Other apps receive the file without the line number.
 
 VoiceOver reads task boxes as checkboxes and table and callout links as links, and can activate them. **Format → Toggle Task** (`⌥⌘↩`) also works from the keyboard.
 

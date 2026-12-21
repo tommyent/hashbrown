@@ -418,6 +418,61 @@ final class CalloutBlockView: NSView, PageWidget, FindableWidget, NSTextFieldDel
 /// Where a Markdown link goes. Web and mail links open in their apps; relative paths resolve beside the file.
 /// `#anchors` stay with the page, which scrolls to the heading.
 enum Links {
+    /// A literal path keeps spaces and # characters inside a code span.
+    struct FilePath {
+        let path: String
+
+        @MainActor init?(_ storage: NSAttributedString, at index: Int, in view: HBTextView? = nil) {
+            guard storage.attribute(.link, at: index, effectiveRange: nil) == nil,
+                  storage.attribute(HBKey.tag, at: index, effectiveRange: nil) == nil,
+                  storage.attribute(HBKey.link, at: index, effectiveRange: nil) == nil else { return nil }
+            let text = storage.string as NSString
+            let line = text.lineRange(for: NSRange(location: index, length: 0))
+            var range = NSRange()
+            if storage.attribute(HBKey.code, at: index, longestEffectiveRange: &range, in: line) != nil {
+                path = text.substring(with: range)
+            } else {
+                let before = text.rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards,
+                                                   range: NSRange(location: line.location, length: index - line.location))
+                let after = text.rangeOfCharacter(from: .whitespacesAndNewlines, range: NSRange(location: index, length: NSMaxRange(line) - index))
+                let start = before.location == NSNotFound ? line.location : NSMaxRange(before)
+                let end = after.location == NSNotFound ? NSMaxRange(line) : after.location
+                let span = NSRange(location: start, length: end - start)
+                let visible = view?.readText(in: span)
+                let word = visible?.text ?? text.substring(with: span)
+                var bare = word.drop(while: { "([{\"'“‘".contains($0) })
+                while let last = bare.last, ")]}\"'”’.,;:!?".contains(last) { bare.removeLast() }
+                let hit = NSRange(bare.startIndex..<bare.endIndex, in: word)
+                let onPage = visible?.onPage(hit) ?? NSRange(location: start + hit.location, length: hit.length)
+                guard !bare.isEmpty, NSLocationInRange(index, onPage) else { return nil }
+                path = String(bare)
+            }
+        }
+
+        func file(relativeTo base: URL?, repoRoot: URL? = nil) -> (url: URL, anchor: Anchor?)? {
+            if let local = resolve(in: base) { return local }
+            guard let base, let repoRoot, base != repoRoot, !path.hasPrefix("/"), !path.hasPrefix("~"),
+                  !path.hasPrefix("./"), !path.split(separator: "/").contains("..") else { return nil }
+            return resolve(in: repoRoot)
+        }
+
+        private func resolve(in base: URL?) -> (url: URL, anchor: Anchor?)? {
+            if let url = existingFile(path, relativeTo: base) { return (url, nil) }
+            guard let target = LinkCheck.lineTarget(path),
+                  let url = existingFile(target.path, relativeTo: base) else { return nil }
+            return (url, .line(target.line))
+        }
+
+        private func existingFile(_ literal: String, relativeTo base: URL?) -> URL? {
+            let name = (literal as NSString).expandingTildeInPath
+            guard !name.isEmpty, !name.contains("\0"), !name.contains("://"), name.hasPrefix("/") || base != nil else { return nil }
+            let url = URL(fileURLWithPath: name, relativeTo: base).absoluteURL
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), !directory.boolValue else { return nil }
+            return url
+        }
+    }
+
     static func resolve(_ link: Any, base: URL?) -> URL? {
         if let url = link as? URL { return url.scheme == nil ? resolve(url.relativeString, base: base) : url }
         guard var raw = (link as? String)?.trimmingCharacters(in: .whitespaces), !raw.isEmpty, !raw.hasPrefix("#") else { return nil }
@@ -551,16 +606,19 @@ final class LinkField: NSTextField {
         return (manager, container, storage)
     }
 
-    private func link(at point: NSPoint) -> Any? {
+    func link(at point: NSPoint, command: Bool) -> Any? {
         let (manager, container, storage) = layoutShown()
         guard storage.length > 0 else { return nil }
         let glyph = manager.glyphIndex(for: point, in: container)
         guard manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(point) else { return nil }
-        return storage.attribute(HBKey.link, at: manager.characterIndexForGlyph(at: glyph), effectiveRange: nil)
+        let index = manager.characterIndexForGlyph(at: glyph)
+        if let link = storage.attribute(HBKey.link, at: index, effectiveRange: nil) { return link }
+        return command ? Links.FilePath(storage, at: index) : nil
     }
 
     override func mouseDown(with event: NSEvent) {
-        if !isEditable, let link = link(at: convert(event.locationInWindow, from: nil)), openLink(link) { return }
+        if !isEditable, let link = link(at: convert(event.locationInWindow, from: nil), command: event.modifierFlags.contains(.command)),
+           openLink(link) { return }
         super.mouseDown(with: event)
     }
 
