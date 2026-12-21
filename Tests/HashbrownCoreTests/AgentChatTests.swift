@@ -40,7 +40,7 @@ final class AgentChatTests: XCTestCase {
                              process: Data(#"{"foreground":{"pid":7,"name":"claude","argv0":"claude","cwd":"\#(folder)"}}"#.utf8),
                              title: (try? JSONSerialization.data(withJSONObject: ["title": title])) ?? Data())
         }
-        XCTAssertEqual(listed(title: "✳ Release checks"), PaneAgent(id: "block:1", name: "Release checks", family: .claude, state: "working", folder: "/p/hashbrown"))
+        XCTAssertEqual(listed(title: "✳ Release checks"), PaneAgent(id: "block:1", name: "Release checks", family: .claude, state: "working", folder: "/p/hashbrown", pid: 7))
         XCTAssertEqual(listed(title: "⠂ Release checks")?.name, "Release checks")
         XCTAssertEqual(listed(title: "claude", label: "hb-send")?.name, "hb-send")
         XCTAssertEqual(listed(title: "✳ Claude Code")?.name, "hashbrown")

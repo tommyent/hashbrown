@@ -91,7 +91,7 @@ final class AgentChats: ObservableObject {
 
     /// Saves the page, makes the line from the file as saved, and types it into the pane. Only a message that went is
     /// kept. Returns the line, to copy when it didn't.
-    func send(_ note: String, about file: URL, document: NSDocument?, to pane: String) async -> (line: String?, sent: Rex.Sent) {
+    func send(_ note: String, about file: URL, document: NSDocument?, to recipient: PaneAgent) async -> (line: String?, sent: Rex.Sent) {
         if let document, document.isDocumentEdited, let url = document.fileURL, let type = document.fileType {
             let error: Error? = await withCheckedContinuation { done in
                 document.save(to: url, ofType: type, for: .saveOperation) { done.resume(returning: $0) }
@@ -104,12 +104,12 @@ final class AgentChats: ObservableObject {
         guard let line = line(file, text: text, note: note) else {
             return (nil, .refused("There’s nothing new to send: no comments, no edits, and no words of your own."))
         }
-        let sent = await Rex.submit(line, to: pane)
+        let sent = await Rex.submit(line, to: recipient)
         guard sent == .sent else { return (line, sent) }
         let path = path(file)
         let words = note.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try AgentChat.append(ChatMessage(text: words.isEmpty ? "Read my comments and edits." : words, pane: pane, mark: AgentChat.mark(text)), to: path)
+            try AgentChat.append(ChatMessage(text: words.isEmpty ? "Read my comments and edits." : words, pane: recipient.id, mark: AgentChat.mark(text)), to: path)
         } catch {
             return (nil, .refused("It was sent, but Hashbrown couldn’t keep the chat, so no answer can come here: \(error.localizedDescription)"))
         }
@@ -366,11 +366,11 @@ struct AgentChatPanel: View {
     }
 
     private func send() {
-        guard let fileURL, let pane, agent != nil, !sending else { return }
+        guard let fileURL, let agent, !sending else { return }
         sending = true
         refusal = nil
         Task {
-            let result = await chats.send(draft, about: fileURL, document: page.windowDocument, to: pane)
+            let result = await chats.send(draft, about: fileURL, document: page.windowDocument, to: agent)
             sending = false
             switch result.sent {
             case .sent: draft = ""

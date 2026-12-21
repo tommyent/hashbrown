@@ -8,19 +8,19 @@ public enum AgentPane {
     /// (OSC 7501) whose owner is the pane's foreground process, or else a foreground program named as an agent.
     /// A record alone isn't enough: `done` and `error` records outlive the program, and `idle` ones may.
     /// `blocked`: it waits on the person (a permission, a question), where typed words would answer it.
-    public static func agent(status: Data, process: Data) -> (family: AgentFamily, blocked: Bool, state: String)? {
+    public static func agent(status: Data, process: Data) -> (family: AgentFamily, blocked: Bool, state: String, pid: Int)? {
         let records = (json(status)?["records"] as? [[String: Any]]) ?? []
-        guard let foreground = json(process)?["foreground"] as? [String: Any] else { return nil }
-        let pid = (foreground["pid"] as? NSNumber)?.intValue
+        guard let foreground = json(process)?["foreground"] as? [String: Any],
+              let pid = (foreground["pid"] as? NSNumber)?.intValue, pid > 0 else { return nil }
         for record in records {
             guard let family = AgentFamily.named(in: record["app"] as? String),
                   let owner = (record["owner"] as? [String: Any])?["pid"] as? NSNumber, owner.intValue == pid else { continue }
             let state = record["state"] as? String ?? "idle"
-            return (family, state == "blocked", state)
+            return (family, state == "blocked", state, pid)
         }
         // Grok's program is `agent-host-…`, run as `grok`.
         let names = ["argv0", "name", "invoked_path"].compactMap { foreground[$0] as? String }
-        return names.lazy.compactMap { AgentFamily.program($0.hasPrefix("-") ? String($0.dropFirst()) : $0) }.first.map { ($0, false, "idle") }
+        return names.lazy.compactMap { AgentFamily.program($0.hasPrefix("-") ? String($0.dropFirst()) : $0) }.first.map { ($0, false, "idle", pid) }
     }
 
     /// The sessions of `rex ls --json`.
@@ -47,7 +47,7 @@ public enum AgentPane {
         let programs = [foreground?["name"] as? String, foreground?["argv0"] as? String].compactMap { $0?.lowercased() }
         let title = AgentFamily.program(titled) != nil || programs.contains(titled.lowercased()) || titled == "Claude Code" ? "" : titled
         let name = [title, label.lowercased() == "shell" ? "" : label, (folder as NSString).lastPathComponent].first { !$0.isEmpty }
-        return PaneAgent(id: pane, name: name ?? agent.family.rawValue.capitalized, family: agent.family, state: agent.state, folder: folder)
+        return PaneAgent(id: pane, name: name ?? agent.family.rawValue.capitalized, family: agent.family, state: agent.state, folder: folder, pid: agent.pid)
     }
 
     /// Whether the agent's input box is empty, from the live screen up to the cursor (`format`, text) and the live

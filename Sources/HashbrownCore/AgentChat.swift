@@ -99,13 +99,16 @@ public struct PaneAgent: Equatable, Identifiable, Sendable {
     public var family: AgentFamily
     public var state: String
     public var folder: String
+    /// The foreground process when Rex listed this agent. A pane can host a different agent later.
+    public let pid: Int
 
-    public init(id: String, name: String, family: AgentFamily, state: String, folder: String) {
+    public init(id: String, name: String, family: AgentFamily, state: String, folder: String, pid: Int) {
         self.id = id
         self.name = name
         self.family = family
         self.state = state
         self.folder = folder
+        self.pid = pid
     }
 
     /// Whether the agent works in the file's folder or one above it: those are listed first.

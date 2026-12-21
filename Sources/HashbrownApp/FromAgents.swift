@@ -560,7 +560,8 @@ enum Rex {
 
     /// Types a line into an agent's pane and submits it (`rex send --submit`: one paste and Enter), only once Rex has
     /// said that the pane is there, an agent runs in it, it isn't waiting on a question and its input is empty.
-    static func submit(_ line: String, to pane: String) async -> Sent {
+    static func submit(_ line: String, to recipient: PaneAgent) async -> Sent {
+        let pane = recipient.id
         guard path != nil else { return .refused("Rex isn’t on this Mac.") }
         guard let status = await call(pane, "program_status") else { return .refused("Rex didn’t answer.") }
         // Rex's own exit for a block it can't find.
@@ -570,6 +571,9 @@ enum Rex {
         }
         guard let agent = AgentPane.agent(status: status.out, process: process.out) else {
             return .refused("No agent runs in that pane now.")
+        }
+        guard agent.pid == recipient.pid, agent.family == recipient.family else {
+            return .refused("The agent in this pane changed. Refresh the list before sending.")
         }
         if agent.blocked { return .refused("The agent is waiting on an answer in its pane. Answer it there first.") }
         guard let upTo = await call(pane, "format", #"{"area":{"from":{"tag":"active","x":0,"y":0},"to":"cursor"}}"#),

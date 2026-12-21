@@ -421,10 +421,11 @@ extension AppChecks {
             return nil
         }
         let chats = AgentChats.shared
+        let selected = PaneAgent(id: pane, name: "hb-send-test", family: .claude, state: "idle", folder: "", pid: 4242)
         func send(_ note: String = "", document: NSDocument? = nil, about: URL? = nil) -> (line: String?, sent: Rex.Sent) {
             calls = []
             var result: (line: String?, sent: Rex.Sent)?
-            Task { @MainActor in result = await chats.send(note, about: about ?? file, document: document, to: pane) }
+            Task { @MainActor in result = await chats.send(note, about: about ?? file, document: document, to: selected) }
             let end = Date().addingTimeInterval(10)
             while result == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
             return result ?? (nil, .refused("timed out"))
@@ -446,7 +447,7 @@ extension AppChecks {
         Task { @MainActor in listed = await Rex.agents() ?? [] }
         let listEnd = Date().addingTimeInterval(5)
         while listed == nil, Date() < listEnd { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-        expect(listed?.map(\.id) == [pane] && listed?.first?.name == "hb-send-test" && listed?.first?.family == .claude && listed?.first?.state == "idle",
+        expect(listed == [selected],
                "the chat lists the agents in Rex's panes, under their pane's name", "\(String(describing: listed))")
         expect(chats.pane(file) == pane, "the chat about an agent's file starts with the pane it came from", "\(String(describing: chats.pane(file)))")
 
@@ -523,6 +524,10 @@ extension AppChecks {
         }
         refused("the agent waiting on a question: said, nothing typed", contains: "waiting on an answer") {
             status = (0, #"{"records":[{"state":"blocked","kind":"permission","app":"claude-code","owner":{"pid":4242,"name":"claude"}}]}"#)
+        }
+        refused("a different agent took over the selected pane: nothing typed", contains: "changed") {
+            status = (0, claudeStatus.replacingOccurrences(of: "4242", with: "4243"))
+            process = claudeProcess.replacingOccurrences(of: "4242", with: "4243")
         }
         refused("text waiting in the agent's input: said, nothing typed", contains: "text waiting") { promptRow = "❯\u{A0}half a thought" }
         refused("an input box it can't read: nothing typed", contains: "couldn’t find the agent’s input box") { promptRow = "Do you want to proceed?" }
