@@ -382,7 +382,7 @@ public enum SpellCheck {
         var end = i
         while end > s.startIndex {
             let prev = s.index(before: end)
-            if s[prev] == "." || s[prev] == "," || s[prev] == ";" {
+            if ".,;!?".contains(s[prev]) {
                 end = prev
             } else {
                 break

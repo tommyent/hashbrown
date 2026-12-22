@@ -1564,6 +1564,8 @@ final class CoreTests: XCTestCase {
     /// GitHub's answers again: a plain address keeps a bracket that closes one of its own, and no other.
     func testAPlainAddressCanHoldBrackets() {
         for (source, address, rest) in [("https://e.com/F_(m) end", "https://e.com/F_(m)", " end"), ("https://e.com/F_(m). end", "https://e.com/F_(m)", ". end"),
+                                        ("https://e.com/F_(m)!", "https://e.com/F_(m)", "!"), ("https://e.com/F_(m)?", "https://e.com/F_(m)", "?"),
+                                        ("https://e.com/F_(m)?q=text end", "https://e.com/F_(m)?q=text", " end"),
                                         ("https://e.com/F_(m)) end", "https://e.com/F_(m)", ") end"), ("https://e.com/a_(b)_(c) end", "https://e.com/a_(b)_(c)", " end"),
                                         ("https://e.com/x). more) end", "https://e.com/x", "). more) end"), ("https://e.com/F_(m, end", "https://e.com/F_(m", ", end")] {
             let read = InlineParser.parse(source)
