@@ -1062,6 +1062,40 @@ final class PageController: ObservableObject {
         return MarkdownComments.strippingComments(from: raw)
     }
 
+    /// What's selected, cut at its ends: a block it holds whole is the document's own, one it cuts is read from the part.
+    private func selectionBlocks(_ selected: NSAttributedString) -> [MDBlock] {
+        var shown = shown
+        return MarkdownBridge.document(from: selected, previous: document, shown: &shown, archive: archive).visibleBlocks
+    }
+
+    /// Words selected inside one line of one block, which are copied as words and not as that block.
+    private var selectionIsWords: Bool {
+        guard let textView, let storage = textView.textStorage else { return false }
+        let selection = textView.selectedRange()
+        guard selection.length > 0, let block = selectedBlocks().first, NSIntersectionRange(block.range, selection) != block.range,
+              !(storage.string as NSString).substring(with: selection).contains("\n") else { return false }
+        let attrs = storage.attributes(at: selection.location, effectiveRange: nil)
+        return attrs[HBKey.marker] == nil && ["paragraph", "heading", "list"].contains(attrs[HBKey.kind] as? String)
+    }
+
+    /// The selection for other apps (`HTMLExporter.fragment`), and as Markdown for a page to paste as blocks. Words
+    /// have no Markdown here: a page pastes them into the line at the caret.
+    func selectionForPasting(_ selected: NSAttributedString) -> (html: String, markdown: String?) {
+        if selectionIsWords {
+            let words = MarkdownBridge.inlines(selected, range: NSRange(location: 0, length: selected.length))
+            return (HTMLExporter.fragment(words: words, beside: fileURL), nil)
+        }
+        let blocks = selectionBlocks(selected)
+        return (HTMLExporter.fragment(blocks, beside: fileURL), MarkdownComments.strippingComments(from: MarkdownSerializer.serialize(blocks)))
+    }
+
+    /// The Markdown of a table, diagram or other view on the page, for a copy as plain text.
+    func markdown(ofWidget id: String) -> String? {
+        (document.blocks.first { $0.id.uuidString == id } ?? archive[id]).map {
+            MarkdownSerializer.serialize([$0]).trimmingCharacters(in: .newlines)
+        }
+    }
+
     /// Edit → Copy Location: where the selection is, for a coding agent: `docs/notes.md:7-8 — Set up`. The path is
     /// from the sidebar folder the file is in (the whole path when none holds it), the lines are the file's as the
     /// page has it now (its blocks' lines), and the section is the heading at or above it.
@@ -2053,6 +2087,12 @@ final class PDFPrintView: NSView {
     }
 }
 
+private extension NSPasteboard.PasteboardType {
+    /// A page's own copies, which only a page reads: the blocks as Markdown, and the styled text.
+    static let pageMarkdown = Self("\(AppIdentity.bundle).markdown")
+    static let pageText = Self("\(AppIdentity.bundle).text")
+}
+
 final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     weak var page: PageController?
     var spellScrollWork: DispatchWorkItem?
@@ -2132,34 +2172,61 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
         return took
     }
 
+    /// Never rich text for other apps: it has the theme's colours, fonts and spacing in it, and a page copied from a
+    /// dark theme was white on white in Gmail.
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        page?.kind == .markdown ? [.html, .string, .pageMarkdown, .pageText] : [.string]
+    }
+
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         let sel = selectedRange()
-        guard hasTags, sel.length > 0, let storage = textStorage, NSMaxRange(sel) <= storage.length else {
+        guard let page, page.kind == .markdown, sel.length > 0, let storage = textStorage, NSMaxRange(sel) <= storage.length else {
             return super.writeSelection(to: pboard, types: types)
         }
-        var hiddenRanges: [NSRange] = []
-        storage.enumerateAttribute(HBKey.tag, in: sel) { value, span, _ in
-            if let mark = value as? InlineTagMark, mark.neverShow {
-                hiddenRanges.append(span)
-            }
-        }
-        guard !hiddenRanges.isEmpty else {
-            return super.writeSelection(to: pboard, types: types)
-        }
-        let cleaned = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: sel))
-        for span in hiddenRanges.reversed() {
-            cleaned.deleteCharacters(in: NSRange(location: span.location - sel.location, length: span.length))
+        let selected = storage.attributedSubstring(from: sel)
+        let whole = NSRange(location: 0, length: selected.length)
+        let cleaned = NSMutableAttributedString(attributedString: selected)
+        selected.enumerateAttribute(HBKey.tag, in: whole, options: .reverse) { value, span, _ in
+            if (value as? InlineTagMark)?.neverShow == true { cleaned.deleteCharacters(in: span) }
         }
         pboard.clearContents()
         var wrote = false
-        if types.contains(.string) {
-            wrote = pboard.setString(cleaned.string, forType: .string) || wrote
-        }
-        if types.contains(.rtf),
-           let rtf = try? cleaned.data(from: NSRange(location: 0, length: cleaned.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
-            wrote = pboard.setData(rtf, forType: .rtf) || wrote
+        if types.contains(.string) { wrote = pboard.setString(plain(cleaned), forType: .string) }
+        if types.contains(.html) {
+            let copy = page.selectionForPasting(selected)
+            wrote = pboard.setString(copy.html, forType: .html) || wrote
+            if let markdown = copy.markdown { pboard.setString(markdown, forType: .pageMarkdown) }
+            if let rtf = cleaned.rtf(from: NSRange(location: 0, length: cleaned.length)) { pboard.setData(rtf, forType: .pageText) }
         }
         return wrote
+    }
+
+    /// The words alone. A view on the page is one character no other app can show: a table and its like go as their
+    /// Markdown, a task's box as a box.
+    private func plain(_ selected: NSAttributedString) -> String {
+        let text = NSMutableAttributedString(attributedString: selected)
+        selected.enumerateAttribute(.attachment, in: NSRange(location: 0, length: selected.length), options: .reverse) { value, span, _ in
+            guard value != nil else { return }
+            let attrs = selected.attributes(at: span.location, effectiveRange: nil)
+            var words = attrs[HBKey.math] as? String ?? ""
+            if attrs[HBKey.marker] != nil {
+                words = attrs[HBKey.checked] as? Int == 1 ? "☑" : "☐"
+            } else if attrs[HBKey.kind] as? String == "widget", attrs[HBKey.part] == nil, let id = attrs[HBKey.block] as? String {
+                words = page?.markdown(ofWidget: id) ?? ""
+            }
+            text.replaceCharacters(in: span, with: words)
+        }
+        return text.string
+    }
+
+    /// Words copied on a page keep their styles on another, in the theme's colours. Paste and Match Style asks for the string.
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard type != .string, let rtf = pboard.data(forType: .pageText) else { return super.readSelection(from: pboard, type: type) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setData(rtf, forType: .rtf)
+        return super.readSelection(from: board, type: .rtf)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -3063,18 +3130,21 @@ final class HBTextView: NSTextView, NSLayoutManagerDelegate {
     /// Files and pictures on the clipboard go in as links and pictures, Markdown with structure as blocks, and a
     /// web address over a selection links it. Everything else pastes as it always did.
     override func paste(_ sender: Any?) {
-        guard let page, page.editing, page.kind == .markdown else { return super.paste(sender) }
-        let board = NSPasteboard.general
+        if !takes(.general) { super.paste(sender) }
+    }
+
+    /// Whether the page took what's on `board` itself.
+    func takes(_ board: NSPasteboard) -> Bool {
+        guard let page, page.editing, page.kind == .markdown else { return false }
         let files = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        if !files.isEmpty, page.drop(files, titles: [], at: selectedRange().location) { return }
-        let text = board.string(forType: .string)
+        if !files.isEmpty, page.drop(files, titles: [], at: selectedRange().location) { return true }
+        let text = board.string(forType: .pageMarkdown) ?? board.string(forType: .string)
         if text == nil, let image = NSImage(pasteboard: board), let tiff = image.tiffRepresentation,
            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
             _ = page.insertImage(png: png)
-            return
+            return true
         }
-        if let text, page.paste(text) { return }
-        super.paste(sender)
+        return text.map(page.paste) ?? false
     }
 
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] { super.acceptableDragTypes + [.fileURL, .URL] }

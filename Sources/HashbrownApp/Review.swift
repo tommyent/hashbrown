@@ -948,7 +948,8 @@ struct DiffPane: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let view = NSTextView()
         view.isEditable = false
-        view.isRichText = true
+        // Copied as words: rich text would take the theme's colours along.
+        view.isRichText = false
         view.textContainerInset = NSSize(width: 8, height: 12)
         view.autoresizingMask = [.width]
         let scroll = NSScrollView()

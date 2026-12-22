@@ -11595,6 +11595,7 @@ import WebKit
         ("checkSearchInFiles", checkSearchInFiles),
         ("checkLinksToALine", checkLinksToALine),
         ("checkCommandClickPaths", checkCommandClickPaths),
+        ("checkCopyForOtherApps", checkCopyForOtherApps),
         ("checkNarrowPage", checkNarrowPage),
         ("checkGitRunsNoRepositoryProgram", checkGitRunsNoRepositoryProgram),
         ("checkHistoryListsMerges", checkHistoryListsMerges),
