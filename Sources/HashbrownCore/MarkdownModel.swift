@@ -535,7 +535,13 @@ public enum MarkdownParser {
                 case .quote(let id, let inner): return .quote(id: id, blocks: blocks(inner))
                 case .callout(let id, let kind, let title, let inner): return .callout(id: id, kind: kind, title: title, blocks: blocks(inner))
                 case .table(let id, let align, let header, let rows) where tables:
-                    func cells(_ row: [MDCell]) -> [MDCell] { row.map { MDCell(inlines: inlines($0.inlines)) } }
+                    func cells(_ row: [MDCell]) -> [MDCell] {
+                        row.map { cell in
+                            var cell = cell
+                            cell.inlines = inlines(cell.inlines)
+                            return cell
+                        }
+                    }
                     return .table(id: id, align: align, header: cells(header), rows: rows.map(cells))
                 default: return block
                 }

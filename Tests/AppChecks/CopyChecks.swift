@@ -72,15 +72,17 @@ extension AppChecks {
         expect(pasted("not", through: "run") == "Here**not** run\n", "and words with their styles", pasted("not", through: "run"))
 
         // A link by reference finds its address in its own page: another may define the label differently, or not at all.
-        let source = Page("# Links\n\nSee **[the guide][guide]**.\n\n| A |\n|---|\n| [guide] |\n\n[guide]: https://source.example\n")
+        let source = Page("# Links\n\nSee **[the guide][guide]**.\n\n| A |B|\n|---|:---|\n| [guide] |  __bold__ costs $5  |\n\n[guide]: https://source.example\n")
         source.view.setSelectedRange(NSRange(location: 0, length: (source.view.string as NSString).range(of: "[guide]:").location))
         _ = source.view.writeSelection(to: board, types: source.view.writablePasteboardTypes)
         let target = Page("Here\n\n[guide]: https://target.example\n")
         target.view.setSelectedRange(NSRange(location: 4, length: 0))
         _ = target.view.takes(board)
         finishQueuedWork()
-        expect(target.saved.contains("[**the guide**](https://source.example)") && target.saved.contains("| [guide](https://source.example) |"),
+        expect(target.saved.contains("[**the guide**](https://source.example)") && target.saved.contains("[guide](https://source.example)"),
                "a link by reference still goes where it went on the page it was copied from", target.saved)
+        expect(target.saved.contains("| A |B|\n|---|:---|\n| [guide](https://source.example) |  __bold__ costs $5  |"),
+               "copying a table with a reference retains the neighboring cells and separator as written", target.saved)
 
         _ = copy("not", through: "run")
         let plain = Page("Here\n")
