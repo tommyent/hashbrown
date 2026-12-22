@@ -84,6 +84,16 @@ extension AppChecks {
         expect(target.saved.contains("| A |B|\n|---|:---|\n| [guide](https://source.example) |  __bold__ costs $5  |"),
                "copying a table with a reference retains the neighboring cells and separator as written", target.saved)
 
+        let odd = Page("See [Swift][s] and [mine][m].\n\n[s]: https://source.example/Swift_(language)\n[m]: <my file.md>\n")
+        odd.view.setSelectedRange(NSRange(location: 0, length: (odd.view.string as NSString).range(of: "[m]:").location))
+        _ = odd.view.writeSelection(to: board, types: odd.view.writablePasteboardTypes)
+        let other = Page("Here\n")
+        other.view.setSelectedRange(NSRange(location: 4, length: 0))
+        _ = other.view.takes(board)
+        finishQueuedWork()
+        expect(other.saved.contains("[Swift](https://source.example/Swift_(language)) and [mine](my%20file.md)."),
+               "also when its address has brackets or a space in it", other.saved)
+
         _ = copy("not", through: "run")
         let plain = Page("Here\n")
         plain.view.setSelectedRange(NSRange(location: 4, length: 0))

@@ -507,7 +507,8 @@ public enum MarkdownParser {
     /// The blocks with each link by reference written with its address, for a page that may define its label
     /// differently, or not at all.
     static func spellingOutReferences(in list: [MDBlock]) -> [MDBlock] {
-        turningReferences(in: list, tables: true) { text, _, url, _ in .link(text: text, url: url) }
+        // A definition can have a space in its address, `<my file.md>`; in a link it would end there.
+        turningReferences(in: list, tables: true) { text, _, url, _ in .link(text: text, url: url.replacingOccurrences(of: " ", with: "%20")) }
     }
 
     private static func turningReferences(in list: [MDBlock], tables: Bool,
@@ -1559,8 +1560,15 @@ enum InlineParser {
     private static func linkBody(_ s: Substring) -> (String, String, Substring)? {
         guard let (label, after) = bracketed(s), after.first == "(" else { return nil }
         var j = after.index(after: after.startIndex)
-        var url = ""
-        while j < after.endIndex, after[j] != ")" && after[j] != "\n" {
+        var url = "", open = 0, inAddress = true
+        // As GitHub reads it: an address holds brackets of its own, `Swift_(language)`, as long as they pair up.
+        while j < after.endIndex, after[j] != ")" || open > 0, after[j] != "\n" {
+            switch after[j] {
+            case "(" where inAddress: open += 1
+            case ")": open -= 1
+            case " ": inAddress = false; open = 0
+            default: break
+            }
             url.append(after[j])
             j = after.index(after: j)
         }

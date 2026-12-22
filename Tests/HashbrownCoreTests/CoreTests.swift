@@ -1545,6 +1545,17 @@ final class CoreTests: XCTestCase {
 
     /// M5: reference-style links. `[text][label]`, `[text][]` and `[text]` link by a definition anywhere on the
     /// page, before or after them; the definitions stay as written; saving writes references back as references.
+    /// GitHub's answers (`gh api markdown`, 2026-12-22): brackets in an address count while they pair up.
+    func testAnAddressCanHoldBrackets() {
+        for (source, address) in [("[a](https://e.com/S_(p)) end", "https://e.com/S_(p)"), ("[a](https://e.com/S_(p)/x) end", "https://e.com/S_(p)/x"),
+                                  ("[a](https://e.com/S_(a_(b))) end", "https://e.com/S_(a_(b))"), ("[a](https://e.com/x \"title (one\") end", "https://e.com/x"),
+                                  ("[a](https://e.com/x) end", "https://e.com/x")] {
+            XCTAssertEqual(InlineParser.parse(source), [.link(text: [.text("a")], url: address), .text(" end")], source)
+        }
+        XCTAssertEqual(InlineParser.parse("([a](x)) end"), [.text("("), .link(text: [.text("a")], url: "x"), .text(") end")])
+        XCTAssertEqual(InlineParser.parse("![a](S_(p).png) end"), [.image(alt: "a", url: "S_(p).png"), .text(" end")])
+    }
+
     func testReferenceLinks() {
         let text = """
         See [the docs][Docs], [Sparkle][] and [sparkle] in *a [nested][docs] span*.
