@@ -1561,6 +1561,19 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(MarkdownSerializer.serialize(document.blocks), pictures)
     }
 
+    /// GitHub's answers again: a plain address keeps a bracket that closes one of its own, and no other.
+    func testAPlainAddressCanHoldBrackets() {
+        for (source, address, rest) in [("https://e.com/F_(m) end", "https://e.com/F_(m)", " end"), ("https://e.com/F_(m). end", "https://e.com/F_(m)", ". end"),
+                                        ("https://e.com/F_(m)) end", "https://e.com/F_(m)", ") end"), ("https://e.com/a_(b)_(c) end", "https://e.com/a_(b)_(c)", " end"),
+                                        ("https://e.com/x). more) end", "https://e.com/x", "). more) end"), ("https://e.com/F_(m, end", "https://e.com/F_(m", ", end")] {
+            let read = InlineParser.parse(source)
+            XCTAssertEqual(read, [.link(text: [.text(address)], url: address), .text(rest)], source)
+            XCTAssertEqual(InlineParser.parse(MarkdownSerializer.serializeInlines(read)), read, source)
+        }
+        XCTAssertEqual(InlineParser.parse("(https://e.com/F_(m)) end"),
+                       [.text("("), .link(text: [.text("https://e.com/F_(m)")], url: "https://e.com/F_(m)"), .text(") end")])
+    }
+
     func testCopiedReferenceKeepsUnpairedParenthesesInItsAddress() {
         for address in ["https://source.example/rfc(draft", "https://source.example/rfc)draft"] {
             let source = MDDocument.parse("See [the draft][rfc] for details.\n\n[rfc]: <\(address)>\n")

@@ -367,13 +367,16 @@ public enum SpellCheck {
         return nil
     }
 
-    private static func bareURLEnd(_ s: Substring) -> String.Index? {
+    /// Where a plain address ends, for the page's links too. A bracket belongs to it when it closes one of its own,
+    /// `Swift_(language)`, as on GitHub.
+    static func bareURLEnd(_ s: Substring) -> String.Index? {
         let prefixes = ["https://", "http://", "www."]
         guard let prefix = prefixes.first(where: { s.hasPrefix($0) }) else { return nil }
-        var i = s.startIndex
+        var i = s.startIndex, open = 0
         while i < s.endIndex {
             let ch = s[i]
-            if ch.isWhitespace || ch == "<" || ch == ">" || ch == ")" { break }
+            if ch.isWhitespace || ch == "<" || ch == ">" || (ch == ")" && open == 0) { break }
+            if ch == "(" { open += 1 } else if ch == ")" { open -= 1 }
             i = s.index(after: i)
         }
         var end = i

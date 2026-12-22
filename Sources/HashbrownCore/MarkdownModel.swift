@@ -1671,21 +1671,8 @@ enum InlineParser {
     }
 
     private static func bareURL(_ s: Substring) -> (String, Substring)? {
-        let prefixes = ["https://", "http://", "www."]
-        guard let prefix = prefixes.first(where: { s.hasPrefix($0) }) else {
-            return bareEmail(s)
-        }
-        var i = s.startIndex
-        var raw = ""
-        while i < s.endIndex {
-            let ch = s[i]
-            if ch.isWhitespace || ch == "<" || ch == ">" || ch == ")" { break }
-            raw.append(ch)
-            i = s.index(after: i)
-        }
-        while raw.last == "." || raw.last == "," || raw.last == ";" { raw.removeLast() }
-        guard raw.count > prefix.count else { return nil }
-        return (raw, s[s.index(s.startIndex, offsetBy: raw.count)...])
+        guard let end = SpellCheck.bareURLEnd(s) else { return bareEmail(s) }
+        return (String(s[..<end]), s[end...])
     }
 
     private static func bareEmail(_ s: Substring) -> (String, Substring)? {
