@@ -49,6 +49,8 @@ extension AppChecks {
         expect(copy("not", through: "run").html.hasSuffix("<strong>not</strong> run"), "words inside a paragraph are copied as words, not a paragraph",
                copy("not", through: "run").html)
         expect(copy("irs", through: "irs").html.hasSuffix(">irs"), "and words inside a list item, not a list", copy("irs", through: "irs").html)
+        let headingWords = copy("udi", through: "udi").html
+        expect(headingWords.hasSuffix(">udi"), "part of a heading leaves the heading's font weight behind", headingWords)
         expect(page.saved.isEmpty, "copying never changes the document")
 
         expect(all.text.contains("| one | two |") && all.text.contains("☑  done") && !all.text.contains("\u{FFFC}"),

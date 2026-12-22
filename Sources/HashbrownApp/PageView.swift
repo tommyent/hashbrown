@@ -1082,7 +1082,8 @@ final class PageController: ObservableObject {
     /// have no Markdown here: a page pastes them into the line at the caret.
     func selectionForPasting(_ selected: NSAttributedString) -> (html: String, markdown: String?) {
         if selectionIsWords {
-            let words = MarkdownBridge.inlines(selected, range: NSRange(location: 0, length: selected.length))
+            let heading = selected.attribute(HBKey.kind, at: 0, effectiveRange: nil) as? String == "heading"
+            let words = MarkdownBridge.inlines(selected, range: NSRange(location: 0, length: selected.length), heading: heading)
             return (HTMLExporter.fragment(words: words, beside: fileURL), nil)
         }
         let blocks = selectionBlocks(selected)
