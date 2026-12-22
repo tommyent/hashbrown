@@ -83,7 +83,7 @@ public enum MarkdownSerializer {
         case .table(_, let align, let header, let rows):
             return serializeTable(align: align, header: header, rows: rows)
         case .image(_, let alt, let url):
-            return "![\(escapeAlt(alt))](\(url))"
+            return "![\(escapeAlt(alt))](\(linkDestination(url)))"
         case .math(_, let latex):
             return "$$\n\(latex)\n$$"
         case .rule:
@@ -227,14 +227,14 @@ public enum MarkdownSerializer {
         case .strike(let inner):
             return wrap(serializeInlines(inner), in: "~~")
         case .link(let text, let url):
-            return "[\(serializeInlines(text))](\(url))"
+            return "[\(serializeInlines(text))](\(linkDestination(url)))"
         case .wiki(let link): return link.source
         case .reference(let text, let label, _, let written):
             return written ?? "[\(serializeInlines(text))]" + (label.map { "[\($0)]" } ?? "")
         case .definition(let raw), .verbatim(let raw):
             return raw
         case .image(let alt, let url):
-            return "![\(escapeAlt(alt))](\(url))"
+            return "![\(escapeAlt(alt))](\(linkDestination(url)))"
         case .math(let latex):
             return "$\(latex)$"
         case .html(let raw):
@@ -242,6 +242,20 @@ public enum MarkdownSerializer {
         case .footnote(let label, let definition):
             return "[^\(label)]" + (definition ? ":" : "")
         }
+    }
+
+    /// An angle-bracketed destination keeps whitespace and unpaired parentheses inside the address.
+    private static func linkDestination(_ url: String) -> String {
+        var depth = 0
+        for byte in url.utf8 {
+            switch byte {
+            case UInt8(ascii: "("): depth += 1
+            case UInt8(ascii: ")") where depth > 0: depth -= 1
+            case UInt8(ascii: ")"), 0x09...0x0D, 0x20: return "<\(url)>"
+            default: break
+            }
+        }
+        return depth == 0 ? url : "<\(url)>"
     }
 
     /// Spaces at a span's edges go outside its markers: `**bold **` isn't bold in Markdown, `**bold** ` is.

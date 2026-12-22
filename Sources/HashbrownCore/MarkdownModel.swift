@@ -369,7 +369,7 @@ public enum MarkdownParser {
     }
 
     /// Where a link's `(address "title")` ends, given the text after its `]`. Nil if that isn't one.
-    private static func linkTail(_ s: Substring.UTF8View) -> String.Index? {
+    fileprivate static func linkTail(_ s: Substring.UTF8View) -> String.Index? {
         func space(_ byte: UInt8) -> Bool { byte == 0x20 || (0x09...0x0D).contains(byte) }
         guard s.first == UInt8(ascii: "(") else { return nil }
         var rest = s.dropFirst().drop(while: space)
@@ -498,12 +498,25 @@ public enum MarkdownParser {
     /// The blocks with each link by reference going where `definitions` say, for after a definition's address
     /// is edited. A table's cells keep theirs until the page reads the table again.
     static func following(_ definitions: [String: String], in list: [MDBlock]) -> [MDBlock] {
+        turningReferences(in: list, tables: false) { text, label, url, written in
+            let key = referenceKey(words: writtenWords(MarkdownSerializer.serializeInlines(text), label: label, written: written), label: label)
+            return .reference(text: text, label: label, url: definitions[key] ?? url, written: written)
+        }
+    }
+
+    /// The blocks with each link by reference written with its address, for a page that may define its label
+    /// differently, or not at all.
+    static func spellingOutReferences(in list: [MDBlock]) -> [MDBlock] {
+        // A definition can have a space in its address, `<my file.md>`; in a link it would end there.
+        turningReferences(in: list, tables: true) { text, _, url, _ in .link(text: text, url: url.replacingOccurrences(of: " ", with: "%20")) }
+    }
+
+    private static func turningReferences(in list: [MDBlock], tables: Bool,
+                                          _ turn: (_ text: [MDInline], _ label: String?, _ url: String, _ written: String?) -> MDInline) -> [MDBlock] {
         func inlines(_ list: [MDInline]) -> [MDInline] {
             list.map { inline in
                 switch inline {
-                case .reference(let text, let label, let url, let written):
-                    let key = referenceKey(words: writtenWords(MarkdownSerializer.serializeInlines(text), label: label, written: written), label: label)
-                    return .reference(text: text, label: label, url: definitions[key] ?? url, written: written)
+                case .reference(let text, let label, let url, let written): return turn(text, label, url, written)
                 case .emphasis(let inner): return .emphasis(inlines(inner))
                 case .strong(let inner): return .strong(inlines(inner))
                 case .strike(let inner): return .strike(inlines(inner))
@@ -522,6 +535,15 @@ public enum MarkdownParser {
                                  items: items.map { MDListItem(checked: $0.checked, inlines: inlines($0.inlines), children: blocks($0.children)) })
                 case .quote(let id, let inner): return .quote(id: id, blocks: blocks(inner))
                 case .callout(let id, let kind, let title, let inner): return .callout(id: id, kind: kind, title: title, blocks: blocks(inner))
+                case .table(let id, let align, let header, let rows) where tables:
+                    func cells(_ row: [MDCell]) -> [MDCell] {
+                        row.map { cell in
+                            var cell = cell
+                            cell.inlines = inlines(cell.inlines)
+                            return cell
+                        }
+                    }
+                    return .table(id: id, align: align, header: cells(header), rows: rows.map(cells))
                 default: return block
                 }
             }
@@ -1537,9 +1559,21 @@ enum InlineParser {
 
     private static func linkBody(_ s: Substring) -> (String, String, Substring)? {
         guard let (label, after) = bracketed(s), after.first == "(" else { return nil }
-        var j = after.index(after: after.startIndex)
-        var url = ""
-        while j < after.endIndex, after[j] != ")" && after[j] != "\n" {
+        let body = after.dropFirst()
+        if body.first == "<", let end = MarkdownParser.linkTail(after.utf8) {
+            let address = body.dropFirst().prefix { $0 != ">" }
+            return (label, String(address), after[end...])
+        }
+        var j = body.startIndex
+        var url = "", open = 0, inAddress = true
+        // As GitHub reads it: an address holds brackets of its own, `Swift_(language)`, as long as they pair up.
+        while j < after.endIndex, after[j] != ")" || open > 0, after[j] != "\n" {
+            switch after[j] {
+            case "(" where inAddress: open += 1
+            case ")": open -= 1
+            case " ": inAddress = false; open = 0
+            default: break
+            }
             url.append(after[j])
             j = after.index(after: j)
         }
@@ -1637,21 +1671,8 @@ enum InlineParser {
     }
 
     private static func bareURL(_ s: Substring) -> (String, Substring)? {
-        let prefixes = ["https://", "http://", "www."]
-        guard let prefix = prefixes.first(where: { s.hasPrefix($0) }) else {
-            return bareEmail(s)
-        }
-        var i = s.startIndex
-        var raw = ""
-        while i < s.endIndex {
-            let ch = s[i]
-            if ch.isWhitespace || ch == "<" || ch == ">" || ch == ")" { break }
-            raw.append(ch)
-            i = s.index(after: i)
-        }
-        while raw.last == "." || raw.last == "," || raw.last == ";" { raw.removeLast() }
-        guard raw.count > prefix.count else { return nil }
-        return (raw, s[s.index(s.startIndex, offsetBy: raw.count)...])
+        guard let end = SpellCheck.bareURLEnd(s) else { return bareEmail(s) }
+        return (String(s[..<end]), s[end...])
     }
 
     private static func bareEmail(_ s: Substring) -> (String, Substring)? {

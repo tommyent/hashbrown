@@ -1545,6 +1545,51 @@ final class CoreTests: XCTestCase {
 
     /// M5: reference-style links. `[text][label]`, `[text][]` and `[text]` link by a definition anywhere on the
     /// page, before or after them; the definitions stay as written; saving writes references back as references.
+    /// GitHub's answers (`gh api markdown`, 2026-12-22): brackets in an address count while they pair up.
+    func testAnAddressCanHoldBrackets() {
+        for (source, address) in [("[a](https://e.com/S_(p)) end", "https://e.com/S_(p)"), ("[a](https://e.com/S_(p)/x) end", "https://e.com/S_(p)/x"),
+                                  ("[a](https://e.com/S_(a_(b))) end", "https://e.com/S_(a_(b))"), ("[a](https://e.com/x \"title (one\") end", "https://e.com/x"),
+                                  ("[a](https://e.com/x) end", "https://e.com/x")] {
+            XCTAssertEqual(InlineParser.parse(source), [.link(text: [.text("a")], url: address), .text(" end")], source)
+        }
+        XCTAssertEqual(InlineParser.parse("([a](x)) end"), [.text("("), .link(text: [.text("a")], url: "x"), .text(") end")])
+        XCTAssertEqual(InlineParser.parse("![a](S_(p).png) end"), [.image(alt: "a", url: "S_(p).png"), .text(" end")])
+
+        let pictures = "![a](<S_(p.png>)\n\nText ![b](<S_p).png>) end."
+        let document = MDDocument.parse(pictures)
+        XCTAssertEqual(LinkCheck.links(in: document).map(\.target), ["S_(p.png", "S_p).png"])
+        XCTAssertEqual(MarkdownSerializer.serialize(document.blocks), pictures)
+    }
+
+    /// GitHub's answers again: a plain address keeps a bracket that closes one of its own, and no other.
+    func testAPlainAddressCanHoldBrackets() {
+        for (source, address, rest) in [("https://e.com/F_(m) end", "https://e.com/F_(m)", " end"), ("https://e.com/F_(m). end", "https://e.com/F_(m)", ". end"),
+                                        ("https://e.com/F_(m)!", "https://e.com/F_(m)", "!"), ("https://e.com/F_(m)?", "https://e.com/F_(m)", "?"),
+                                        ("https://e.com/F_(m)?q=text end", "https://e.com/F_(m)?q=text", " end"),
+                                        ("https://e.com/F_(m)) end", "https://e.com/F_(m)", ") end"), ("https://e.com/a_(b)_(c) end", "https://e.com/a_(b)_(c)", " end"),
+                                        ("https://e.com/x). more) end", "https://e.com/x", "). more) end"), ("https://e.com/F_(m, end", "https://e.com/F_(m", ", end")] {
+            let read = InlineParser.parse(source)
+            XCTAssertEqual(read, [.link(text: [.text(address)], url: address), .text(rest)], source)
+            XCTAssertEqual(InlineParser.parse(MarkdownSerializer.serializeInlines(read)), read, source)
+        }
+        XCTAssertEqual(InlineParser.parse("(https://e.com/F_(m)) end"),
+                       [.text("("), .link(text: [.text("https://e.com/F_(m)")], url: "https://e.com/F_(m)"), .text(") end")])
+    }
+
+    func testCopiedReferenceKeepsUnpairedParenthesesInItsAddress() {
+        for address in ["https://source.example/rfc(draft", "https://source.example/rfc)draft"] {
+            let source = MDDocument.parse("See [the draft][rfc] for details.\n\n[rfc]: <\(address)>\n")
+            let links = LinkCheck.links(in: source)
+            XCTAssertEqual(links.map(\.target), [address])
+
+            let copied = MarkdownParser.spellingOutReferences(in: Array(source.blocks.prefix(1)))
+            let markdown = MarkdownSerializer.serialize(copied)
+            let pasted = MDDocument.parse(markdown)
+            XCTAssertEqual(LinkCheck.links(in: pasted), links, markdown)
+            XCTAssertEqual(MarkdownSerializer.serialize(pasted.blocks), markdown)
+        }
+    }
+
     func testReferenceLinks() {
         let text = """
         See [the docs][Docs], [Sparkle][] and [sparkle] in *a [nested][docs] span*.

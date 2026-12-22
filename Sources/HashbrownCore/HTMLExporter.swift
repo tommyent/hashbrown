@@ -57,17 +57,38 @@ public enum HTMLExporter {
         </html>
         """
     }
+
+    /// Blocks for another app to paste: what they are and nothing of how the page looks, so they take the looks of
+    /// the mail or document they land in.
+    public static func fragment(_ blocks: [MDBlock], beside file: URL?) -> String {
+        pasted(beside: file) { $0.blocks(blocks) }
+    }
+
+    /// The same for words from inside a sentence, which go into the one they're pasted in.
+    public static func fragment(words: [MDInline], beside file: URL?) -> String {
+        pasted(beside: file) { $0.inline(words) }
+    }
+
+    private static func pasted(beside file: URL?, _ body: (HTMLWriter) -> String) -> String {
+        // Without the charset, Apple's reader takes the text for Latin-1.
+        "<meta charset=\"utf-8\">" + body(HTMLWriter(MDDocument(blocks: []), folder: file?.deletingLastPathComponent(), pasting: true))
+    }
 }
 
 private final class HTMLWriter {
     let folder: URL?
     let escape = HTMLFilePreview.escape
-    var remaining = 64 * 1024 * 1024
+    /// For the clipboard: no styles or anchors to lean on, and only links that work away from the page.
+    let pasting: Bool
+    var remaining: Int
     var anchors: IndexingIterator<[String]>
     let headingIDs: Set<String>
 
-    init(_ document: MDDocument, folder: URL?) {
+    init(_ document: MDDocument, folder: URL?, pasting: Bool = false) {
         self.folder = folder
+        self.pasting = pasting
+        // Every copy pays for its pictures, wanted or not.
+        remaining = (pasting ? 8 : 64) * 1024 * 1024
         let ids = HeadingOutline.targets(in: document, includingNested: true).map(\.heading.anchor)
         anchors = ids.makeIterator()
         headingIDs = Set(ids)
@@ -87,7 +108,7 @@ private final class HTMLWriter {
                 let tag = ordered ? "ol" : "ul"
                 let number = ordered && start != 1 ? " start=\"\(start)\"" : ""
                 let body = items.map { item in
-                    let start = item.checked.map { "<li class=\"task\"><span>\($0 ? "☑" : "☐")</span>" } ?? "<li>"
+                    let start = item.checked.map { "<li class=\"task\"><span>\($0 ? "☑" : "☐")</span>\(pasting ? " " : "")" } ?? "<li>"
                     return "\(start)\(inline(item.inlines))\(self.blocks(item.children, insideList: true))</li>"
                 }.joined(separator: "\n")
                 return "<\(tag)\(number)>\n\(body)\n</\(tag)>"
@@ -103,13 +124,13 @@ private final class HTMLWriter {
                 func row(_ cells: [MDCell], _ tag: String) -> String {
                     let columns = cells.enumerated().map { index, cell in
                         let align = alignment.indices.contains(index) ? alignment[index] : .left
-                        return "<\(tag) class=\"\(align.rawValue)\">\(inline(cell.inlines))</\(tag)>"
+                        return "<\(tag)\(side(align))>\(inline(cell.inlines))</\(tag)>"
                     }
                     return "<tr>" + columns.joined() + "</tr>"
                 }
                 return table("<thead>" + row(header, "th") + "</thead><tbody>" + rows.map { row($0, "td") }.joined() + "</tbody>")
             case .image(_, let alt, let url): return "<p>\(picture(url, alt: alt))</p>"
-            case .math(_, let latex): return "<p class=\"center\">\(math(latex, display: true))</p>"
+            case .math(_, let latex): return "<p\(side(.center))>\(math(latex, display: true))</p>"
             case .rule: return "<hr>"
             case .html(_, let source): return flow(HTMLContent.flow(source))
             }
@@ -117,7 +138,12 @@ private final class HTMLWriter {
     }
 
     func table(_ rows: String) -> String {
-        "<div class=\"scroll\"><table>\(rows)</table></div>"
+        pasting ? "<table border=\"1\" cellspacing=\"0\" cellpadding=\"6\">\(rows)</table>"
+            : "<div class=\"scroll\"><table>\(rows)</table></div>"
+    }
+
+    func side(_ align: Align) -> String {
+        " \(pasting ? "align" : "class")=\"\(align.rawValue)\""
     }
 
     // A remote badge inside a link must keep the destination of the link.
@@ -131,6 +157,8 @@ private final class HTMLWriter {
         guard !url.isEmpty, !url.hasPrefix("/"), !url.hasPrefix("~"), !url.contains("\\"),
               url.rangeOfCharacter(from: .controlCharacters) == nil,
               HTMLSafe.allows(url, schemes: HTMLSafe.linkSchemes) else { return nil }
+        // `notes.md` or `#setup` pasted into a web page would lead somewhere on that site.
+        if pasting, URLComponents(string: url)?.scheme == nil { return nil }
         if url.hasPrefix("#") {
             let fragment = String(url.dropFirst())
             let id = LinkCheck.slug(fragment.removingPercentEncoding ?? fragment)
@@ -162,7 +190,7 @@ private final class HTMLWriter {
             case .definition: return ""
             case .footnote(let label, let definition):
                 let id = "fn:" + escape(label)
-                if linked && !definition { return "<sup>\(escape(label))</sup>" }
+                if (linked || pasting) && !definition { return "<sup>\(escape(label))</sup>" }
                 return definition ? "<strong id=\"\(id)\">\(escape(label)).</strong>"
                     : "<sup><a href=\"#\(id)\">\(escape(label))</a></sup>"
             case .html(let source):
@@ -204,7 +232,7 @@ private final class HTMLWriter {
                 return link(run.link) { _ in body }
             }.joined()
         }
-        func align(_ side: Align?) -> String { side.map { " class=\"\($0.rawValue)\"" } ?? "" }
+        func align(_ value: Align?) -> String { value.map(side) ?? "" }
         return items.map { item -> String in
             switch item {
             case .text(let words, let side, let level):
@@ -245,7 +273,7 @@ private final class HTMLWriter {
             return label
         }
         remaining -= data.utf8.count
-        return remaining < 0 ? "" : "<img src=\"\(escape(data))\" alt=\"\(escape(alt))\">"
+        return remaining < 0 ? label : "<img src=\"\(escape(data))\" alt=\"\(escape(alt))\">"
     }
 
     func png(_ rep: NSBitmapImageRep, name: String, label: String, width: CGFloat) -> String? {
