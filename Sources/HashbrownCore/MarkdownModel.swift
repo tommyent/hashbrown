@@ -369,7 +369,7 @@ public enum MarkdownParser {
     }
 
     /// Where a link's `(address "title")` ends, given the text after its `]`. Nil if that isn't one.
-    private static func linkTail(_ s: Substring.UTF8View) -> String.Index? {
+    fileprivate static func linkTail(_ s: Substring.UTF8View) -> String.Index? {
         func space(_ byte: UInt8) -> Bool { byte == 0x20 || (0x09...0x0D).contains(byte) }
         guard s.first == UInt8(ascii: "(") else { return nil }
         var rest = s.dropFirst().drop(while: space)
@@ -1559,7 +1559,12 @@ enum InlineParser {
 
     private static func linkBody(_ s: Substring) -> (String, String, Substring)? {
         guard let (label, after) = bracketed(s), after.first == "(" else { return nil }
-        var j = after.index(after: after.startIndex)
+        let body = after.dropFirst()
+        if body.first == "<", let end = MarkdownParser.linkTail(after.utf8) {
+            let address = body.dropFirst().prefix { $0 != ">" }
+            return (label, String(address), after[end...])
+        }
+        var j = body.startIndex
         var url = "", open = 0, inAddress = true
         // As GitHub reads it: an address holds brackets of its own, `Swift_(language)`, as long as they pair up.
         while j < after.endIndex, after[j] != ")" || open > 0, after[j] != "\n" {

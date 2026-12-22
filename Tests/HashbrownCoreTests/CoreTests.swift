@@ -1554,6 +1554,25 @@ final class CoreTests: XCTestCase {
         }
         XCTAssertEqual(InlineParser.parse("([a](x)) end"), [.text("("), .link(text: [.text("a")], url: "x"), .text(") end")])
         XCTAssertEqual(InlineParser.parse("![a](S_(p).png) end"), [.image(alt: "a", url: "S_(p).png"), .text(" end")])
+
+        let pictures = "![a](<S_(p.png>)\n\nText ![b](<S_p).png>) end."
+        let document = MDDocument.parse(pictures)
+        XCTAssertEqual(LinkCheck.links(in: document).map(\.target), ["S_(p.png", "S_p).png"])
+        XCTAssertEqual(MarkdownSerializer.serialize(document.blocks), pictures)
+    }
+
+    func testCopiedReferenceKeepsUnpairedParenthesesInItsAddress() {
+        for address in ["https://source.example/rfc(draft", "https://source.example/rfc)draft"] {
+            let source = MDDocument.parse("See [the draft][rfc] for details.\n\n[rfc]: <\(address)>\n")
+            let links = LinkCheck.links(in: source)
+            XCTAssertEqual(links.map(\.target), [address])
+
+            let copied = MarkdownParser.spellingOutReferences(in: Array(source.blocks.prefix(1)))
+            let markdown = MarkdownSerializer.serialize(copied)
+            let pasted = MDDocument.parse(markdown)
+            XCTAssertEqual(LinkCheck.links(in: pasted), links, markdown)
+            XCTAssertEqual(MarkdownSerializer.serialize(pasted.blocks), markdown)
+        }
     }
 
     func testReferenceLinks() {
