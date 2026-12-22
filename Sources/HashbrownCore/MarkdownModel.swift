@@ -498,12 +498,24 @@ public enum MarkdownParser {
     /// The blocks with each link by reference going where `definitions` say, for after a definition's address
     /// is edited. A table's cells keep theirs until the page reads the table again.
     static func following(_ definitions: [String: String], in list: [MDBlock]) -> [MDBlock] {
+        turningReferences(in: list, tables: false) { text, label, url, written in
+            let key = referenceKey(words: writtenWords(MarkdownSerializer.serializeInlines(text), label: label, written: written), label: label)
+            return .reference(text: text, label: label, url: definitions[key] ?? url, written: written)
+        }
+    }
+
+    /// The blocks with each link by reference written with its address, for a page that may define its label
+    /// differently, or not at all.
+    static func spellingOutReferences(in list: [MDBlock]) -> [MDBlock] {
+        turningReferences(in: list, tables: true) { text, _, url, _ in .link(text: text, url: url) }
+    }
+
+    private static func turningReferences(in list: [MDBlock], tables: Bool,
+                                          _ turn: (_ text: [MDInline], _ label: String?, _ url: String, _ written: String?) -> MDInline) -> [MDBlock] {
         func inlines(_ list: [MDInline]) -> [MDInline] {
             list.map { inline in
                 switch inline {
-                case .reference(let text, let label, let url, let written):
-                    let key = referenceKey(words: writtenWords(MarkdownSerializer.serializeInlines(text), label: label, written: written), label: label)
-                    return .reference(text: text, label: label, url: definitions[key] ?? url, written: written)
+                case .reference(let text, let label, let url, let written): return turn(text, label, url, written)
                 case .emphasis(let inner): return .emphasis(inlines(inner))
                 case .strong(let inner): return .strong(inlines(inner))
                 case .strike(let inner): return .strike(inlines(inner))
@@ -522,6 +534,9 @@ public enum MarkdownParser {
                                  items: items.map { MDListItem(checked: $0.checked, inlines: inlines($0.inlines), children: blocks($0.children)) })
                 case .quote(let id, let inner): return .quote(id: id, blocks: blocks(inner))
                 case .callout(let id, let kind, let title, let inner): return .callout(id: id, kind: kind, title: title, blocks: blocks(inner))
+                case .table(let id, let align, let header, let rows) where tables:
+                    func cells(_ row: [MDCell]) -> [MDCell] { row.map { MDCell(inlines: inlines($0.inlines)) } }
+                    return .table(id: id, align: align, header: cells(header), rows: rows.map(cells))
                 default: return block
                 }
             }

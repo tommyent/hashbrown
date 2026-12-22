@@ -1087,7 +1087,8 @@ final class PageController: ObservableObject {
             return (HTMLExporter.fragment(words: words, beside: fileURL), nil)
         }
         let blocks = selectionBlocks(selected)
-        return (HTMLExporter.fragment(blocks, beside: fileURL), MarkdownComments.strippingComments(from: MarkdownSerializer.serialize(blocks)))
+        let markdown = MarkdownSerializer.serialize(MarkdownParser.spellingOutReferences(in: blocks))
+        return (HTMLExporter.fragment(blocks, beside: fileURL), MarkdownComments.strippingComments(from: markdown))
     }
 
     /// The Markdown of a table, diagram or other view on the page, for a copy as plain text.
