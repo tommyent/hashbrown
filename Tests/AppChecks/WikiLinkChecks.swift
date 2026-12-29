@@ -98,6 +98,24 @@ extension AppChecks {
         } catch { expect(false, "prepare the linked note", error.localizedDescription) }
     }
 
+    /// A folder hidden from the sidebar is still there: a link into it works, and its notes aren't followed.
+    static func checkLinksIntoHiddenFolders() {
+        let root = URL(fileURLWithPath: FolderScan.real(FileManager.default.homeDirectoryForCurrentUser), isDirectory: true)
+            .appendingPathComponent("Trail hidden", isDirectory: true)
+        let old = root.appendingPathComponent("Old", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+            try Data("# Route\n\n[Absent](gone.md)\n".utf8).write(to: old.appendingPathComponent("Ridge.md"))
+            let controller = PageController()
+            controller.workspaceTrees = FolderTrees.listing(json: false, hidden: [old])
+            controller.load(text: "[a](Old/Ridge.md) [b](Old/Ridge.md#route) [c](Old/Ridge.md:1) [d](Old/Ridge.md#nowhere)", filename: "Index.md",
+                            url: root.appendingPathComponent("Index.md"))
+            let report = LinkReport.scan(controller.document, current: controller.fileURL, scope: WikiScope(controller))
+            expect(report.issues.map(\.link.text) == ["d"] && report.files == 1,
+                   "a link into a hidden folder is a problem only when it leads nowhere", "\(report.issues.map(\.problem)), \(report.files) files")
+        } catch { expect(false, "prepare the hidden folder", error.localizedDescription) }
+    }
+
     static func checkWikiLinks() {
         let source = "Read [[Harbor log#Reports|the plan]] and **[[North bank]]**.\n"
         let page = Page(source)

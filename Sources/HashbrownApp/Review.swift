@@ -269,12 +269,13 @@ struct LinkReport: Equatable, Sendable {
                     let path = FolderScan.real(file)
                     if headings[path] == nil {
                         let url = URL(fileURLWithPath: path)
-                        guard !scope.containsHidden(path),
-                              (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
                               let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
                             return "Couldn’t check links in \(file.lastPathComponent)"
                         }
-                        enqueue(MDDocument.parse(FilePrep.decode(data)), source: url, path: path)
+                        let page = MDDocument.parse(FilePrep.decode(data))
+                        // A folder hidden from the sidebar is still there to link to; its notes aren't followed.
+                        if scope.containsHidden(path) { headings[path] = LinkCheck.anchors(in: page) } else { enqueue(page, source: url, path: path) }
                     }
                     if let line { return LinkCheck.lineProblem(line, in: file) }
                     guard let heading else { return nil }
