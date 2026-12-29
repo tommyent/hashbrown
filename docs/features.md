@@ -65,7 +65,7 @@ Jump to headings (`⌃⌘O` opens them directly) or open recent files. **Open Fi
 
 **New File**, **New Folder** and **New from Template** show the destination folder. The palette uses the open file’s folder when it belongs to the workspace and is visible, otherwise the first folder you added. **Switch Workspace** keeps the current tabs. **Open Workspace** opens a separate window. Search for `rename workspace`, `close other tabs` or `move tab` to manage the window.
 
-**Copy** gives other apps your headings, lists, tables and links without the theme’s colors or fonts. Select a passage to **Copy as Markdown**. **Copy Location** includes the file and line, while **Copy Path** copies the file path. You can also pin a file, reveal it in Finder or **Export as Markdown Without Comments**. Type `source` to see Markdown beside the page, `history` for saved versions, `compare` for a comparison or `margin` for change marks.
+Select a passage to **Copy as Markdown**. **Copy Location** includes the file and line, while **Copy Path** copies the file path. You can also pin a file, reveal it in Finder or **Export as Markdown Without Comments**. Type `source` to see Markdown beside the page, `history` for saved versions, `compare` for a comparison or `margin` for change marks.
 
 Type `font` and choose **Change Page Font**, **Change Code Font**, **Change Sidebar and Tabs Font** or **Change Heading Font**. For a heading, choose its level first. Type part of a font name to narrow the list. Return applies the choice across windows. Escape goes back without applying it. **Default** resets just that font.
 
@@ -74,6 +74,8 @@ Pause on a family to preview it in the current window. **Change Font for This Fi
 Search for **Text Size**, **Line Spacing**, **Reading Width**, **Editing Width** or **Editor Line Numbers** to adjust the layout. **Change Appearance** switches between Light, Dark and Match System. Type `settings` to open a specific Settings tab.
 
 ![The same rendered page in dark mode](screenshots/reading-dark.png)
+
+**Edit → Copy** (`⌘C`) gives other apps your headings, lists, tables and links without the theme’s colors or fonts.
 
 Press `⌘P` to print or `⇧⌘E` to export a PDF. Both use Solar Dusk, the default theme for light mode. Pages break between lines and table rows.
 
