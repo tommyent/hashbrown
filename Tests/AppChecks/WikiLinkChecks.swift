@@ -71,6 +71,33 @@ extension AppChecks {
         } catch { expect(false, "prepare linked files", error.localizedDescription) }
     }
 
+    /// Where Check Links says a broken link is, when its words or address are also written elsewhere in its block.
+    static func checkLinkedFileLines() {
+        let root = URL(fileURLWithPath: FolderScan.real(FileManager.default.homeDirectoryForCurrentUser), isDirectory: true)
+            .appendingPathComponent("Trail lines", isDirectory: true)
+        let note = root.appendingPathComponent("Note.md")
+        let controller = PageController()
+        controller.load(text: "[Note](Note.md)", filename: "Index.md", url: root.appendingPathComponent("Index.md"))
+        let cases: [(String, String, [Int])] = [
+            ("prose that names the file first", "The gone.md file is described\nin [the log](gone.md).\n", [2]),
+            ("a list that names the file first", "- gone.md is stale\n- kept\n- see [x](gone.md)\n", [3]),
+            ("the same link twice", "- [gone.md](gone.md)\n- kept\n- [gone.md](gone.md)\n", [1, 3]),
+            ("a table cell that names the file first", "| a | b |\n|---|---|\n| [x](gone.md) | late.md |\n| z | [y](late.md) |\n", [3, 4]),
+            ("a name with a space, in angle brackets", "gone b.md\n[z](<gone b.md>)\n", [2]),
+            ("a wiki link under its own word", "gone\n[[gone]]\n", [2]),
+            ("an HTML link", "gone.md\n<a href=\"gone.md\">x</a>\n", [2]),
+            ("a reference link under its own word", "log\n[log][r]\n\n[r]: gone.md\n", [2]),
+        ]
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            for (name, text, lines) in cases {
+                try Data(text.utf8).write(to: note)
+                let found = LinkReport.scan(controller.document, current: controller.fileURL, scope: WikiScope(controller)).issues.map(\.link.line)
+                expect(found == lines, "the report names the link's own line: \(name)", "\(found)")
+            }
+        } catch { expect(false, "prepare the linked note", error.localizedDescription) }
+    }
+
     static func checkWikiLinks() {
         let source = "Read [[Harbor log#Reports|the plan]] and **[[North bank]]**.\n"
         let page = Page(source)

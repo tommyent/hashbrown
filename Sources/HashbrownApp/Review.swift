@@ -236,7 +236,9 @@ struct LinkReport: Equatable, Sendable {
                         line = block.line
                     }
                     let range = (start ?? block.raw.startIndex)..<block.raw.endIndex
-                    if let match = block.raw.range(of: link.target, range: range) ?? block.raw.range(of: link.text, range: range) {
+                    // As a link writes them first: the words or the address alone may also be in the text before it.
+                    let written = link.target.hasPrefix("[[") ? [] : ["](" + link.target, "](<" + link.target, "=\"" + link.target, "[" + link.text]
+                    if let match = (written + [link.target, link.text]).lazy.compactMap({ block.raw.range(of: $0, range: range) }).first {
                         line += block.raw[range.lowerBound..<match.lowerBound].filter { $0 == "\n" }.count
                         start = match.upperBound
                     }

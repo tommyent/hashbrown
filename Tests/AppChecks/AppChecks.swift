@@ -11496,6 +11496,7 @@ import WebKit
         ("checkReferenceLinks", checkReferenceLinks),
         ("checkWikiLinks", checkWikiLinks),
         ("checkLinkedFiles", checkLinkedFiles),
+        ("checkLinkedFileLines", checkLinkedFileLines),
         ("checkHTMLEditing", checkHTMLEditing),
         ("checkWideTables", checkWideTables),
         ("checkWideTableReads", checkWideTableReads),
