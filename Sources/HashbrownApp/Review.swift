@@ -771,37 +771,19 @@ extension PageController {
         let block = links[place].block, id = document.blocks[block].id.uuidString
         guard var found = shown.order.first(where: { $0.id == id })?.range else { return }
         // A block can have the same link or image more than once.
-        let earlier = links[..<place].filter { $0.block == block && $0.target == link.target && $0.image == link.image }.count
+        var earlier = links[..<place].filter { $0.block == block && $0.target == link.target && $0.image == link.image }.count
         let key: NSAttributedString.Key = link.image ? HBKey.image : .link
-        var spans: [NSRange] = []
-        storage.enumerateAttribute(key, in: found) { value, range, _ in
+        storage.enumerateAttribute(key, in: found) { value, range, stop in
             let target = link.image ? (value as? InlineImage)?.url : (value as? String) ?? (value as? URL)?.absoluteString
             guard target == link.target else { return }
-            // Formatting tags inside `<a href=…>` (`<code>`, `<b>`, `<br>`) sit between runs of the same link without `.link`.
-            if !link.image, let last = spans.last, sameHTMLLink(between: NSMaxRange(last), and: range.location, in: storage) {
-                spans[spans.count - 1] = NSUnionRange(last, range)
-            } else {
-                spans.append(range)
-            }
-        }
-        if spans.indices.contains(earlier) { found = spans[earlier] }
-        textView.scrollRangeToVisible(found)
-        flash(found)
-    }
-
-    private func sameHTMLLink(between start: Int, and end: Int, in storage: NSAttributedString) -> Bool {
-        guard start < end else { return false }
-        var same = true
-        let text = storage.string as NSString
-        storage.enumerateAttributes(in: NSRange(location: start, length: end - start)) { attrs, range, stop in
-            let isTag = attrs[HBKey.tag] != nil
-            if (!isTag && attrs[HBKey.shownForTag] == nil)
-                || (isTag && InlineTag(text.substring(with: range))?.name == "a") {
-                same = false
+            if earlier == 0 {
+                found = range
                 stop.pointee = true
             }
+            earlier -= 1
         }
-        return same
+        textView.scrollRangeToVisible(found)
+        flash(found)
     }
 }
 
