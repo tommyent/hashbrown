@@ -1670,7 +1670,7 @@ final class CoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data("one\ntwo\nthree\n".utf8).write(to: folder.appendingPathComponent("notes.md"))
-        var others: [URL: Set<String>] = [:]
+        var others: [String: Set<String>] = [:]
         func problem(_ target: String) -> String? { LinkCheck.problem(with: target, base: folder, own: [], others: &others) }
         XCTAssertNil(problem("notes.md:3"))
         XCTAssertNil(problem("notes.md#L1-L3"))

@@ -44,30 +44,24 @@ public struct WikiLink: Equatable, Sendable {
 
 /// A snapshot of the Markdown files the caller has chosen to include. A target is never a path to open directly.
 public struct WikiFiles: Sendable {
-    public private(set) var files: [URL]
-    private var byName: [String: [URL]]
+    public private(set) var files: [URL] = []
+    private var paths: Set<String> = []
+    private var byName: [String: [URL]] = [:]
 
-    public init(_ urls: [URL]) {
-        var seen = Set<String>()
-        var index: [String: [URL]] = [:]
-        files = urls.filter { file in
-            guard FilePrep.markdownExtensions.contains(file.pathExtension.lowercased()), seen.insert(file.path).inserted else { return false }
-            index[file.deletingPathExtension().lastPathComponent.lowercased(), default: []].append(file)
-            return true
-        }
-        byName = index
-    }
+    public init(_ urls: [URL]) { add(urls) }
 
     /// These files and `urls`, without indexing these again: Check Links asks for every folder it reaches.
-    public func adding(_ urls: [URL]) -> WikiFiles {
+    func adding(_ urls: [URL]) -> WikiFiles {
         var all = self
-        for file in WikiFiles(urls).files {
-            let name = file.deletingPathExtension().lastPathComponent.lowercased()
-            if byName[name]?.contains(where: { $0.path == file.path }) == true { continue }
-            all.files.append(file)
-            all.byName[name, default: []].append(file)
-        }
+        all.add(urls)
         return all
+    }
+
+    private mutating func add(_ urls: [URL]) {
+        for file in urls where FilePrep.markdownExtensions.contains(file.pathExtension.lowercased()) && paths.insert(file.path).inserted {
+            files.append(file)
+            byName[file.deletingPathExtension().lastPathComponent.lowercased(), default: []].append(file)
+        }
     }
 
     public static func beside(_ base: URL) -> [URL] {
@@ -77,7 +71,7 @@ public struct WikiFiles: Sendable {
         return files.filter { FilePrep.markdownExtensions.contains($0.pathExtension.lowercased()) && regular($0) }
     }
 
-    private static func regular(_ file: URL) -> Bool {
+    static func regular(_ file: URL) -> Bool {
         let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         return values?.isRegularFile == true && values?.isSymbolicLink == false
     }
@@ -112,14 +106,8 @@ public struct WikiFiles: Sendable {
             let folder = file.deletingLastPathComponent()
             let links = LinkCheck.links(in: MDDocument.parse(text))
             if links.contains(where: { link in
-                guard !link.image else { return false }
-                if let wiki = WikiLink(link.target) {
-                    let choices = matches(wiki, beside: folder)
-                    return choices.count == 1 && choices[0].path == destination
-                }
-                let path = LinkCheck.lineTarget(link.target)?.path ?? link.target
-                guard let target = LinkCheck.file(for: path, base: folder) else { return false }
-                return target.url.path == standardized
+                guard !link.image, let target = LinkCheck.destination(of: link.target, base: folder, wikiFiles: self) else { return false }
+                return target.path == destination || target.path == standardized
             }) { results.append(file) }
         }
         return results
