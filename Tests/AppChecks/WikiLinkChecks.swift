@@ -69,6 +69,9 @@ extension AppChecks {
             ("a broken inline image", "See ![THE PIC](gone.png) here.\n", "THE PIC"),
             ("an inline image before a link to the same file", "- ![THE PIC](gone.png)\n- [other](gone.png)\n", "THE PIC"),
             ("the second of two inline images in one list", "- ![first](gone.png)\n- ![THE PIC](gone.png)\n", "THE PIC"),
+            ("an HTML link with formatting", "Read <a href='gone.md'>the <code>config</code> guide</a>.\n", "the <code>config</code> guide"),
+            ("after a formatted HTML link in one list", "- <a href='gone.md'>the <code>config</code> guide</a>\n- [THE LOG](gone.md)\n", "THE LOG"),
+            ("two adjacent HTML links", "See <a href='gone.md'>first</a><a href='gone.md'>THE LOG</a>.\n", "THE LOG"),
         ]
         func textView(_ view: NSView) -> HBTextView? {
             if let text = view as? HBTextView { return text }
