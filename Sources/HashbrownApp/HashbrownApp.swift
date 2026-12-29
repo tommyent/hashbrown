@@ -548,12 +548,15 @@ struct HashbrownCommands: Commands {
         NSDocumentController.shared.newDocument(nil)
     }
 
-    /// The notices of what Hashbrown is built with, as a page to read: the bundle's ACKNOWLEDGEMENTS.md.
+    /// The notices of what Hashbrown is built with, as a page to read.
     private func openAcknowledgements() {
-        guard let url = Bundle.main.url(forResource: "ACKNOWLEDGEMENTS", withExtension: "md"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return NSSound.beep() }
+        guard let text = bundled("ACKNOWLEDGEMENTS") else { return NSSound.beep() }
         PendingDocument.prepare(text)
         NSDocumentController.shared.newDocument(nil)
+    }
+
+    private func bundled(_ page: String) -> String? {
+        Bundle.main.url(forResource: page, withExtension: "md").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 
     private func newTab() {
@@ -592,8 +595,10 @@ struct HashbrownCommands: Commands {
         }
     }
 
+    /// Every version's release notes, the newest first (scripts/build.sh joins docs/releases into the page).
     private func showChangelog() {
-        PendingDocument.prepare(ChangelogText.body)
+        guard let text = bundled("WhatsNew") else { return NSSound.beep() }
+        PendingDocument.prepare(text)
         newTab()
     }
 }
