@@ -199,13 +199,90 @@ enum BlockChange {
 }
 
 /// What Check Links found.
-struct LinkReport: Equatable {
+struct LinkReport: Equatable, Sendable {
+    let id = UUID()
     var issues: [LinkIssue] = []
-    /// How many links the page has.
+    var files = 1
     var total = 0
-    var web = 0
+    var webLinks: [DocumentLink] = []
+    var web: Int { webLinks.count }
+    var checkingFiles = false
     var checkedWeb = false
     var checkingWeb = false
+
+    static func scan(_ document: MDDocument, current: URL?, scope: WikiScope) -> LinkReport {
+        var report = LinkReport()
+        var headings: [String: Set<String>] = [:]
+        var pending: [(URL?, [DocumentLink], Set<String>)] = []
+        var workspace: [URL]?
+        var nearby: (base: URL?, notes: WikiFiles)?
+
+        func enqueue(_ page: MDDocument, source: URL?, path: String?) {
+            let anchors = LinkCheck.anchors(in: page)
+            if let path { headings[path] = anchors }
+            var links = LinkCheck.links(in: page)
+            if let source {
+                report.files += 1
+                var previous: Int?
+                var start: String.Index?
+                var line = 0
+                for i in links.indices {
+                    let link = links[i]
+                    links[i].source = source
+                    guard let block = page.sources[page.blocks[link.block].id] else { continue }
+                    if previous != link.block {
+                        previous = link.block
+                        start = block.raw.startIndex
+                        line = block.line
+                    }
+                    let range = (start ?? block.raw.startIndex)..<block.raw.endIndex
+                    if let match = block.raw.range(of: link.target, range: range) ?? block.raw.range(of: link.text, range: range) {
+                        line += block.raw[range.lowerBound..<match.lowerBound].filter { $0 == "\n" }.count
+                        start = match.upperBound
+                    }
+                    links[i].line = line
+                }
+            }
+            pending.append((source?.deletingLastPathComponent() ?? scope.base, links, anchors))
+        }
+
+        // Seed the visited files with the live page. A backlink must never replace its edits with the saved copy.
+        enqueue(document, source: nil, path: current.map(FolderScan.real))
+        while let (base, links, own) = pending.popLast(), !Task.isCancelled {
+            report.total += links.count
+            for link in links {
+                if Task.isCancelled { break }
+                if LinkCheck.isWeb(link.target) {
+                    report.webLinks.append(link)
+                    continue
+                }
+                if link.target.hasPrefix("[["), nearby == nil || nearby?.base != base {
+                    if workspace == nil { workspace = scope.workspaceNotes() }
+                    nearby = (base, scope.notes(beside: base, workspace: workspace ?? []))
+                }
+                let problem = LinkCheck.check(link.target, base: base, own: own, wikiFiles: nearby?.notes) { file, heading, line in
+                    if link.image || !FilePrep.detect(filename: file.lastPathComponent).isMarkdown {
+                        return line.flatMap { LinkCheck.lineProblem($0, in: file) }
+                    }
+                    let path = FolderScan.real(file)
+                    if headings[path] == nil {
+                        let url = URL(fileURLWithPath: path)
+                        guard !scope.containsHidden(path),
+                              (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+                            return "Couldn’t check links in \(file.lastPathComponent)"
+                        }
+                        enqueue(MDDocument.parse(FilePrep.decode(data)), source: url, path: path)
+                    }
+                    if let line { return LinkCheck.lineProblem(line, in: file) }
+                    guard let heading else { return nil }
+                    return LinkCheck.headingProblem(heading, in: file, anchors: headings[path]!)
+                }
+                if let problem { report.issues.append(LinkIssue(link: link, problem: problem)) }
+            }
+        }
+        return report
+    }
 }
 
 /// The history panel's words that count things.
@@ -729,42 +806,62 @@ extension PageController {
         }
     }
 
-    /// Check Links: files and headings straight away, in a sheet that can go on to ask the web links' servers.
+    /// Follow local notes off the main thread. Only the separate web button contacts servers.
     func checkLinks() {
-        guard kind == .markdown else { return }
-        let links = LinkCheck.links(in: document)
-        var report = LinkReport(total: links.count, web: links.filter { LinkCheck.isWeb($0.target) }.count)
-        guard links.contains(where: { $0.target.hasPrefix("[[") }) else {
-            report.issues = LinkCheck.localIssues(in: document, base: baseURL)
-            linkReport = report
-            return
-        }
+        guard kind == .markdown, !showLinkReport else { return }
         let scope = WikiScope(self), original = document, current = fileURL
+        linkReport = LinkReport(checkingFiles: true)
+        showLinkReport = true
+        let scan = Task.detached(priority: .userInitiated) {
+            LinkReport.scan(original, current: current, scope: scope)
+        }
+        linkScan = scan
         Task { [weak self] in
-            report.issues = await Task.detached(priority: .userInitiated) {
-                LinkCheck.localIssues(in: original, base: scope.base, wikiFiles: scope.notes())
-            }.value
-            guard let self, self.fileURL == current, self.document == original, self.linkReport == nil else { return }
+            let report = await scan.value
+            guard let self, self.linkScan == scan else { return }
+            self.linkScan = nil
+            guard self.fileURL == current, self.document == original else {
+                self.showLinkReport = false
+                return
+            }
             self.linkReport = report
         }
     }
 
     func checkWebLinks() {
-        guard var report = linkReport, !report.checkingWeb else { return }
+        guard showLinkReport, !linkReport.checkingWeb else { return }
+        var report = linkReport
         report.checkingWeb = true
         linkReport = report
-        let document = document
         Task {
-            let web = await LinkCheck.checkWeb(LinkCheck.links(in: document))
-            guard self.linkReport != nil else { return }
-            let issues = (report.issues + web).sorted { $0.link.block < $1.link.block }
-            self.linkReport = LinkReport(issues: issues, total: report.total, web: report.web, checkedWeb: true)
+            let web = await LinkCheck.checkWeb(report.webLinks)
+            guard self.linkReport.id == report.id else { return }
+            report.issues += web
+            report.issues.sort { ($0.link.source?.path ?? "", $0.link.block) < ($1.link.source?.path ?? "", $1.link.block) }
+            report.checkingWeb = false
+            report.checkedWeb = true
+            self.linkReport = report
         }
+    }
+
+    /// Keep the results visible through dismissal and open the tab only once the sheet is gone.
+    func linkReportClosed() {
+        linkScan?.cancel()
+        linkScan = nil
+        linkReport = LinkReport()
+        guard let link = linkToOpen, let source = link.source else { return }
+        linkToOpen = nil
+        openFile?(source, link.line > 0 ? .line(link.line) : nil, true)
     }
 
     /// Selects a link from the report on the page. One inside a table or callout isn't in the page's own text,
     /// so its block is shown instead.
     func reveal(_ link: DocumentLink) {
+        if link.source != nil {
+            linkToOpen = link
+            showLinkReport = false
+            return
+        }
         guard let textView, let storage = textView.textStorage else { return }
         var found: NSRange?
         storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, stop in

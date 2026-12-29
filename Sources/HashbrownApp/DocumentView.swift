@@ -841,7 +841,7 @@ private struct DocumentChrome: ViewModifier {
             .sheet(isPresented: $aboutSpot) { SupporterSheet().tint(Color(nsColor: page.theme.accent)) }
             // The Hashbrown menu's item opens the same sheet, in the front window.
             .focusedSceneValue(\.aboutSpot, { aboutSpot = true })
-            .sheet(isPresented: Binding(get: { page.linkReport != nil }, set: { if !$0 { page.linkReport = nil } })) {
+            .sheet(isPresented: $page.showLinkReport, onDismiss: page.linkReportClosed) {
                 LinkReportSheet(page: page).tint(Color(nsColor: page.theme.accent))
             }
             .onReceive(NotificationCenter.default.publisher(for: Anchors.arrived)) { _ in scrollToPendingAnchor() }
@@ -1407,7 +1407,7 @@ private struct LinkReportSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let report = page.linkReport ?? LinkReport()
+        let report = page.linkReport
         VStack(alignment: .leading, spacing: 12) {
             Text(title(report)).font(.title3.bold())
             Text(detail(report))
@@ -1419,6 +1419,10 @@ private struct LinkReportSheet: View {
                         page.reveal(issue.link)
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
+                            if let source = issue.link.source {
+                                Text("\(source.path):\(issue.link.line)")
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                            }
                             Text(issue.link.text.isEmpty ? issue.link.target : issue.link.text).fontWeight(.medium)
                             Text(issue.link.target).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                             Text(issue.problem).font(.caption).foregroundStyle(.red)
@@ -1427,12 +1431,14 @@ private struct LinkReportSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Show this link on the page")
+                    .help(issue.link.source == nil ? "Show this link on the page" : "Open the note containing this link")
                 }
                 .frame(minHeight: 120, maxHeight: 280)
             }
             HStack {
-                if report.checkingWeb {
+                if report.checkingFiles {
+                    ProgressView().controlSize(.small)
+                } else if report.checkingWeb {
                     ProgressView().controlSize(.small)
                     Text("Asking \(report.web) web \(report.web == 1 ? "address" : "addresses")…").foregroundStyle(.secondary)
                 }
@@ -1442,7 +1448,7 @@ private struct LinkReportSheet: View {
                         .disabled(report.checkingWeb)
                         .help("Asks each web address’s server whether the page is there")
                 }
-                Button("Done") { dismiss() }
+                Button(report.checkingFiles ? "Cancel" : "Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -1451,15 +1457,18 @@ private struct LinkReportSheet: View {
     }
 
     private func title(_ report: LinkReport) -> String {
+        if report.checkingFiles { return "Checking links…" }
         if report.total == 0 { return "This page has no links" }
         if report.issues.isEmpty { return report.checkedWeb || report.web == 0 ? "Every link works" : "Links to files and headings work" }
-        return report.issues.count == 1 ? "1 link leads nowhere" : "\(report.issues.count) links lead nowhere"
+        return report.issues.count == 1 ? "1 link needs attention" : "\(report.issues.count) links need attention"
     }
 
     private func detail(_ report: LinkReport) -> String {
+        if report.checkingFiles { return "Reading this page and linked Markdown files." }
         if report.total == 0 { return "Nothing to check." }
         let local = report.total - report.web
-        var parts = ["\(local) to files and headings, checked."]
+        let scope = report.files == 1 ? "" : " across \(report.files) files"
+        var parts = ["Checked \(local) local \(local == 1 ? "link" : "links")\(scope)."]
         if report.web > 0 {
             parts.append(report.checkedWeb ? "\(report.web) web addresses, checked." : "\(report.web) web addresses, not asked yet: checking them contacts their servers.")
         }

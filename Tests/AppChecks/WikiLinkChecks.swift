@@ -3,6 +3,74 @@ import AppKit
 import SwiftUI
 
 extension AppChecks {
+    static func checkLinkedFiles() {
+        let root = URL(fileURLWithPath: FolderScan.real(FileManager.default.homeDirectoryForCurrentUser), isDirectory: true)
+            .appendingPathComponent("Trail", isDirectory: true)
+        let archive = root.appendingPathComponent("Archive", isDirectory: true)
+        let start = root.appendingPathComponent("Index.md")
+        let middle = root.appendingPathComponent("Lake - West.md")
+        let end = archive.appendingPathComponent("Ridge.md")
+        do {
+            try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+            try Data("[Unrelated](unrelated.md)".utf8).write(to: start)
+            try Data("[Missing](log.md)\n".utf8).write(to: middle)
+            let controller = PageController()
+            let live = "[Lake](Lake%20-%20West.md)\n"
+            controller.load(text: live, filename: start.lastPathComponent, url: start)
+            func check() -> LinkReport {
+                controller.checkLinks()
+                let limit = Date().addingTimeInterval(5)
+                while controller.linkReport.checkingFiles, Date() < limit {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                }
+                return controller.linkReport
+            }
+            let first = check()
+            expect(first.total == 2 && first.issues.map(\.link.target) == ["log.md"] &&
+                   first.issues.first?.link.source == middle, "a link in the encoded sibling is checked")
+            controller.showLinkReport = false
+            controller.linkReportClosed()
+            try Data("[Trip](Archive/Ridge.md#route) [Again](Archive/Ridge.md:1)\n".utf8).write(to: middle)
+            try Data("# Route\n\n- [Back](../Index.md)\n- [Absent](marker.md)\n- [Map](https://example.org/)\n".utf8).write(to: end)
+            try Data("Only beside Index".utf8).write(to: root.appendingPathComponent("marker.md"))
+            let report = check()
+            expect(report.files == 3 && report.total == 6 && report.web == 1 && report.webLinks.first?.source == end,
+                   "each linked file is visited once, including cycles and repeated heading and line links")
+            guard let issue = report.issues.first else { return expect(false, "missing file in the archive") }
+            expect(report.issues.count == 1 && issue.link.source == end && issue.link.line == 4 &&
+                   issue.problem == "No file at \(archive.path)/marker.md", "each link uses its own folder and source line")
+            var opened: URL?
+            var anchor: Anchor?
+            controller.openFile = { url, location, newTab in
+                expect(newTab, "opening the result leaves the starting note in its tab")
+                opened = url
+                anchor = location
+            }
+            controller.reveal(issue.link)
+            expect(!controller.showLinkReport && controller.linkReport == report && opened == nil, "the closing sheet keeps its results until the tab can open")
+            controller.linkReportClosed()
+            expect(opened == end && anchor == .line(4), "the result opens its source at the broken link")
+            guard let opened, let anchor else { return }
+            Anchors.pending[opened.standardizedFileURL] = anchor
+            let contents = try String(contentsOf: opened, encoding: .utf8)
+            let view = DocumentView(document: .constant(HashbrownDocument(text: contents)), fileURL: opened)
+            let shown = hosted(view.frame(width: 820, height: 550), dark: false)
+            defer { shown.window.contentView = nil; shown.window.toolbar = nil }
+            func textView(_ view: NSView) -> HBTextView? {
+                if let text = view as? HBTextView { return text }
+                return view.subviews.lazy.compactMap(textView).first
+            }
+            let limit = Date().addingTimeInterval(3)
+            while Anchors.pending[opened.standardizedFileURL] != nil, Date() < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            guard let text = textView(shown.hosting), let page = text.page else { return expect(false, "new note has a text view") }
+            let range = (text.string as NSString).range(of: "Absent")
+            expect(range.location != NSNotFound && text.layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: range.location, effectiveRange: nil) as? NSColor == page.theme.findCurrent,
+                   "a newly opened page highlights the line containing the broken link")
+        } catch { expect(false, "prepare linked files", error.localizedDescription) }
+    }
+
     static func checkWikiLinks() {
         let source = "Read [[Harbor log#Reports|the plan]] and **[[North bank]]**.\n"
         let page = Page(source)
@@ -60,8 +128,8 @@ extension AppChecks {
             wait { opened != nil }
             expect(opened == pilot && anchor == .heading("Low water"), "a wiki link opens the named heading")
             controller.checkLinks()
-            wait { controller.linkReport != nil }
-            expect(controller.linkReport?.total == 1 && controller.linkReport?.issues.isEmpty == true, "Check Links finds the note and heading")
+            wait { !controller.linkReport.checkingFiles }
+            expect(controller.linkReport.total == 2 && controller.linkReport.issues.isEmpty, "Check Links follows the wiki note and its backlink once")
             opened = nil
             let palette = Palette(page: controller, workspace: .constant(Workspace()))
             palette.query = "backlinks"

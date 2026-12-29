@@ -6,6 +6,9 @@ public struct DocumentLink: Equatable, Sendable {
     public var target: String
     public var block: Int
     public var image: Bool
+    /// Set for links found in another note, so the report can show them at their source.
+    var source: URL?
+    var line = 0
 }
 
 /// A link that doesn't lead anywhere.
@@ -127,6 +130,19 @@ public enum LinkCheck {
     /// What's wrong with a link to a file or a section, or nil if it leads somewhere. Web links aren't touched:
     /// `checkWeb` asks their servers. `own` is this document's anchors, and `others` remembers other files'.
     public static func problem(with target: String, base: URL?, own: Set<String>, others: inout [URL: Set<String>], wikiFiles: WikiFiles? = nil) -> String? {
+        check(target, base: base, own: own, wikiFiles: wikiFiles) { file, heading, line in
+            if let line { return lineProblem(line, in: file) }
+            guard let heading else { return nil }
+            if others[file] == nil {
+                others[file] = (try? Data(contentsOf: file)).map { anchors(in: MDDocument.parse(FilePrep.decode($0))) } ?? []
+            }
+            return headingProblem(heading, in: file, anchors: others[file]!)
+        }
+    }
+
+    /// Only an explicit report follows files. Underlining and single-file checks use the same resolution rules.
+    static func check(_ target: String, base: URL?, own: Set<String>, wikiFiles: WikiFiles?,
+                      inspect: (URL, String?, Int?) -> String?) -> String? {
         if let wiki = WikiLink(target) {
             if wiki.page.isEmpty, let heading = wiki.heading {
                 return own.contains(slug(heading)) ? nil : "No heading “\(heading)” on this page"
@@ -135,7 +151,7 @@ public enum LinkCheck {
             let matches = files.matches(wiki, beside: base)
             guard let file = matches.first else { return "No note named “\(wiki.page)”" }
             guard matches.count == 1 else { return "Several notes match “\(wiki.page)”. Include a folder name." }
-            return headingProblem(wiki.heading, in: file, others: &others)
+            return inspect(file, wiki.heading, nil)
         }
         let target = target.trimmingCharacters(in: .whitespaces)
         if target.isEmpty { return "The link has no destination" }
@@ -144,9 +160,7 @@ public enum LinkCheck {
             guard !lined.path.isEmpty, let file = file(for: lined.path, base: base) else { return nil }
             var isFolder: ObjCBool = false
             guard FileManager.default.fileExists(atPath: file.url.path, isDirectory: &isFolder), !isFolder.boolValue else { return "No file at \(file.url.path)" }
-            let text = (try? Data(contentsOf: file.url)).map(FilePrep.decode) ?? ""
-            let count = text.split(separator: "\n", omittingEmptySubsequences: false).count - (text.hasSuffix("\n") ? 1 : 0)
-            return lined.line <= count ? nil : "No line \(lined.line) in \(file.url.lastPathComponent), which has \(count)"
+            return inspect(file.url, nil, lined.line)
         }
         if target.hasPrefix("#") {
             let anchor = String(target.dropFirst())
@@ -156,16 +170,18 @@ public enum LinkCheck {
         guard let file = file(for: target, base: base) else { return nil }
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: file.url.path, isDirectory: &isFolder) else { return "No file at \(file.url.path)" }
-        guard let anchor = file.anchor, !anchor.isEmpty, !isFolder.boolValue, FilePrep.detect(filename: file.url.lastPathComponent).isMarkdown else { return nil }
-        return headingProblem(anchor, in: file.url, others: &others)
+        guard !isFolder.boolValue, FilePrep.detect(filename: file.url.lastPathComponent).isMarkdown else { return nil }
+        return inspect(file.url, file.anchor == "" ? nil : file.anchor, nil)
     }
 
-    private static func headingProblem(_ heading: String?, in file: URL, others: inout [URL: Set<String>]) -> String? {
-        guard let heading else { return nil }
-        if others[file] == nil {
-            others[file] = (try? Data(contentsOf: file)).map { anchors(in: MDDocument.parse(FilePrep.decode($0))) } ?? []
-        }
-        return others[file]!.contains(slug(heading.removingPercentEncoding ?? heading)) ? nil : "No heading “\(heading)” in \(file.lastPathComponent)"
+    static func lineProblem(_ line: Int, in file: URL) -> String? {
+        let text = (try? Data(contentsOf: file)).map(FilePrep.decode) ?? ""
+        let count = text.split(separator: "\n", omittingEmptySubsequences: false).count - (text.hasSuffix("\n") ? 1 : 0)
+        return line <= count ? nil : "No line \(line) in \(file.lastPathComponent), which has \(count)"
+    }
+
+    static func headingProblem(_ heading: String, in file: URL, anchors: Set<String>) -> String? {
+        anchors.contains(slug(heading.removingPercentEncoding ?? heading)) ? nil : "No heading “\(heading)” in \(file.lastPathComponent)"
     }
 
     /// Links to files that aren't there and to sections that don't exist, here or in another Markdown file.

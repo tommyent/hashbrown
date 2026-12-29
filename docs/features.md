@@ -170,7 +170,7 @@ For a Markdown file without a committed version, choose **View → Local History
 
 The margin shows changes since you first opened the file or last chose **Mark Changes as Reviewed**. Saving adds a version and keeps that review point. Changes by other apps are recorded when Hashbrown sees them. At the limit of 30 versions or 16 MB per file, Hashbrown makes space by thinning out older bursts of saves first. The history panel’s **…** menu lets you clear or disable [local history](privacy.md) for this file.
 
-**Check Links…** (`⌃⌘L`) lists links to missing files or headings, which are also underlined in red as you write. The check can ask web servers about web addresses. Find also searches diagram labels.
+**Check Links…** (`⌃⌘L`) checks this page and follows links to saved Markdown files, even across folders. Each file is checked once. Click a problem to see the link in the note that contains it. As you write, red underlines mark broken links on the current page. **Check Web Links** contacts the servers for web addresses found across the checked files. Find also searches diagram labels.
 
 Hashbrown reloads a file when another app or coding agent saves it, including in a background tab, unless the window has unsaved edits. **Open With** remembers the last app. The Dock menu lists recent files and can clear them.
 

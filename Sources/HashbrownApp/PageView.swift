@@ -171,7 +171,10 @@ final class PageController: ObservableObject {
     @Published var localHistory: LocalHistory?
     var historyUnreadable = false
     @Published var selectedLocalID: UUID?
-    @Published var linkReport: LinkReport?
+    var linkScan: Task<LinkReport, Never>?
+    var linkToOpen: DocumentLink?
+    @Published var showLinkReport = false
+    @Published var linkReport = LinkReport()
     var changes: [String: BlockChange] = [:]
     /// Blocks that follow something the last commit had and the page doesn't.
     var removedBefore: Set<String> = []
