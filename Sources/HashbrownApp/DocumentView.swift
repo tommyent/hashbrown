@@ -902,7 +902,7 @@ private struct DocumentChrome: ViewModifier {
     /// A link, `hashbrown://open` or Search in Files named a section or a line of this file. A closed tab's page can
     /// still be in memory: the place is for the one that's open.
     private func scrollToPendingAnchor() {
-        guard !tabs.closed, tabs.window != nil, let url = fileURL?.standardizedFileURL, let anchor = Anchors.pending.removeValue(forKey: url) else { return }
+        guard !tabs.closed, let url = fileURL?.standardizedFileURL, let anchor = Anchors.pending.removeValue(forKey: url) else { return }
         switch anchor {
         case .heading(let heading): page.scrollToHeading(heading)
         case .line(let line): page.scrollToLine(line)
