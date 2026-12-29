@@ -3,19 +3,25 @@
     <channel>
         <title>Hashbrown</title>
         <item>
-            <title>1.2.1</title>
-            <pubDate>Sun, 20 Dec 2026 21:02:01 -0500</pubDate>
+            <title>1.3.0</title>
+            <pubDate>Tue, 29 Dec 2026 13:22:29 -0500</pubDate>
             <link>https://tommyent.github.io/hashbrown/</link>
-            <sparkle:version>4</sparkle:version>
-            <sparkle:shortVersionString>1.2.1</sparkle:shortVersionString>
+            <sparkle:version>5</sparkle:version>
+            <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Hashbrown 1.2.1
+            <description sparkle:format="markdown"><![CDATA[# Hashbrown 1.3.0
 
-- Settings → Command Line can install the `hashbrown` command where `/usr/local/bin` belongs to the administrator. macOS asks for an administrator's password, and the folder is made if it's missing.
-- If a file or folder that isn't a link is already at `/usr/local/bin/hashbrown`, Hashbrown leaves it alone and says so.
+- Chat with an agent about the page you’re reading. If you use the Rex terminal, choose View → Chat with Agent and pick an agent running in Rex on this Mac. Its answers appear beside the page.
+- Files that coding agents open with `hashbrown open` come to one From agents window, grouped by the agent that sent them, with a dot beside each one you haven’t read. Mark Read (⌃⌘Return) closes the tab and keeps the file in the list. Window → From Agents opens the window again.
+- A file that an agent opens from a temporary folder is copied to your default folder, so you can still read it after the original is gone. The Save panel for a new page starts there too. It’s `Documents/Hashbrown` until you change it in Settings → General.
+- Edit → Check Links… follows links into other Markdown files, even across folders. Click a problem to open its note with the broken link or picture marked.
+- Copy gives other apps your headings, lists, tables and links without the theme’s colors or fonts, so a page copied from a dark theme can be read in an email. Lists and tables copied from one page to another stay lists and tables.
+- A link’s address can hold brackets, like `https://en.wikipedia.org/wiki/Swift_(programming_language)`.
+- A reference link takes its address along when you copy it to another page.
+- A file opened at a line or a heading goes there even if you closed its tab a moment before.
 ]]></description>
-            <enclosure url="https://github.com/tommyent/hashbrown/releases/download/v1.2.1/Hashbrown-1.2.1.dmg" length="8661402" type="application/octet-stream" sparkle:edSignature="XqM7ps+TXxraLc272v63C1UaEIxbYL5x+QKD2pMN00MtqJj7uSJ1qVhk3W7DgImaIivosm7zQpcBJCfDc9nCBA=="/>
+            <enclosure url="https://github.com/tommyent/hashbrown/releases/download/v1.3.0/Hashbrown-1.3.0.dmg" length="9179972" type="application/octet-stream" sparkle:edSignature="e1l3cB4ErAD5tT760D0k0k/sVQb1b8VNf1VhfBoRqjUw2n3esi5YyNCeZpPPGDD5R7VRyWHPclu6ziVOjKHKAg=="/>
         </item>
     </channel>
 </rss>
