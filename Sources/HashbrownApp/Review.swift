@@ -760,7 +760,7 @@ extension PageController {
         openFile?(source, .link(link), true)
     }
 
-    /// Selects a link from the report on the page. One inside a table or callout isn't in the page's own text,
+    /// Flashes a link from the report on the page. One inside a table or callout isn't in the page's own text,
     /// so its block is shown instead.
     func reveal(_ link: DocumentLink) {
         func same(_ other: DocumentLink) -> Bool { other.target == link.target && other.image == link.image }
