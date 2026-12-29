@@ -65,7 +65,7 @@ Jump to headings (`⌃⌘O` opens them directly) or open recent files. **Open Fi
 
 **New File**, **New Folder** and **New from Template** show the destination folder. The palette uses the open file’s folder when it belongs to the workspace and is visible, otherwise the first folder you added. **Switch Workspace** keeps the current tabs. **Open Workspace** opens a separate window. Search for `rename workspace`, `close other tabs` or `move tab` to manage the window.
 
-Select a passage to **Copy as Markdown**. **Copy Location** includes the file and line, while **Copy Path** copies the file path. You can also pin a file, reveal it in Finder or **Export as Markdown Without Comments**. Type `source` to see Markdown beside the page, `history` for saved versions, `compare` for a comparison or `margin` for change marks.
+**Copy** gives other apps your headings, lists, tables and links without the theme’s colors or fonts. Select a passage to **Copy as Markdown**. **Copy Location** includes the file and line, while **Copy Path** copies the file path. You can also pin a file, reveal it in Finder or **Export as Markdown Without Comments**. Type `source` to see Markdown beside the page, `history` for saved versions, `compare` for a comparison or `margin` for change marks.
 
 Type `font` and choose **Change Page Font**, **Change Code Font**, **Change Sidebar and Tabs Font** or **Change Heading Font**. For a heading, choose its level first. Type part of a font name to narrow the list. Return applies the choice across windows. Escape goes back without applying it. **Default** resets just that font.
 
@@ -148,9 +148,11 @@ Hashbrown stores comments inside the Markdown file itself as hidden HTML comment
 
 When a coding agent runs `hashbrown open report.md`, the file opens as a tab in one **From agents** window. The sidebar groups files by the agent that sent them, with a dot beside each one you haven’t read. **Mark Read** (`⌃⌘Return`) closes the tab and keeps the file in the list. If the file changes later, its dot comes back. **Window → From Agents** opens the window again.
 
-A file in a temporary folder is copied to **From agents** in your default folder, so you can still read it after the original is gone. The default folder is `Documents/Hashbrown`. Change it in **Settings → General**.
+A file in a temporary folder is copied to **From agents** in your default folder, so you can still read it after the original is gone. The default folder is `Documents/Hashbrown`, and the Save panel for a new page starts there too. Change it in **Settings → General**.
 
 ## Chat with an agent
+
+![A field guide review from an agent, with a chat about it beside the page](screenshots/chat.png)
 
 If you use the Rex terminal, you can write to an agent about the page you’re reading. Choose **View → Chat with Agent**, or click the speech bubbles at the right of the top bar, and pick an agent running in Rex on this Mac. Those working in the file’s folder are listed first.
 
@@ -170,7 +172,7 @@ For a Markdown file without a committed version, choose **View → Local History
 
 The margin shows changes since you first opened the file or last chose **Mark Changes as Reviewed**. Saving adds a version and keeps that review point. Changes by other apps are recorded when Hashbrown sees them. At the limit of 30 versions or 16 MB per file, Hashbrown makes space by thinning out older bursts of saves first. The history panel’s **…** menu lets you clear or disable [local history](privacy.md) for this file.
 
-**Check Links…** (`⌃⌘L`) checks this page and follows links to saved Markdown files, even across folders. Each file is checked once. Click a problem to see the link in the note that contains it. As you write, red underlines mark broken links on the current page. **Check Web Links** contacts the servers for web addresses found across the checked files. Find also searches diagram labels.
+**Check Links…** (`⌃⌘L`) checks this page and follows links to saved Markdown files, even across folders. Each file is checked once. Click a problem to open its note with the broken link or picture marked. As you write, red underlines mark broken links on the current page. **Check Web Links** contacts the servers for web addresses found across the checked files. Find also searches diagram labels.
 
 Hashbrown reloads a file when another app or coding agent saves it, including in a background tab, unless the window has unsaved edits. **Open With** remembers the last app. The Dock menu lists recent files and can clear them.
 

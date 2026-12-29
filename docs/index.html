@@ -108,6 +108,8 @@
     }
     .features p, .gallery > p, .settings p { margin-block-start: .55rem; color: var(--muted); }
     .features p { max-inline-size: 36ch; }
+    #chat + p { max-inline-size: 66ch; }
+    .gallery > figure { margin-block-start: 1.5rem; }
     .pair {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -209,7 +211,18 @@
         <li><h3>Open file paths</h3><p>Hold ⌘ over a path like <code>notes/plan.md:120</code> and click. Markdown opens in a new tab at that line, or its open tab comes forward. Scripts are shown in Finder.</p></li>
         <li><h3>Connect notes</h3><p>Link a note by name with <code>[[Page]]</code>. Show Backlinks lists the notes that link to the one you’re reading.</p></li>
         <li><h3>Review a folder</h3><p>Step through a folder’s notes with ⌥⌘[ and ⌥⌘], and mark each one reviewed.</p></li>
+        <li><h3>Check links</h3><p>Check Links finds links that lead nowhere, on the page and in the notes it links to. Click one to open its note with the link marked.</p></li>
+        <li><h3>Read what agents write</h3><p>Files that coding agents open with <code>hashbrown open</code> come to one window, grouped by the agent that sent them. A dot marks each one you haven’t read.</p></li>
+        <li><h3>Copy without the theme</h3><p>Paste into an email or a document and keep the headings, lists, tables and links. The theme’s colors and fonts stay behind.</p></li>
       </ul>
+    </section>
+    <section class="gallery wrap" aria-labelledby="chat">
+      <h2 id="chat">Chat with an agent about the page</h2>
+      <p>If you use the Rex terminal, pick an agent running on your Mac and write to it while you read. Its answers appear beside the page, and the chat stays out of the file.</p>
+      <figure>
+        <a class="window" href="screenshots/chat.png"><img src="screenshots/chat.png" width="2740" height="1720" loading="lazy" alt="The From agents window with a review from an agent open and a chat about it beside the page."></a>
+        <figcaption>Choose View → Chat with Agent.</figcaption>
+      </figure>
     </section>
     <section class="gallery wrap" aria-labelledby="gallery">
       <h2 id="gallery">One field guide, two themes</h2>
