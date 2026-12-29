@@ -954,16 +954,20 @@ enum SidebarOpen {
     /// Sidebar picks reuse only a blank Untitled tab. Links and Folder Review can navigate a named tab in place.
     /// An already-open file always comes forward. Returns true only when this tab took the file.
     /// `sidebar` is the new tab's, where the window's may not be known yet (the From agents window just made).
+    /// `done` is called once the file is there, or couldn't be opened.
     @discardableResult
-    static func open(_ url: URL, from window: NSWindow?, newTab: Bool, replaceNamed: Bool = false, sidebar: WindowTabs.Sidebar? = nil) -> Bool {
+    static func open(_ url: URL, from window: NSWindow?, newTab: Bool, replaceNamed: Bool = false, sidebar: WindowTabs.Sidebar? = nil,
+                     done: @escaping () -> Void = {}) -> Bool {
         let url = documentURL(url)
         let controller = NSDocumentController.shared
         if let open = controller.document(for: url) {
             open.showWindows()
+            done()
             return false
         }
         if !newTab, let old = window.flatMap({ controller.document(for: $0) }),
            !old.isDocumentEdited, old.fileURL == nil || replaceNamed {
+            defer { done() }
             do {
                 try show(url, in: old)
                 return true
@@ -976,6 +980,7 @@ enum SidebarOpen {
         let scrollY = SidebarScroll.offset(in: window)
         handoff[url] = WindowTabs.sidebar(of: window) ?? sidebar
         openDocument(url) { document, error in
+            defer { done() }
             guard let document else {
                 handoff[url] = nil
                 _ = consumeOpenInEdit(url)

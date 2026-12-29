@@ -42,7 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated { AppState.shared.watchMacLook() }
+        MainActor.assumeIsolated {
+            AppState.shared.watchMacLook()
+            FromAgents.shared.startedFor = []
+        }
         // Tabs unless the Mac's own setting says otherwise, set before any window opens: set once launching had
         // finished, the files opened with the app were windows and later ones tabs.
         NSWindow.allowsAutomaticWindowTabbing = true

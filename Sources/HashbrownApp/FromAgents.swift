@@ -106,6 +106,10 @@ final class FromAgents: ObservableObject {
         }
     }
 
+    /// The files whose links started the app: held until launch has finished, so that they open after the older unread
+    /// ones and in front of them (`openUnread`). Nil while the app runs.
+    var startedFor: [URL]?
+
     /// `hashbrown open` from an agent: on record, copied if it's temporary, and shown in the From agents window.
     /// `pane` is the Rex pane it came from, if the link names one.
     func arrived(_ url: URL, from sender: AgentSender, pane: String? = nil, anchor: Anchor? = nil) {
@@ -123,7 +127,8 @@ final class FromAgents: ObservableObject {
             records[0] = AgentFiles.seen(records[0], stamp: Self.stamp(url.path), text: FilePrep.decode(data))
         }
         save()
-        open(url, anchor: anchor)
+        if let anchor { Anchors.pending[url.standardizedFileURL] = anchor }
+        if startedFor != nil { startedFor?.append(url) } else { open(url) }
     }
 
     /// A page read its file from disk (opened, or reloaded after another program wrote it): unless the file has
@@ -167,39 +172,48 @@ final class FromAgents: ObservableObject {
 
     /// The window just made, until its page has appeared and it's found by its sidebar (`WindowTabs.agentsWindow`).
     private weak var made: NSWindow?
-    /// Files that came while the window was being made: they go in it once it's there.
-    private var waiting: [URL]?
+    /// Files to show, once the one being opened is there: opened together they're ready in any order, and the last to
+    /// be ready was the tab in front.
+    private var waiting: [URL] = []
+    private var opening = false
 
     /// Shows a file in the From agents window: a tab at the end of it, or the window made for it. A file open
-    /// anywhere comes forward where it is.
-    func open(_ url: URL, anchor: Anchor? = nil) {
-        if let anchor { Anchors.pending[url.standardizedFileURL] = anchor }
+    /// anywhere comes forward where it is. The last file asked for is the one in front.
+    func open(_ url: URL) {
+        waiting.append(url)
+        if !opening { openNext() }
+    }
+
+    private func openNext() {
+        opening = !waiting.isEmpty
+        guard opening else { return }
+        let url = waiting.removeFirst()
+        func opened() {
+            NotificationCenter.default.post(name: Anchors.arrived, object: nil)
+            openNext()
+        }
         let sidebar = WindowTabs.Sidebar(shown: true, agents: true)
         let window = WindowTabs.agentsWindow ?? made.flatMap { NSDocumentController.shared.document(for: $0) != nil ? $0 : nil }
         if let window {
             // A tab joining the window takes its sidebar as it is (`WindowTabs.join`).
-            SidebarOpen.open(url, from: window.tabGroup?.windows.last ?? window, newTab: true, sidebar: sidebar)
-        } else if waiting != nil {
-            if waiting?.contains(url) == false { waiting?.append(url) }
+            SidebarOpen.open(url, from: window.tabGroup?.windows.last ?? window, newTab: true, sidebar: sidebar, done: opened)
         } else {
-            waiting = []
-            SidebarOpen.openWindow(url, sidebar: sidebar) { [weak self] window in
-                guard let self else { return }
+            SidebarOpen.openWindow(url, sidebar: sidebar) { window in
                 self.made = window
-                let next = self.waiting ?? []
-                self.waiting = nil
-                for file in next where file != url { self.open(file) }
+                opened()
             }
         }
-        NotificationCenter.default.post(name: Anchors.arrived, object: nil)
     }
 
-    /// At launch: the files not read yet, as the tabs of one window, the oldest first.
+    /// At launch: the files not read yet, as the tabs of one window, the oldest first, then the files whose links
+    /// started the app, the last of them in front.
     @discardableResult
     func openUnread() -> Int {
-        let unread = records.filter { isUnreadNow($0) }.compactMap(shown).reversed()
-        for url in unread { open(url) }
-        return unread.count
+        let asked = startedFor ?? []
+        startedFor = nil
+        let files = records.filter { isUnreadNow($0) }.compactMap(shown).reversed().filter { !asked.contains($0) } + asked
+        for url in files { open(url) }
+        return files.count
     }
 
     /// The read rule with the file's date read now, for launch, before the first refresh is in.

@@ -184,9 +184,42 @@ extension AppChecks {
         expect(gone.flatMap(agents.shown) == firstCopy && gone.map(agents.isUnread) == false,
                "a temporary file that's gone opens from its copy, and keeps its read mark")
 
+        // Started by an agent's link, with older files unread: the file the link names is in front, a new one, one
+        // read before, and the oldest unread one alike. Files asked for together are ready in any order, as the app's
+        // documents are: here the last one first.
+        func quit() {
+            for tab in windows where WindowTabs.isAgents(tab) { tab.performClose(nil) }
+            for document in documents where document.fileURL != plain { NSDocumentController.shared.removeDocument(document) }
+        }
+        let openNow = SidebarOpen.openDocument
+        var delay = 0.0
+        SidebarOpen.openDocument = { url, done in
+            delay -= 0.02
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1 + delay) { openNow(url, done) }
+        }
+        let fresh = scratch.appendingPathComponent("fresh.md")
+        try? Data("# fresh.md\n".utf8).write(to: fresh)
+        for (asked, what) in [(fresh, "a new file"), (fresh, "a file read before"), (second, "the oldest unread file")] {
+            quit()
+            delay = 0
+            agents.startedFor = []
+            agents.arrived(asked, from: codex)
+            agents.openUnread()
+            let order = [second, third].filter { $0 != asked } + [asked]
+            wait { group(of: asked).count == order.count }
+            finishQueuedWork()
+            func file(_ window: NSWindow?) -> URL? { window.flatMap { NSDocumentController.shared.document(for: $0)?.fileURL } }
+            let tabs = group(of: asked)
+            let front = file(tabs.first?.tabGroup?.selectedWindow)
+            expect(tabs.map(file) == order && front == asked, "started by an agent's link, the app has \(what) in front, after the older unread ones in order",
+                   "tabs \(tabs.map { file($0)?.lastPathComponent ?? "none" }), front \(front?.lastPathComponent ?? "none")")
+            if asked == fresh { agents.markRead(fresh, text: nil) }
+        }
+        SidebarOpen.openDocument = openNow
+        agents.remove(agents.records.first { $0.path == fresh.path }!)
+
         // Launch: the windows close at quit; the unread ones come back as one window's tabs, the read one doesn't.
-        for tab in group(of: second) { tab.performClose(nil) }
-        for document in documents where document.fileURL != plain { NSDocumentController.shared.removeDocument(document) }
+        quit()
         let opened = agents.openUnread()
         let back = group(of: second)
         expect(opened == 2 && back.count == 2 && Set(back) == Set(group(of: third))
