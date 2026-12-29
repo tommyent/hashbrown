@@ -763,15 +763,16 @@ extension PageController {
     /// Selects a link from the report on the page. One inside a table or callout isn't in the page's own text,
     /// so its block is shown instead.
     func reveal(_ link: DocumentLink) {
+        func same(_ other: DocumentLink) -> Bool { other.target == link.target && other.image == link.image }
         let links = LinkCheck.links(in: document)
         // The page may have changed since it was checked.
-        let unmoved = links.indices.contains(link.place) && links[link.place].target == link.target && links[link.place].image == link.image
+        let unmoved = links.indices.contains(link.place) && same(links[link.place])
         guard let textView, let storage = textView.textStorage,
-              let place = unmoved ? link.place : links.firstIndex(where: { $0.target == link.target && $0.image == link.image }) else { return }
+              let place = unmoved ? link.place : links.firstIndex(where: same) else { return }
         let block = links[place].block, id = document.blocks[block].id.uuidString
         guard var found = shown.order.first(where: { $0.id == id })?.range else { return }
         // A block can have the same link or image more than once.
-        var earlier = links[..<place].filter { $0.block == block && $0.target == link.target && $0.image == link.image }.count
+        var earlier = links[..<place].filter { $0.block == block && same($0) }.count
         let key: NSAttributedString.Key = link.image ? HBKey.image : .link
         storage.enumerateAttribute(key, in: found) { value, range, stop in
             let target = link.image ? (value as? InlineImage)?.url : (value as? String) ?? (value as? URL)?.absoluteString
