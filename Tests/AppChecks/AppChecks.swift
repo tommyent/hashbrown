@@ -5574,14 +5574,14 @@ import WebKit
         let text = "# Long\n\n" + (1...120).map { "Line \($0).\n\n" }.joined()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? Data(text.utf8).write(to: file)
-        func open() -> (window: NSWindow, scrolled: () -> CGFloat) {
+        func open() -> (window: NSWindow, hosting: NSView, scrolled: () -> CGFloat) {
             let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: file))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 500),
                                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = hosting
             func find(_ view: NSView) -> HBTextView? { (view as? HBTextView) ?? view.subviews.lazy.compactMap(find).first }
-            return (window, { find(hosting)?.enclosingScrollView?.contentView.bounds.minY ?? -1 })
+            return (window, hosting, { find(hosting)?.enclosingScrollView?.contentView.bounds.minY ?? -1 })
         }
         func wait(until done: () -> Bool) {
             let end = Date().addingTimeInterval(3)
@@ -5597,9 +5597,20 @@ import WebKit
         let second = open()
         wait { second.scrolled() > 0 }
         expect(second.scrolled() > 0, "and again once its tab was closed", "at \(second.scrolled())")
-        Anchors.pending[url] = nil
-        for window in [first.window, second.window] { window.contentView = nil; window.toolbar = nil }
+        let secondModel = WindowTabs.models.object(forKey: second.window)
         second.window.close()
+        second.window.contentView = nil
+        Anchors.pending[url] = .line(150)
+        NotificationCenter.default.post(name: Anchors.arrived, object: nil)
+        let third = open()
+        wait { third.scrolled() > 0 }
+        expect(secondModel?.closed == true && third.scrolled() > 0,
+               "and again once a closed tab’s view has left its window",
+               "closed \(String(describing: secondModel?.closed)), at \(third.scrolled())")
+        _ = (first.hosting, second.hosting, third.hosting)
+        Anchors.pending[url] = nil
+        for window in [first.window, second.window, third.window] { window.contentView = nil; window.toolbar = nil }
+        third.window.close()
     }
 
     static func checkTopBar() {

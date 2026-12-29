@@ -35,11 +35,11 @@ final class WindowTabs: ObservableObject {
 
     func attach(_ window: NSWindow?) {
         self.window = window
-        closed = false
         tabWatch = nil
         lastGroup = window?.tabGroup
         lastPeers = []
         if let window {
+            closed = false
             Self.models.setObject(self, forKey: window)
             if born == 0 { Self.made += 1; born = Self.made }
             // Track sibling tabs as soon as the window joins a tab group, because AppKit detaches a closing
