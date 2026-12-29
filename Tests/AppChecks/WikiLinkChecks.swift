@@ -66,6 +66,9 @@ extension AppChecks {
             ("the second of two in one list", "- [log][r]\n- kept\n- [THE LOG](gone.md)\n\n[r]: gone.md\n", "THE LOG"),
             ("the second of two, further down", "[log](gone.md)\n\nKept.\n\n[THE LOG](gone.md)\n", "THE LOG"),
             ("in a table, which is marked whole", "[log](gone.md)\n\n| a |\n|---|\n| [x](gone.md) |\n", "\u{FFFC}"),
+            ("a broken inline image", "See ![THE PIC](gone.png) here.\n", "THE PIC"),
+            ("an inline image before a link to the same file", "- ![THE PIC](gone.png)\n- [other](gone.png)\n", "THE PIC"),
+            ("the second of two inline images in one list", "- ![first](gone.png)\n- ![THE PIC](gone.png)\n", "THE PIC"),
         ]
         func textView(_ view: NSView) -> HBTextView? {
             if let text = view as? HBTextView { return text }
@@ -80,7 +83,7 @@ extension AppChecks {
                 start.load(text: "[Note](<Note \(index).md>)", filename: "Index.md", url: root.appendingPathComponent("Index.md"))
                 var report = LinkReport()
                 report.follow(start.document, file: start.fileURL, scope: WikiScope(start))
-                guard let link = report.issues.last?.link else { expect(false, "a broken link: \(name)"); continue }
+                guard let link = (report.issues.first(where: { $0.link.text == marked }) ?? report.issues.last)?.link else { expect(false, "a broken link: \(name)"); continue }
                 Anchors.pending[note.standardizedFileURL] = .link(link)
                 let view = DocumentView(document: .constant(HashbrownDocument(text: contents)), fileURL: note)
                 let shown = hosted(view.frame(width: 820, height: 550), dark: false)

@@ -765,15 +765,17 @@ extension PageController {
     func reveal(_ link: DocumentLink) {
         let links = LinkCheck.links(in: document)
         // The page may have changed since it was checked.
-        let unmoved = links.indices.contains(link.place) && links[link.place].target == link.target
+        let unmoved = links.indices.contains(link.place) && links[link.place].target == link.target && links[link.place].image == link.image
         guard let textView, let storage = textView.textStorage,
-              let place = unmoved ? link.place : links.firstIndex(where: { $0.target == link.target }) else { return }
+              let place = unmoved ? link.place : links.firstIndex(where: { $0.target == link.target && $0.image == link.image }) else { return }
         let block = links[place].block, id = document.blocks[block].id.uuidString
         guard var found = shown.order.first(where: { $0.id == id })?.range else { return }
-        // A block can have the same link more than once.
-        var earlier = links[..<place].filter { $0.block == block && $0.target == link.target && !$0.image }.count
-        storage.enumerateAttribute(.link, in: found) { value, range, stop in
-            guard ((value as? String) ?? (value as? URL)?.absoluteString) == link.target else { return }
+        // A block can have the same link or image more than once.
+        var earlier = links[..<place].filter { $0.block == block && $0.target == link.target && $0.image == link.image }.count
+        let key: NSAttributedString.Key = link.image ? HBKey.image : .link
+        storage.enumerateAttribute(key, in: found) { value, range, stop in
+            let target = link.image ? (value as? InlineImage)?.url : (value as? String) ?? (value as? URL)?.absoluteString
+            guard target == link.target else { return }
             if earlier == 0 {
                 found = range
                 stop.pointee = true
