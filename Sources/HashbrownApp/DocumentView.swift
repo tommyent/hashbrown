@@ -1474,7 +1474,8 @@ private struct LinkReportSheet: View {
         let scope = report.files == 1 ? "" : " across \(report.files) files"
         var parts = ["Checked \(local) local \(local == 1 ? "link" : "links")\(scope)."]
         if web > 0 {
-            parts.append(report.checkedWeb ? "\(web) web addresses, checked." : "\(web) web addresses, not asked yet: checking them contacts their servers.")
+            let addresses = "\(web) web \(web == 1 ? "address" : "addresses")"
+            parts.append(report.checkedWeb ? "\(addresses), checked." : "\(addresses), not asked yet: checking \(web == 1 ? "it contacts its server" : "them contacts their servers").")
         }
         return parts.joined(separator: " ")
     }
