@@ -25,7 +25,7 @@ final class WindowTabs: ObservableObject {
     private var tabWatch: NSKeyValueObservation?
     private weak var lastGroup: NSWindowTabGroup?
     private var lastPeers: [ClosedTabs.WeakWindow] = []
-    fileprivate private(set) var closed = false
+    private(set) var closed = false
     /// This tab's file URL, for recording it when the tab closes.
     var fileURL: (() -> URL?)?
     /// Replaces this window's workspace in place (told to the window's other tabs through `sidebar`).

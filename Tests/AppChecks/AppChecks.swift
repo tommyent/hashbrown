@@ -5566,6 +5566,42 @@ import WebKit
         expect(model == nil, "a closed tab's model leaves memory, and its page with it")
     }
 
+    /// macOS keeps a closed tab's window and its page for a while. That page took the place asked for when its file
+    /// was opened again, and the new page stayed at its top (seen on the test Mac, 2026-12-29).
+    static func checkAClosedTabLeavesThePlaceAskedFor() {
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Closed tab", isDirectory: true)
+        let file = folder.appendingPathComponent("long.md"), url = file.standardizedFileURL
+        let text = "# Long\n\n" + (1...120).map { "Line \($0).\n\n" }.joined()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? Data(text.utf8).write(to: file)
+        func open() -> (window: NSWindow, scrolled: () -> CGFloat) {
+            let hosting = NSHostingView(rootView: DocumentView(document: .constant(HashbrownDocument(text: text)), fileURL: file))
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 500),
+                                  styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            func find(_ view: NSView) -> HBTextView? { (view as? HBTextView) ?? view.subviews.lazy.compactMap(find).first }
+            return (window, { find(hosting)?.enclosingScrollView?.contentView.bounds.minY ?? -1 })
+        }
+        func wait(until done: () -> Bool) {
+            let end = Date().addingTimeInterval(3)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } while !done() && Date() < end
+        }
+        let first = open()
+        Anchors.pending[url] = .line(150)
+        wait { first.scrolled() > 0 }
+        expect(first.scrolled() > 0, "a file opens at the line asked for", "at \(first.scrolled())")
+        first.window.close()
+        Anchors.pending[url] = .line(150)
+        NotificationCenter.default.post(name: Anchors.arrived, object: nil)
+        let second = open()
+        wait { second.scrolled() > 0 }
+        expect(second.scrolled() > 0, "and again once its tab was closed", "at \(second.scrolled())")
+        Anchors.pending[url] = nil
+        for window in [first.window, second.window] { window.contentView = nil; window.toolbar = nil }
+        second.window.close()
+    }
+
     static func checkTopBar() {
         let prior = AppState.supporterReady
         AppState.supporterReady = false
@@ -11563,6 +11599,7 @@ import WebKit
         ("checkFindFloats", checkFindFloats),
         ("checkTopBar", checkTopBar),
         ("checkAClosedTabLetsGo", checkAClosedTabLetsGo),
+        ("checkAClosedTabLeavesThePlaceAskedFor", checkAClosedTabLeavesThePlaceAskedFor),
         ("checkHistoryBeside", checkHistoryBeside),
         ("checkPageFollowsItsDocument", checkPageFollowsItsDocument),
         ("checkALinkOpensItsFile", checkALinkOpensItsFile),
@@ -11740,6 +11777,7 @@ import WebKit
         if CommandLine.arguments.contains("--window-checks") {
             checkTopBar()
             checkAClosedTabLetsGo()
+            checkAClosedTabLeavesThePlaceAskedFor()
             checkVersionHistory()
             checkPageFollowsItsDocument()
             checkALinkOpensItsFile()

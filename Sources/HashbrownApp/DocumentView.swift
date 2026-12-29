@@ -156,7 +156,7 @@ struct DocumentView: View {
 
     var body: some View {
         split
-        .modifier(DocumentChrome(page: page, document: $document, fileURL: fileURL, aboutSpot: $aboutSpot))
+        .modifier(DocumentChrome(page: page, tabs: tabs, document: $document, fileURL: fileURL, aboutSpot: $aboutSpot))
         .focusedSceneValue(\.sidebarShown, $showsSidebar)
         .focusedSceneObject(page)
         .focusedSceneValue(\.workspace, $workspace)
@@ -798,6 +798,7 @@ struct VersionHistoryPanel: View {
 
 private struct DocumentChrome: ViewModifier {
     @ObservedObject var page: PageController
+    let tabs: WindowTabs
     @Binding var document: HashbrownDocument
     var fileURL: URL?
     /// The sheet about the supporter's spot, which the spot's own button opens too.
@@ -898,9 +899,10 @@ private struct DocumentChrome: ViewModifier {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrollToPendingAnchor() }
     }
 
-    /// A link, `hashbrown://open` or Search in Files named a section or a line of this file.
+    /// A link, `hashbrown://open` or Search in Files named a section or a line of this file. A closed tab's page can
+    /// still be in memory: the place is for the one that's open.
     private func scrollToPendingAnchor() {
-        guard let url = fileURL?.standardizedFileURL, let anchor = Anchors.pending.removeValue(forKey: url) else { return }
+        guard !tabs.closed, let url = fileURL?.standardizedFileURL, let anchor = Anchors.pending.removeValue(forKey: url) else { return }
         switch anchor {
         case .heading(let heading): page.scrollToHeading(heading)
         case .line(let line): page.scrollToLine(line)
