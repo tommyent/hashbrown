@@ -44,8 +44,8 @@ public struct WikiLink: Equatable, Sendable {
 
 /// A snapshot of the Markdown files the caller has chosen to include. A target is never a path to open directly.
 public struct WikiFiles: Sendable {
-    public let files: [URL]
-    private let byName: [String: [URL]]
+    public private(set) var files: [URL]
+    private var byName: [String: [URL]]
 
     public init(_ urls: [URL]) {
         var seen = Set<String>()
@@ -56,6 +56,18 @@ public struct WikiFiles: Sendable {
             return true
         }
         byName = index
+    }
+
+    /// These files and `urls`, without indexing these again: Check Links asks for every folder it reaches.
+    public func adding(_ urls: [URL]) -> WikiFiles {
+        var all = self
+        for file in WikiFiles(urls).files {
+            let name = file.deletingPathExtension().lastPathComponent.lowercased()
+            if byName[name]?.contains(where: { $0.path == file.path }) == true { continue }
+            all.files.append(file)
+            all.byName[name, default: []].append(file)
+        }
+        return all
     }
 
     public static func beside(_ base: URL) -> [URL] {

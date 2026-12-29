@@ -214,7 +214,7 @@ struct LinkReport: Equatable, Sendable {
         var report = LinkReport()
         var headings: [String: Set<String>] = [:]
         var pending: [(URL?, [DocumentLink], Set<String>)] = []
-        var workspace: [URL]?
+        var workspace: WikiFiles?
         var nearby: (base: URL?, notes: WikiFiles)?
 
         func enqueue(_ page: MDDocument, source: URL?, path: String?) {
@@ -259,8 +259,9 @@ struct LinkReport: Equatable, Sendable {
                     continue
                 }
                 if link.target.hasPrefix("[["), nearby == nil || nearby?.base != base {
-                    if workspace == nil { workspace = scope.workspaceNotes() }
-                    nearby = (base, scope.notes(beside: base, workspace: workspace ?? []))
+                    let known = workspace ?? scope.workspaceNotes()
+                    workspace = known
+                    nearby = (base, scope.notes(beside: base, workspace: known))
                 }
                 let problem = LinkCheck.check(link.target, base: base, own: own, wikiFiles: nearby?.notes) { file, heading, line in
                     if link.image || !FilePrep.detect(filename: file.lastPathComponent).isMarkdown {

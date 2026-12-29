@@ -14,13 +14,13 @@ struct WikiScope: Sendable {
         trees = page.workspaceTrees?.trees ?? [:]
     }
 
-    func workspaceNotes() -> [URL] {
+    func workspaceNotes() -> WikiFiles {
         var files = [URL]()
         for folder in folders {
             if Task.isCancelled { break }
             files += (trees[folder] ?? FolderScan.scan(folder, hidden: hidden)).files
         }
-        return files
+        return WikiFiles(files)
     }
 
     func containsHidden(_ path: String) -> Bool {
@@ -31,10 +31,9 @@ struct WikiScope: Sendable {
         notes(beside: base, workspace: workspaceNotes())
     }
 
-    func notes(beside base: URL?, workspace: [URL]) -> WikiFiles {
-        var files = workspace
-        if let base, !containsHidden(FolderScan.real(base)) { files += WikiFiles.beside(base) }
-        return WikiFiles(files)
+    func notes(beside base: URL?, workspace: WikiFiles) -> WikiFiles {
+        guard let base, !containsHidden(FolderScan.real(base)) else { return workspace }
+        return workspace.adding(WikiFiles.beside(base))
     }
 }
 
