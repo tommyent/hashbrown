@@ -148,7 +148,7 @@ Hashbrown stores comments inside the Markdown file itself as hidden HTML comment
 
 ## Files from agents
 
-When a coding agent runs `hashbrown open report.md`, the file opens as a tab in one **From agents** window. The sidebar groups files by the agent that sent them, with a dot beside each one you haven’t read. **Mark Read** (`⌃⌘Return`) closes the tab and keeps the file in the list. If the file changes later, its dot comes back. **Window → From Agents** opens the window again.
+When a coding agent runs `hashbrown open report.md`, the file opens as a tab in one **From agents** window. The sidebar groups files by the agent that sent them, with a dot beside each one you haven’t read. **Mark Read** (`⌃⌘Return`) closes the tab and keeps the file in the list. If the file changes later, its dot comes back. Files you haven’t read open again the next time Hashbrown starts. **Window → From Agents** opens the window again.
 
 A file in a temporary folder is copied to **From agents** in your default folder, so you can still read it after the original is gone. The default folder is `Documents/Hashbrown`, and the Save panel for a new page starts there too. Change it in **Settings → General**.
 
